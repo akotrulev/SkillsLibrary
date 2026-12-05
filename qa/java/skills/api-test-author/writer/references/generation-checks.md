@@ -31,6 +31,12 @@ A cell is `n/a` only with a reason. **No test code before the scenario × oracle
 then asserts its row: the response oracle in the assertion, the others as the round-trip, negative and
 side-effect checks the row names. A scenario with no credible oracle is raised with the user, not guessed.
 
+**An oracle is a value, not a function.** A figure the system computes (a fee, a spread tier, a balance, a
+due date) gets the number from the case's worked example in its cell, one row per tier, branch and boundary, on
+inputs the test stages (a pinned price, a seeded rule). Never derive it with test code that copies the formula,
+rate table or calendar (a calculator class): the copy shares any misreading with the code under test, so both
+agree and the test passes on the bug. An input the test cannot pin is raised with the user, not modelled.
+
 ## 2. The hallucination gate
 
 After generating and before review or the first run, list every test id and every endpoint the new code uses

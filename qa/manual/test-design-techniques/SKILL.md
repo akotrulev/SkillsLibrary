@@ -100,7 +100,7 @@ The `qa-test-case-designer` agent runs exactly this order. Record, per condition
 
 Add BVA on every threshold inside the formula (§6). **Coverage** = items exercised ÷ items listed, per formula.
 
-**The worked example is the oracle.** Compute each expected value from the basis's formula, write the working beside it, and recompute before handing over: a wrong expected value is worse than a missing case. Assert the figure where the business reads it (the balance, the invoice, the report), and on every screen that shows it.
+**The worked example is the oracle.** Work each expected value out by hand from the basis's formula, write the number in the case with the working beside it, and recompute before handing over: a wrong expected value is worse than a missing case. Assert the figure where the business reads it (the balance, the invoice, the report), and on every screen that shows it. Automation asserts that number as a literal, one row per tier, branch and boundary; it never recomputes it with its own copy of the formula, which would share any misreading of the rule.
 
 **Pitfalls.** One happy-path number per formula. Inputs so round that a wrong formula gives the right answer (quantity 1, rate 10 %, price 100): choose values that tell the candidates apart. Guessing a rounding rule the basis does not state: that is an open question, and the case's expected result says so.
 

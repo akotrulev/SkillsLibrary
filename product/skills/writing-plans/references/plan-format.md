@@ -186,6 +186,10 @@ spec:
   `qa-test-case-designer`): one suite per feature in `docs/test-cases/`, every journey the spec
   describes with a journey case and every criterion with a case, each citing its `<spec> AC<k>` and its
   `TP-` row.
+- **Expected values are the cases' numbers.** A test task's prompt points at the cases it automates and
+  says each computed figure is asserted as the literal of its case's worked example, one row per tier,
+  branch and boundary, on staged inputs. It never asks for a calculator, rate table or formula that derives
+  expected values, and never sets a coverage floor over one.
 - **Fill the session.** A test-plan task and a test-case task each cover the plan's feature in one
   session; on a story backlog, one covers as many epics or stories as fit its budget.
 - **Order:** after everything both sides bind to (the contract and the stubs, so the harness and the API
@@ -613,6 +617,8 @@ These are plan failures, not style:
 - A plan that changes behaviour and does not end with a documentation task run by the documenter agent,
   or a gate task that writes the product documentation itself
 - An implementation task that edits, skips or deletes an acceptance test
+- A test task whose expected values come from code it writes (a calculator, a copy of the formula, a rate
+  table or calendar) instead of the literals of its cases' worked examples
 - A `Gate: own tests` line with no commands, or with an unfiltered one
 - A `Q` task that ran its tests and did not see them red on the stub, or whose gate proves nothing loads
 - A plan that writes code whose gate does not end with the coverage floor (§5)
