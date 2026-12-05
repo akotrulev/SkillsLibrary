@@ -33,7 +33,7 @@ Apply these to every C# file of an automated suite you write, edit or review. A 
 
 - No `try`, `catch` or `finally` in a test, `[SetUp]`, `[TearDown]` or hook. An expected exception is `Assert.ThrowsAsync<T>`, never `Assert.Throws<T>` around a `Task`; an unexpected one reaches NUnit untouched. *major*
 - Cleanup is registered, not inlined: track what the test created and delete it in `[TearDown]`, which never catches; pre-clean and keep-on-failure: `test-data.md`. *major*
-- Only a client, seeder, probe, base class, driver factory or teardown registry catches : one named type, never `Exception`, logged or rethrown; never a silent default. *major*
+- Only a client, seeder, probe, base class, driver factory or teardown registry catches: one named type, never `Exception`, logged or rethrown; never a silent default. *major*
 - A failed deserialization names the property path, the target type and the body (attached to the report), inside the client. *major*
 
 ## Async and waiting
