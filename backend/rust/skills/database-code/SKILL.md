@@ -54,11 +54,12 @@ migrations/20261031120000_create_orders.sql
 ```
 
 ```rust
+// in the migration job's main, not the service's
 sqlx::migrate!("./migrations").run(&pool).await?;
 ```
 
 - `cargo sqlx migrate add -r <name>` creates reversible up/down files. Migrations are **forward-only in production**: a mistake is fixed by a new migration, never by editing an applied one, because sqlx checksums applied files and refuses to start.
-- Choose one runner and state it in the plan. Running `migrate!` at startup suits a single-replica service. For several replicas, run it as a separate job or init container before the rollout; sqlx takes an advisory lock, but a slow migration still blocks every pod's startup.
+- Choose one runner and state it in the plan: the pipeline or a separate job or init container before the rollout, never `migrate!` at startup (replicas race, and a slow migration blocks every pod; schema and binary skew). Each migration works with the previous release's code.
 - A change to a live table follows expand → migrate data → contract across releases (`data/_shared/migrations`).
 - In a module-per-crate workspace, each module crate owns its `migrations/` folder and its schema. Give each module its own migrations table (`sqlx.toml` on 0.9, or `Migrator` with a table-name override) so the folders never conflict.
 

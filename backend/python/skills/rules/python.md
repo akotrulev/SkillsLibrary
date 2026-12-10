@@ -3,17 +3,19 @@ paths:
   - "**/*.py"
 ---
 
-<!-- be-python rules v1 (2026-11-03): core. Installed by /be-python:rules; edit to fit this project, re-run to compare with the plugin's copy. -->
+<!-- be-python rules v2 (2026-12-10): core. Installed by /be-python:rules; edit to fit this project, re-run to compare with the plugin's copy. -->
 
 # Python worker code standards
 
-Apply these to every Python file you write, edit or review. The tag after a rule is the severity a review reports: **blocker** ships a bug or breaks a security rule, **major** is a design or correctness problem, **minor** is style, **nit** is preference. Upload-pipeline, test, container and `pyproject.toml` rules are separate files that load with those files.
+Apply these to every Python file you write, edit or review. The tag after a rule is the severity a review reports: **blocker** ships a bug or breaks a security rule, **major** is a design or correctness problem, **minor** is style, **nit** is preference. Upload-pipeline, job-loop, contract, test, container and `pyproject.toml` rules are separate files that load with those files.
 
 **The codebase wins.** Where this project consistently does something another way, follow the project and do not flag it. Detect the interpreter before writing (`requires-python`, then `.python-version`, then the Dockerfile base image) and the Pillow major from `uv.lock`: never use the `type X = …` statement or PEP 695 generics below 3.12, and never flag a 3.12 project for lacking a 3.13 feature.
 
 ## Simplicity
 
 - Write the simplest thing that meets the requirement, then stop. No `Protocol` with one implementer that nothing fakes, no `ABC` with one subclass, no `*Manager` / `*Utils` / `*Helper` / `Singleton` class, no class with `__init__` and one method (write the function), no layer that only forwards, no config knob nothing sets. An abstraction is earned on the second real need. *major, fix by inlining*
+- Every added field, setting, parameter or reason has a consumer in the same change. *major*
+- A fix removes the cause, for one failure mode, in the file's own idiom; a deliberate workaround is labelled, owned and has a removal condition. *major*
 - One pattern per problem; Repository + Service + Strategy + Decorator on one pipeline step is stacking. *major*
 - Cut structure, never correctness: validation, the metadata strip, the sanitiser, the per-job limits and the tests stay.
 
@@ -37,11 +39,13 @@ Apply these to every Python file you write, edit or review. The tag after a rule
 - A customer's bad file returns `Rejected`; a bug or a missing baked model raises. Never both from one function. *major*
 - No `except Exception: pass`, bare `except:`, or `except …: return None`. *blocker*
 - Catch what you can act on (`UnidentifiedImageError`, `OSError`), not `Exception`. *major*
+- A correctness input (limit, size, mode) is required: unknown is never zero or a default. Reject with the field named. *major*
 - `with` for every file, image and session handle; nothing used after `verify()` or outside its `with`. *major*
 
 ## Concurrency and timeouts
 
 - CPU-bound work is synchronous with process-level parallelism. `asyncio` only in an I/O adapter, and Pillow, onnxruntime or vtracer are never called directly in `async def`: use `asyncio.to_thread` or a `ProcessPoolExecutor`. *major*
+- Shutdown (SIGTERM, `asyncio.CancelledError`) is handled, never swallowed or logged as a failure (`python-jobs.md`). *major*
 - A timeout kills a process. No `signal.alarm`, `threading.Timer` or `asyncio.wait_for` around C-extension work; no `time.sleep` to synchronise. *major*
 
 ## Hostile input
@@ -58,5 +62,6 @@ Apply these to every Python file you write, edit or review. The tag after a rule
 
 ## Comments
 
+- A comment or docstring never claims an invariant nothing enforces. *minor*
 - No comments inside function bodies: no step markers, no restating the next line, no commented-out code, no `TODO`. Extract and name the step instead. *minor; major when the comment is wrong*
 - A docstring only where the name cannot carry the meaning: a non-obvious rule, an ordering or lifetime constraint on callers, a deliberate deviation and its reason. Never one restating the signature. *nit*

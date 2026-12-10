@@ -82,7 +82,7 @@ impl TryFrom<String> for Email {
 
 - Ids that cross a boundary get a newtype; `fn ship(order: OrderId, customer: CustomerId)` cannot be called with the arguments swapped.
 - **Parse, don't validate:** the only constructor is the fallible one (`TryFrom` / `parse`), so holding an `Email` proves it was checked. No public tuple field, no `new` that skips the check.
-- Money is an integer of minor units in a newtype (`Money { minor: i64, currency: Currency }`), never `f64`.
+- Money is an integer of minor units in a newtype (`Money { minor: i64, currency: Currency }`), never `f64`; `rust_decimal` with an explicit `RoundingStrategy` is the alternative.
 
 ## Typestate — encode a lifecycle in the type
 

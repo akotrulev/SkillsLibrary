@@ -33,6 +33,9 @@ Where a step needs the user's answer and nobody is there to give it (a queued pl
    - **Tests.** List the sibling test files: `git grep -l '#\[cfg(test)\]' -- '*.rs'` and look for `mod tests;` declarations that point at a separate file. Propose globs for any such file the `rust-tests.md` globs miss. Inline test modules stay with the pointer in `rust.md`; say so.
    - **Where the Rust lives.** If the repo holds several stacks, `git ls-files '*.rs' | cut -d/ -f1-2 | sort -u` shows the Rust roots. `**/*.rs` is already narrow, so only propose a prefix (`"services/**/*.rs"`) when the user asks for one.
 
+   - **Handlers and routers** (`rust-api.md`): `git grep -l -e 'Router::new' -e 'axum::extract' -e 'impl IntoResponse' -- '*.rs'`.
+   - **Background work** (`rust-jobs.md`): `git grep -l -e 'tokio::spawn' -e 'JoinSet' -e 'TaskTracker' -e 'tokio_cron_scheduler' -e 'lapin::' -e 'rdkafka::' -e 'async_nats' -- '*.rs'`: spawned loops, scheduled jobs and consumer loops.
+   - **Contracts** (`rust-contracts.md`): the request/response types the handlers extract and return, and every published event or message type: `git grep -l -e 'derive(.*Serialize' -e 'derive(.*Deserialize' -- '*.rs'` leads to them; keep the ones another process reads.
    - **Lint config.** `git ls-files '*Cargo.toml' '*clippy.toml' '*.cargo/config*'`; `cargo.md` matches all three. List the member crates that do not inherit the table: `git grep -L '^workspace = true' -- '*/Cargo.toml'` shows a member with no `[lints] workspace = true`, which gets none of the rows.
    With nobody to ask, change no path and list each proposed glob under `Waiting for the user:` in the report. Done when every file each command lists is matched by an installed glob, or a glob is proposed for it.
 6. **Check it will be committed**: `git check-ignore -q <root>/.claude/rules/be-rust/rust.md`. If it is ignored, say so; the rules then apply on this machine only.

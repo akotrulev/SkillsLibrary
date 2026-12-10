@@ -240,6 +240,8 @@ The standards a test must meet are the be-node rule file `node-tests.md`, plus `
 
 ## Coverage floor — ≥ 80% of the branches you wrote
 
+**90% where a defect is costly**: money, authorization and deletion code. A branch no behaviour test can reach is usually dead code: delete it rather than test it.
+
 The tests cover **at least 80% of the branches in the code the change wrote**: every module it created, whole, and the functions it changed in a module that already existed. The scope is the change, never the repo — a legacy module's low number is not the excuse, and the repo-wide number is not the target.
 
 - **Design for every branch; 80% is what gets measured.** Before writing tests, list the branch outcomes in the code you wrote — each `if`/`else` arm, `switch` case and its `default`, ternary, `??` and `?.`, short-circuit `&&`/`||`, a default parameter value, guard-clause return, `catch`, a loop run zero times and many, **both `Result` branches** — and give each a test or an `it.each` row that asserts its effect. The slack under 100% is for branches no honest unit test reaches, such as the `never` default of an exhaustive `switch`.
@@ -260,7 +262,7 @@ The tests cover **at least 80% of the branches in the code the change wrote**: e
 1. **Detect** the Node major, package manager, runner (Vitest/Jest), and existing test conventions — **the repo's choice wins**.
 2. **Identify the units** from the selection matrix — for each type `pattern-writer`/`database-code` just produced, decide test / no-test and say why for the no-tests. For each tested unit, **list its branch outcomes**: that list is the test plan (*Coverage floor*).
 3. **Fix the seams first** — a direct `Date.now()`, `crypto.randomUUID()`, `process.env` read, or `fetch` call is a `pattern-writer`-shaped edit to production code, done before the test.
-4. **Write the failing test**, watch it fail for the right reason (the run a `Gate: own tests` task may make), make it pass.
+4. **Write the failing test**, watch it fail for the right reason (the run a `Gate: own tests` task may make), make it pass. A test written after the code is proven the same way: break the guarded line, see it go red, restore it. For a bug fix, the test fails on the code before the fix.
 5. **Add the boundary cases** with `it.each` — nulls, empties, min/max, the rounding boundary, **both `Result` branches**, the refused transition.
 6. **Verify:** the project's test script green (from `package.json`, run with its `packageManager`), `tsc --noEmit` clean, lint clean, branch coverage of the changed code ≥ 80% (*Coverage floor*). Report counts and the coverage figure. Inside a plan task, `Gate: own tests` runs this task's tests — step 4's red run, then green —, the tests of the landed tasks above it, and the *Coverage floor* measure over the files the task and those tasks touched; the last runnable task runs everything else.
 7. **Sweep:** a union whose members are handled in one place but tested in one case is a gap.

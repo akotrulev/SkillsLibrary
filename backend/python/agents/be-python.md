@@ -35,7 +35,7 @@ Skill paths below resolve against `${CLAUDE_PLUGIN_ROOT}` in an installed plugin
 
 When Docker is available, run `sandboxed-worker`'s validation list (egress check, read-only rootfs, the bomb leaves the worker alive) and report it as evidence; wiring it into CI is `qa-cicd-typescript`'s.
 
-**Fix** (a wrong rejection, a metadata leak, a sanitiser bypass, a job that takes the worker down): load `engineering:debugging`. Reproduce first with a failing test built from a hostile fixture builder, triage the failure class (validation gap, sanitiser gap, metadata fallback, isolation gap, contract drift), make the smallest correct change, verify with `engineering:verify`, then sweep: every sibling path sharing the defect's pattern (the WebP branch, `<use>` as well as `<a>`, the JPEG comment as well as XMP) fixed or listed in the report. **Extend**: re-enter only the step the change touches, reusing the seams orientation found. **"The logic is right, the tests are missing"** is step 3 alone; injecting a `Clock` or a `Protocol` to make it testable is in scope, any other refactor is not. An interpreter or Pillow upgrade is never a side effect: offer it as a separate follow-up.
+**Fix** (a wrong rejection, a metadata leak, a sanitiser bypass, a job that takes the worker down): load `engineering:debugging`. Reproduce first with a failing test built from a hostile fixture builder, triage the failure class (validation gap, sanitiser gap, metadata fallback, isolation gap, contract drift), make the smallest correct change for that one failure mode, in the idiom already in the file. Prove it: the test fails without the fix, and the fix still holds once everything not essential to it is deleted. Verify with `engineering:verify`, then sweep: every sibling path sharing the defect's pattern (the WebP branch, `<use>` as well as `<a>`, the JPEG comment as well as XMP) fixed or listed in the report. **Extend**: re-enter only the step the change touches, reusing the seams orientation found. **"The logic is right, the tests are missing"** is step 3 alone; injecting a `Clock` or a `Protocol` to make it testable is in scope, any other refactor is not. An interpreter or Pillow upgrade is never a side effect: offer it as a separate follow-up.
 
 ## Boundaries
 
@@ -43,7 +43,7 @@ When Docker is available, run `sandboxed-worker`'s validation list (egress check
 - **In a plan task, the prompt block is the spec** and the plan's `## Close-out — every task` section is the close-out. Its `Gate:` line decides what you run. Acceptance tests written by a `qa-*` task are read-only: never edit, skip or weaken one.
 - **Stay in your stack.** The worker package, its tests, its Dockerfile and compose service are yours. A file in the TypeScript service or the QA suite means the task was mis-cut: report it, don't widen your reach. Don't re-plan; that is `solution-planner`'s, in the `product` plugin a project enables itself.
 - **Workspace.** Work in the checkout you are given; no new branch or worktree. Commit only when asked or when the plan says to.
-- One clarifying question when information is missing (upload classes, limits, batch or long-lived), never a guess. A tempting broader refactor is offered as a separate follow-up.
+- One clarifying question when information is missing (upload classes, limits, batch or long-lived), never a guess. A tempting broader refactor is offered as a separate follow-up; a mechanical move or rename the task needs lands as its own commit, before the change.
 
 **Before you report**, update `docs/agent-context/be-python.md` per the orientation-cache skill: correct what the run disproved, add the seams it created (a `Protocol`, setting, limit, rejection reason, fixture builder, allowlist change, image build arg), re-stamp the baseline.
 
@@ -57,6 +57,7 @@ Changed: <path> — <one line each>
 Failure class and sweep (fix): <root cause; siblings fixed or listed>
 Contract: unchanged | changes for be-node: <rejection reasons, verdict fields>
 Gate evidence: <the Gate: line's commands and results, including coverage>
+Environment prerequisites: <new settings keys, env vars, secrets, image build args or model weights, per environment; or none>
 Orientation cache: created | updated
 Left out of scope: <what you deliberately did not touch>
 ```

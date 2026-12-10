@@ -173,6 +173,7 @@ The tests cover **at least 80% of the branches in the code the change wrote**: e
   Read the **Branches** cover column on the rows of the files the change wrote, and sum covered / total across them. Every file in the crate is compiled into the test binary, so an untested new file shows up at 0%, not as a missing row. cargo-llvm-cov has no `--fail-under-branches`; the gate reads the number. Uncovered regions (`--show-missing-lines`, or `--html`) list the misses.
 - **No nightly available** (an air-gapped CI, a pinned image): measure lines on stable (`cargo llvm-cov nextest --lib --summary-only`). The floor becomes **80% of lines**, the same fallback `CLAUDE.md` applies to Swift, and the report says which measure was used.
 - **Below 80%, write the missing tests.** The uncovered lines are the list.
+- **90% where a defect is costly**: money, authorization and deletion code. A branch no behaviour test can reach is usually dead code: delete it rather than test it.
 
 ## Rules
 
@@ -183,6 +184,6 @@ The standards a test must meet are the be-rust rule file `rust-tests.md`, not a 
 1. **Detect** the runner and the dev-dependencies; the repo's choice wins.
 2. **Pick the units** from the matrix; say why each excluded unit is excluded. **List each tested unit's branch outcomes** — that list is the test plan.
 3. **Fix the seams** in production code (pass `now`, ids and rngs in; put outbound I/O behind a trait).
-4. **Write the failing test**, watch it fail for the right reason (a `Gate: own tests` task may make that run), then make it pass.
+4. **Write the failing test**, watch it fail for the right reason (a `Gate: own tests` task may make that run), then make it pass. A test written after the code is proven the same way: break the guarded line, see it go red, restore it. For a bug fix, the test fails on the code before the fix.
 5. **Add the boundary cases** with `rstest`: zero, one, max, overflow, empty, every error variant.
 6. **Verify:** the tests pass, `cargo clippy --all-targets` is clean, and branch coverage of the change is ≥ 80%; report the counts and the figure. In a plan, `Gate: own tests` runs this task's tests, the tests of the landed tasks above it, and the coverage measure over the files the task and those tasks touched; the last runnable task runs everything else.

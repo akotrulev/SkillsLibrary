@@ -3,76 +3,76 @@ paths:
   - "**/*.rs"
 ---
 
-<!-- be-rust rules v1 (2026-11-03): core. Installed by /be-rust:rules; edit to fit this project, re-run to compare with the plugin's copy. -->
+<!-- be-rust rules v2 (2026-12-10): core. Installed by /be-rust:rules; edit to fit this project, re-run to compare with the plugin's copy. -->
 
 # Rust / axum / tokio code standards
 
-Apply these to every Rust file you write, edit or review. The tag after a rule is the severity a review reports: **blocker** ships a bug or breaks a security rule, **major** is a design or correctness problem, **minor** is style, **nit** is preference. Persistence, test and Cargo rules are separate files that load with those files; an inline `#[cfg(test)]` module matches no test glob, so Read `rust-tests.md` before writing one.
+Applies to every Rust file you write or review. Tag = review severity: **blocker** ships a bug or breaks security, **major** design or correctness, **minor** style, **nit** taste. Persistence, HTTP API, jobs, contracts, test and Cargo rules load with their files; an inline `#[cfg(test)]` module matches no test glob, so Read `rust-tests.md` before writing one.
 
-**The codebase wins.** Where this project consistently does something another way, follow it and do not flag it. Detect the toolchain (`rust-toolchain.toml`, `edition` and `rust-version`, the crate versions in `Cargo.lock`): never use an API newer than `rust-version` (`async fn` in traits 1.75, `LazyLock` 1.80, async closures 1.85), and never flag a 2021-edition crate for lacking a 2024-only form.
+**The codebase wins** where it consistently does otherwise. Read `edition`, `rust-version` and `Cargo.lock`: no API newer than `rust-version` (`LazyLock` 1.80), and flag no 2021 crate for 2024-only forms.
 
 ## Simplicity
 
-- Simplest thing that meets the requirement. No trait with one implementer and no fake, no generic with one instantiation, no `*Service` → `*Repository` → sqlx forwarding, no builder under four optional fields. An abstraction is earned on the second real need. *major, fix by inlining*
-- `enum` + `match` before a trait; `Arc<dyn Trait>` only for open implementations or a fake of an outbound seam. One pattern per problem. *major*
-- Cut structure, never correctness: validation, errors, timeouts, cancellation, shutdown and tests stay.
-- Modules by feature, not layer; private by default. *minor*
+- Simplest thing that works. No trait with one implementer and no fake, no one-instantiation generic, no `*Service` → `*Repository` → sqlx forwarding, no builder under four optional fields. Abstractions are earned on the second real need; every added item has a consumer. *major, fix by inlining*
+- A fix removes the cause, one failure mode per change, in the file's idiom; a workaround is labelled with an owner and removal condition. *major*
+- `enum` + `match` before a trait; `Arc<dyn Trait>` only for open sets or an outbound fake. *major*
+- Modules by feature; private by default; cut structure, never correctness. *minor*
 
 ## Ownership and types
 
-- Borrow what is only read (`&str`, `&[T]`, never `&String` / `&Vec<T>`); own what is stored. *minor*
-- A `.clone()` of a `Vec`, `String` or struct to quiet the borrow checker is a redesign signal. *major on a hot path, minor elsewhere*
-- No `Rc<RefCell<T>>` / `Arc<Mutex<T>>` where single ownership or a channel would do, nor for data the database owns. *major*
-- Ids, quantities and money are newtypes built only through a fallible `TryFrom` / `FromStr`; money is integer minor units, never `f64`; request DTOs are separate types. *major*
-- No `_ =>` arm on an enum this crate owns; a growing public enum is `#[non_exhaustive]`. *major; minor for non_exhaustive*
-- `let _ = guard;` drops it at once: bind `_guard`. *major*
-- No global mutable state; no `lazy_static!` / `once_cell` in new code, `LazyLock` for immutable data. *major*
+- Borrow what is only read (`&str`, `&[T]`, not `&String`); own what is stored. *minor*
+- A `.clone()` to quiet the borrow checker is a redesign signal. *major hot, else minor*
+- No `Rc<RefCell<T>>` / `Arc<Mutex<T>>` where ownership or a channel would do, or for database-owned data. *major*
+- Ids, quantities and money are newtypes built through a fallible `TryFrom` / `FromStr`; request DTOs are separate types. *major*
+- Money is never `f64`: integer minor units, or `rust_decimal` with one rounding function with an explicit `RoundingStrategy`; parts sum to the whole. *blocker*
+- A correctness input is required: missing is an error, never `unwrap_or_default()`. *major*
+- No `_ =>` arm on an enum this crate owns; a growing public enum is `#[non_exhaustive]`. *major; minor if non_exhaustive*
+- `let _ = guard;` drops it at once: bind `_guard`. No global mutable state; `LazyLock` for immutable data, not `lazy_static!` / `once_cell`. *major*
 
 ## Panics and errors
 
-- No `unwrap()` outside tests; `expect("…")` only where the message states the invariant; no input-derived `[i]`. *blocker in a request path, major elsewhere*
-- `thiserror` enums, one variant per case the caller handles; `anyhow` only in `main`. Never `Box<dyn Error>` / `anyhow::Error` in a library's `pub` signature. *major*
-- One exhaustive `From<DomainError> for ApiError` → `application/problem+json`; no blanket `From<anyhow::Error>`. A 500 body never carries the source; it is logged once, there. *major*
-- No swallowed error: `let _ = fallible();`, a discarding `.ok()`, `if let Ok` with no `else` where failure matters. *blocker*
-- `.map_err(|_| …)` keeps the source; error `Display` holds no secret. *major*
-- No `std::process::exit` in service code: destructors and the telemetry flush would not run. *major*
+- No `unwrap()` outside tests; `expect("…")` only with the invariant stated; no input-derived `[i]`. *blocker in a request path, else major*
+- `thiserror` enums, one variant per case the caller handles; `anyhow` only in `main`, never in a `pub` library signature. *major*
+- One exhaustive `From<DomainError> for ApiError` → `application/problem+json` with an error code; no blanket `From<anyhow::Error>`. A 500 body never carries the source, logged once there. *major*
+- No swallowed error: `let _ = fallible();`, a discarding `.ok()`, `if let Ok` with no `else`. *blocker*
+- `.map_err(|_| …)` keeps the source; `Display` holds no secret. No `std::process::exit` in service code (telemetry would not flush). *major*
 
 ## Numbers and text
 
-- Input-derived arithmetic uses `checked_*`; narrowing casts use `try_from`, never `as`; no byte slicing of user text. *major*
+- Input-derived arithmetic uses `checked_*`; narrowing uses `try_from`, never `as`; no byte slicing of user text. *major*
+- Calendar days use an explicit zone (`chrono-tz` / `jiff`), never the host's; a day is a half-open UTC range. *major*
 
 ## Async on tokio
 
-- No `std::sync` guard alive at an `.await`; no `block_on` or nested runtime inside async code. *blocker*
-- No blocking I/O, `thread::sleep` or CPU work over ~100 µs on a runtime thread: `spawn_blocking` or `rayon`. *major*
-- Every spawned task has an owner (`JoinSet` / `TaskTracker`) and a cancellation path. *major*
-- A channel fed from outside is bounded; a cache has a capacity and TTL (`moka`). *major*
-- Every outbound call has a timeout; retries are bounded, with backoff and jitter, idempotent only. *major*
-- Every `select!` branch in a loop is cancel-safe; `biased;` only with its starvation stated. *major*
-- Shutdown: stop accepting → drain → cancel tasks → flush telemetry → close the pool. *major*
+- No `std::sync` guard alive at an `.await`; no `block_on` inside async code. *blocker*
+- No blocking I/O, `thread::sleep` or CPU work over ~100 µs on a runtime thread: `spawn_blocking`. *major*
+- Every spawned task has an owner (`JoinSet` / `TaskTracker`) and a `CancellationToken` path; a cancelled task is not logged as an error. *major*
+- A channel fed from outside is bounded; a cache (`moka`) has capacity and TTL and is never the source of truth. *major*
+- Every outbound call has a timeout; retries are bounded, backed off with jitter, idempotent only. *major*
+- Every `select!` branch in a loop is cancel-safe; `biased;` states its starvation. *major*
+- Shutdown via `with_graceful_shutdown`: stop accepting, drain, cancel tasks, flush telemetry, close the pool. *major*
 
 ## HTTP, config and state
 
-- Handlers are transport: extract, convert the DTO, call the module, map the result. `now` and new ids are passed into domain functions. *major*
-- `std::env::var` only in `config.rs`; secrets in `SecretString`; one `AppState` built in `main`. *major*
-- Every router has a trace layer, a timeout and a body limit. *major*
+- Handlers are transport: extract, convert, call, map the result; `now` and new ids are passed in. *major*
+- `std::env::var` only in `config.rs`; secrets in `SecretString`; one `AppState` built in `main`. Config is shape-validated at startup, every invalid key reported. *major*
+- Every router has a trace layer, timeout and body limit. Deny by default: a router-level auth layer; an exempt route says why. *blocker*
+- Liveness checks the process, readiness the dependencies; test routes are off in prod. *major*
 - axum 0.8 paths are `/{id}`; `/:id` silently matches nothing. *blocker*
 
 ## Logging, secrets and `unsafe`
 
-- `tracing` events with fields, never a `format!`-built message or `println!`. *major*
-- A new operation, outbound call or job gets `#[tracing::instrument(skip_all, fields(…))]` and events at its decisions; a business event gets a metric. Futures take `.instrument(span)`, never `span.enter()` across `.await`. *major*
-- Per-record ids are span fields, never metric attributes; libraries never install a subscriber. *major*
-- No secret in code, in a derived `Debug`, or in a log or span field. *blocker*
-- A request-supplied path is canonicalised and prefix-checked. *blocker*
-- No `unsafe` in application code; every `unsafe` block has a `// SAFETY:` comment. *blocker*
+- `tracing` events with fields, never `format!` messages or `println!`. *major*
+- A new operation, outbound call or job gets `#[tracing::instrument(skip_all, fields(…))]` and decision events; a business event gets a metric. Futures use `.instrument(span)`, never `span.enter()` across `.await`. *major*
+- Per-record ids are span fields, never metric attributes; a library never installs a subscriber; silent skips are counted. *major*
+- No secret in code, a derived `Debug`, or a log or span field. *blocker*
+- A request-supplied path is canonicalised and prefix-checked. No `unsafe` in application code; each block has `// SAFETY:`. *blocker*
 
 ## Performance
 
-- No change called faster without a before/after number from one benchmark on a release build. Never trade readability for a frame under 1% of a profile. *major*
-- No allocation per loop iteration on a hot path; no `FxHashMap` on attacker-controlled keys. *minor; major for FxHashMap*
+- No change called faster without a before/after release-build benchmark; no readability traded for <1% of a profile; no `FxHashMap` on attacker-controlled keys. *major*
 
 ## Lints and comments
 
-- A lint exception is `#[expect(lint, reason = "…")]` on the item, never a crate-wide `#![allow]`. *minor*
-- No comments inside bodies except `// SAFETY:`; a `///` doc only where the name cannot carry a rule, a caller constraint or a contract. *minor; major when wrong*
+- A lint exception is `#[expect(lint, reason = "…")]` on the item, never crate-wide `#![allow]`. *minor*
+- No comments inside bodies except `// SAFETY:`; a `///` doc only where the name cannot carry a rule, never claiming an unenforced invariant. *minor; major when wrong*

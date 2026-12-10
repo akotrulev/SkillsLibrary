@@ -28,6 +28,11 @@ Where a step needs the user's answer and nobody is there to give it (a queued pl
    With nobody to ask and no argument, write the plugin's copy beside it. Done when each file already present is up to date, replaced, kept or written beside as `<name>.plugin`.
 5. **Fit the persistence paths to this project.** The default globs follow common naming. Find where the entities and repositories actually live: `git grep -l -e '@Entity' -e 'extends JpaRepository' -e 'extends CrudRepository' -- '*.java'`. If a file it lists matches none of the `java-persistence.md` globs, propose the directory globs that would cover them (for example `"**/orders/infrastructure/jpa/**/*.java"`) and add them to the installed copy with the user's agreement. Do the same for test sources outside `src/test` and `src/integrationTest`. With nobody to ask, change no path and list each proposed glob under `Waiting for the user:` in the report. Done when every file each command lists is matched by an installed glob, or a glob is proposed for it.
 
+   Then the other path-scoped files:
+   - **HTTP API** (`java-api.md`): `git grep -l -e '@RestController' -e '@Controller' -e 'SecurityFilterChain' -- '*.java'`.
+   - **Background work** (`java-jobs.md`): `git grep -l -e '@Scheduled' -e '@KafkaListener' -e '@RabbitListener' -e '@JmsListener' -e 'implements SmartLifecycle' -- '*.java'`.
+   - **Contracts** (`java-contracts.md`): the request/response records or DTOs the controllers above bind and return, and every published event or message type (`git grep -l -e 'publishEvent(' -e 'KafkaTemplate' -e 'convertAndSend(' -- '*.java'` leads to them).
+
    **Lint config**: `git ls-files -- '*build.gradle.kts' '*build.gradle' '*checkstyle*.xml'`. `java-lint.md` matches the Gradle build files and `config/checkstyle/*.xml` at any depth; propose a glob only for a Checkstyle file kept elsewhere.
 6. **Check it will be committed**: `git check-ignore -q <root>/.claude/rules/be-java/java.md`. If it is ignored, say so; the rules then apply on this machine only.
 7. **Check for conflicts**: read the project's `CLAUDE.md` (root and `.claude/`) for Java rules that contradict these files and list them. A written contradiction is the user's to settle. Done when each contradiction is listed, or the report says none.

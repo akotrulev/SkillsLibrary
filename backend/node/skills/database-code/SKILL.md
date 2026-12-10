@@ -79,7 +79,7 @@ enum OrderStatus {
 ```
 
 - **Snake_case columns** via `@map` (matches `data/_shared/schema-design`)
-- **`BigInt` for money in minor units** — Prisma exposes as JS `BigInt`; serialize in DTO layer
+- **`BigInt` for money in minor units** (Prisma exposes JS `BigInt`; serialize in the DTO layer), or `Decimal` with explicit precision and a rounding mode; never `Float` or `number`
 - **`@db.Timestamptz(6)`** for timestamps (microsecond precision, TZ-aware)
 - **Explicit indexes** with sort hints
 

@@ -39,7 +39,7 @@ let hash = tokio::task::spawn_blocking(move || argon2_hash(&password)).await??;
 | A fixed set of background loops started in `main` | `tokio_util::task::TaskTracker` + one `CancellationToken`; `tracker.close(); tracker.wait().await` on shutdown |
 | A dynamic group whose results you need (fan-out) | `tokio::task::JoinSet` — `join_next().await` collects results and surfaces panics; dropping the set aborts the remainder |
 | Bounded concurrent work over a collection | `futures::stream::iter(items).map(work).buffer_unordered(n)` — no spawn needed |
-| Fire-and-forget | Not allowed. Name the owner, or log and count the error inside the task |
+| Fire-and-forget | Not allowed. Name the owner, or log and count the error inside the task. A looping task keeps its whole body inside error handling, so one failed run never ends the loop; a task stopped by its token is not logged as an error |
 
 ```rust
 let mut set = JoinSet::new();

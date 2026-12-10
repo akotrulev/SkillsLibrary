@@ -10,7 +10,7 @@ Reviews Java + Spring Boot code against the be-java rule file and produces a fin
 
 ## The checklist is the rule file
 
-Every check, and the severity it reports, lives in one place: the be-java rule files `java.md` (core), `java-persistence.md`, `java-tests.md`, `spring-config.md` and `java-lint.md`.
+Every check, and the severity it reports, lives in one place: the be-java rule files `java.md` (core), `java-persistence.md`, `java-api.md`, `java-contracts.md`, `java-jobs.md`, `java-tests.md`, `spring-config.md` and `java-lint.md`.
 
 1. **The project's copies first**: `.claude/rules/be-java/` at the project root. The team may have edited them, and its edits win.
 2. **Otherwise the plugin's copies**: `backend/java/skills/rules/` (under `${CLAUDE_PLUGIN_ROOT}` in an installed plugin). Say in the report that the project has no installed rules and that `/be-java:rules` installs them.
@@ -23,10 +23,12 @@ Detect the Java release and Spring Boot major first. Do not flag a Java 17 / Spr
 
 ## Procedure
 
-1. Read the rule file, then each changed file end to end.
-2. Walk the rules in this order: Transactions, persistence, Threading and async, then the rest. Most blockers live there.
-3. Per finding: file and line, the rule broken, a one-sentence fix. The severity is the tag on the rule, never a new judgment.
-4. Do not rewrite. Hand off to `backend/java/skills/pattern-writer`.
+1. **Fix the diff's base**: the branch the change will merge into, fetched fresh (`git merge-base HEAD origin/<target>`). A stale base produces findings for code the change did not write. Read a diff over ~400 changed lines commit by commit.
+2. Read the rule file, then each changed file end to end.
+3. Walk the rules in this order: Transactions, authorization and row ownership, persistence, Threading and async, then the rest. Most blockers live there.
+4. Per finding: file and line, the rule broken, a one-sentence fix. The severity is the tag on the rule, never a new judgment.
+5. **Verify each finding before reporting it**: re-read the code path that proves it (the caller, the bean wiring, the query actually sent), or drop it. A finding you could not confirm goes under `Not verified:` with what would settle it, never into the table.
+6. Do not rewrite. Hand off to `backend/java/skills/pattern-writer`.
 
 ## Output format
 
@@ -39,4 +41,12 @@ Detect the Java release and Spring Boot major first. Do not flag a Java 17 / Spr
 | minor    | domain/Order.java:12                  | Getter/setter class for a value object                    | `public record Order(...)`                                            |
 ```
 
-End with one line: `Rules: project .claude/rules/be-java/ | plugin copy (not installed)`.
+Then, one line each:
+
+```
+Verified: <what was checked, e.g. build and tests at <sha>; or none>
+Not verified: <findings or areas left unconfirmed, and what would settle each; or none>
+Rules: project .claude/rules/be-java/ | plugin copy (not installed)
+```
+
+A blocker is the only finding that stops the change; a major is fixed unless the author states why not; a minor or nit becomes a follow-up. Group findings when there are more than eight.

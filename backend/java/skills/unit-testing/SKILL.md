@@ -218,6 +218,7 @@ The tests cover **at least 80% of the branches in the code the change wrote**: e
 - **Measure.** Inside a plan task, the `Gate:` line runs this over the files the task and the landed tasks above it touched. Outside a plan, run it before you report:
 
   The JaCoCo setup, the CSV command and the branch formula → read `references/jacoco-coverage.md`.
+- **90% where a defect is costly**: money, authorization and deletion code. A branch no behaviour test can reach is usually dead code: delete it rather than test it.
 - **Below 80%, write the missing tests.** The report's missed branches are the list.
 
 ## Generation steps
@@ -225,7 +226,7 @@ The tests cover **at least 80% of the branches in the code the change wrote**: e
 1. **Detect** the Java release, the Boot BOM, the existing test source set, and the runner/doubles already in use — **the repo's choice wins** over this file's defaults.
 2. **Identify the units** from the selection matrix — for each type `pattern-writer`/`database-code` just produced, decide test / no-test, and say why for the no-tests. For each tested unit, **list its branch outcomes**: that list is the test plan (*Coverage floor*).
 3. **Fix the seams first** — a direct `Instant.now()`, `UUID.randomUUID()`, `@Value`, or outbound call is a `pattern-writer`-shaped edit to production code, done before the test.
-4. **Write the failing test** (behavior name, AAA, one logical assertion), watch it fail for the right reason (the run a `Gate: own tests` task may make), make it pass.
+4. **Write the failing test** (behavior name, AAA, one logical assertion), watch it fail for the right reason (the run a `Gate: own tests` task may make), make it pass. A test written after the code is proven the same way: break the guarded line, see the test go red, restore it. For a bug fix, the test fails on the code before the fix.
 5. **Add the boundary cases** as `@ParameterizedTest` rows — nulls, empties, min/max, the rounding boundary, the refused transition.
 6. **Verify:** `./gradlew test` green, no `UnnecessaryStubbingException`, compiler warning-clean, branch coverage of the changed code ≥ 80% (*Coverage floor*). Report counts and the coverage figure. Inside a plan task, `Gate: own tests` runs this task's tests — step 4's red run, then green —, the tests of the landed tasks above it, and the *Coverage floor* measure over the files the task and those tasks touched; the last runnable task runs everything else.
 7. **Sweep:** a strategy family with one tested member is a gap.

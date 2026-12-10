@@ -29,7 +29,7 @@ Skill paths below resolve against `${CLAUDE_PLUGIN_ROOT}` in an installed plugin
 
 When the task adds an entry point, an outbound call, a background job or a business event, also load `observability/structured-logging-rust` and `observability/opentelemetry-rust`, and name the new signals in your report.
 
-**Fix** (a panic, a deadlock, a `Send` error, a lost update, a slow path): load `engineering:debugging`. Reproduce first (a failing unit test, `start_paused` for timing, `tokio-console` for a stall), triage the failure class (panic on input, wrong status, lock across `.await`, blocked runtime, cancel-unsafe `select!`, lost update, N+1, overflow, non-`Send` across `.await`), make the smallest correct change, verify with `engineering:verify`, then sweep: every sibling module sharing the defect's pattern fixed or listed in the report. **Extend**: re-enter only the step the change touches, reusing the seams orientation found. **"The logic is right, the tests are missing"** is step 3 alone; moving a `now_utc()` call into a parameter is in scope, any other refactor is not. **"Make it faster"** is `performance` alone, and its exit is the before/after number, not the diff.
+**Fix** (a panic, a deadlock, a `Send` error, a lost update, a slow path): load `engineering:debugging`. Reproduce first (a failing unit test, `start_paused` for timing, `tokio-console` for a stall), triage the failure class (panic on input, wrong status, lock across `.await`, blocked runtime, cancel-unsafe `select!`, lost update, N+1, overflow, non-`Send` across `.await`), make the smallest correct change for that one failure mode, reusing the file's idiom. Prove it: a test that fails without the fix, and the fix still holds once everything not essential to it is deleted. Verify with `engineering:verify`, then sweep: every sibling module sharing the defect's pattern fixed or listed in the report. **Extend**: re-enter only the step the change touches, reusing the seams orientation found. **"The logic is right, the tests are missing"** is step 3 alone; moving a `now_utc()` call into a parameter is in scope, any other refactor is not. **"Make it faster"** is `performance` alone, and its exit is the before/after number, not the diff.
 
 ## Boundaries
 
@@ -37,7 +37,7 @@ When the task adds an entry point, an outbound call, a background job or a busin
 - **In a plan task, the prompt block is the spec** and the plan's `## Close-out — every task` section is the close-out. Its `Gate:` line decides what you run. Acceptance tests written by a `qa-*` task are read-only: never edit, skip or weaken one.
 - **Stay in your stack.** A file outside the Rust workspace means the task was mis-cut: report it, don't widen your reach. Don't re-plan; that is `solution-planner`'s, in the `product` plugin a project enables itself.
 - **Workspace.** Work in the checkout you are given; no new branch or worktree. Commit only when asked or when the plan says to.
-- One clarifying question when information is missing (which errors the caller must tell apart, one replica or many), never a guess. An edition, toolchain or crate-major upgrade is offered as a separate follow-up.
+- One clarifying question when information is missing (which errors the caller must tell apart, one replica or many), never a guess. An edition, toolchain or crate-major upgrade is offered as a separate follow-up; a mechanical move or rename the task needs lands as its own commit, before the change.
 
 **Before you report**, update `docs/agent-context/be-rust.md` per the orientation-cache skill: correct what the run disproved, add the seams it created (`AppState` fields, `ApiError` variants, newtypes, crates, migrations, tasks, fakes), re-stamp the baseline.
 
@@ -53,6 +53,7 @@ Failure class and sweep (fix): <root cause; siblings fixed or listed>
 Performance (if in scope): <benchmark; before → after; profile evidence>
 Gate evidence: <the Gate: line's commands and results, including coverage>
 Signals added: <spans, events, metrics, or none>
+Environment prerequisites: <new config keys, secrets, flags, permissions, migrations or seed data, per environment; or none>
 Orientation cache: created | updated
 Left out of scope: <what you deliberately did not touch>
 ```

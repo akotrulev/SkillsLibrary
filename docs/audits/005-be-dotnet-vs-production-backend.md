@@ -35,11 +35,42 @@
 
 ## Not adopted here — candidates for other plugins
 
-- **engineering:** a PR-review skill (reading prior reviews, re-review ownership, stopping after three rounds). A review-feedback skill (reply with SHA and test, batch replies, escalate conflicting asks). A per-change handoff template. A PR-description "For the reviewer" section. The separability test in `engineering:debugging`. An opt-in push gate (a `PreToolUse` hook that refuses `git push` without a verification marker keyed to the HEAD SHA).
+- **engineering (declined, 2026-12-10: no workflow additions):** a PR-review skill (reading prior reviews, re-review ownership, stopping after three rounds). A review-feedback skill (reply with SHA and test, batch replies, escalate conflicting asks). A per-change handoff template. A PR-description "For the reviewer" section. The separability test in `engineering:debugging`. An opt-in push gate (a `PreToolUse` hook that refuses `git push` without a verification marker keyed to the HEAD SHA).
 - **qa-dotnet:** integration-harness patterns (DB reset between tests, hosts built without background loops), and simulator and fake modes for external systems.
 - **be-dotnet, later:** a precedence-resolver pattern (scope, then group, then default, returning provenance rather than a silent default) and a functional-core calculation pattern in `pattern-guide`/`pattern-writer`. Critical-path escalation in `code-review`. Self-review lanes chosen by diff content.
-- **Other stacks:** the same gaps very likely exist in `be-java`, `be-node`, `be-python` and `be-rust`. Their rule files were not compared.
+## Ported to the other backend plugins (same day)
 
-## Not verified
+The same changes, in each stack's own idiom, were made in `be-java`, `be-node`, `be-python` and `be-rust`:
 
-The new globs in `dotnet-jobs.md` and `dotnet-contracts.md` use the same brace and `**` shapes as the existing files. They were not proven with the `InstructionsLoaded` hook run that `CONTRIBUTING.md` asks for before merge.
+- **Core rule files**: fix discipline, money, required inputs, time zones, cancellation and shutdown, outbox, and silent skips counted.
+- **Tests**: seen red, 90% floor for costly code.
+- **Config**: shape validation.
+- **Skills and agents**: `code-review` verification, the agent's fix mode and `Environment prerequisites:` report line, and the `unit-testing` additions.
+
+New rule files:
+
+| Plugin | New rule files | Notes |
+|---|---|---|
+| be-java | `java-jobs.md`, `java-contracts.md`, `java-api.md` | `java-api.md` holds the HTTP-edge rules (`SecurityFilterChain` deny-by-default, Actuator liveness/readiness, `ProblemDetail`) |
+| be-node | `node-jobs.md`, `node-contracts.md`, `node-api.md` | Route rules moved out of `node.md` and `node-config.md`, which never loads for a route file |
+| be-rust | `rust-jobs.md`, `rust-contracts.md`, `rust-api.md` | Router layers, deny-by-default and health stay in `rust.md` (it loads for every `.rs`); row ownership moved to `rust-api.md`, which restores "one persistence crate per service" in `rust-persistence.md` |
+| be-python | `python-jobs.md`, `python-contracts.md` | A worker, not an HTTP service: API, persistence, auth, outbox and money rules do not apply |
+
+None of the four has a `standards-audit` skill, so the checklist rows stay `.NET`-only.
+
+## Globs proven (2026-12-10)
+
+Each plugin's rule files were installed into a scratch project with an `InstructionsLoaded` hook. Then one `claude -p` session per sample file read that file, and the loaded rule files were compared with the expected set. The samples cover controllers or handlers, jobs, consumers, DTOs, events, services, repositories, tests, config and a non-matching file.
+
+| Plugin | Samples | Result |
+|---|---|---|
+| be-dotnet | 12 | 12 passed |
+| be-java | 12 | 12 passed |
+| be-node | 12 | 12 passed |
+| be-rust | 12 | 12 passed |
+| be-python | 10 | 10 passed. Every file under a `worker/` package also loads `python-jobs.md`, by design |
+
+Two notes for the next run:
+
+- The scratch project must sit under the home directory. Under `/tmp`, a nested `claude -p` loads no project instructions at all, which looks like a glob failure.
+- The `api/` folder was taken out of the Java and Rust contracts globs, so a controller there loads the API rules, not the contract rules.

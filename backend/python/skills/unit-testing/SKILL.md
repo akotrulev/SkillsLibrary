@@ -115,7 +115,7 @@ DTD_ATTACKS = [
 
 ## Rules
 
-The standards a test must meet are the be-python rule file `python-tests.md`, not a list here. Read the project's copy in `.claude/rules/be-python/`, or the plugin's in `backend/python/skills/rules/` when the project has not installed them (`/be-python:rules` does). Where it and this skill disagree, the rule file wins. The coverage floor below is how its 80% rule is measured.
+The standards a test must meet are the be-python rule file `python-tests.md`, not a list here. Read the project's copy in `.claude/rules/be-python/`, or the plugin's in `backend/python/skills/rules/` when the project has not installed them (`/be-python:rules` does). Where it and this skill disagree, the rule file wins. The coverage floor below is how its 80% rule is measured. Every new test is seen red first; a test written after the code is proven by breaking the guarded line, and a bug-fix test fails on the code before the fix. No unseeded randomness or locale-dependent formatting.
 
 ## Doubles policy
 
@@ -158,6 +158,7 @@ The tests cover **at least 80% of the branches in the code the change wrote**: e
   ```
 
   `totals.covered_branches ÷ totals.num_branches` in `coverage.json` is the number — **not** `percent_covered`, which blends statements with branches and reads higher. `uv run coverage report --include=… --show-missing` lists the missed arcs (`40->45`). `pytest-cov` is already a dev dependency (`pattern-writer`).
+- **90% where a defect is costly** (limits, sanitising, deletion code). A branch no behaviour test can reach is usually dead code: delete it rather than test it.
 - **Below 80%, write the missing tests.** The missed arcs are the list.
 
 ## Gate

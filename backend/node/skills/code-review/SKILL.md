@@ -10,7 +10,7 @@ Reviews Node + TypeScript (strict mode) backend code against the be-node rule fi
 
 ## The checklist is the rule files
 
-Every check, and the severity it reports, lives in one place: the be-node rule files `node.md` (core), `node-persistence.md`, `node-tests.md`, `node-config.md` and `node-lint.md`.
+Every check, and the severity it reports, lives in one place: the be-node rule files `node.md` (core), `node-persistence.md`, `node-api.md`, `node-contracts.md`, `node-jobs.md`, `node-tests.md`, `node-config.md` and `node-lint.md`.
 
 1. **The project's copies first**: `.claude/rules/be-node/` at the project root. The team may have edited them, and its edits win.
 2. **Otherwise the plugin's copies**: `backend/node/skills/rules/` (under `${CLAUDE_PLUGIN_ROOT}` in an installed plugin). Say in the report that the project has no installed rules and that `/be-node:rules` installs them.
@@ -23,10 +23,12 @@ Detect the Node major (`engines`, `.nvmrc`, the lockfile), the TypeScript versio
 
 ## Procedure
 
-1. Read the rule files, then each changed file end to end.
-2. Walk the rules in this order: Types, Boundaries (runtime validation and config), Errors and async, persistence, then the rest. Most blockers and majors live there.
-3. Per finding: file and line, the rule broken, a one-sentence fix. The severity is the tag on the rule, never a new judgment.
-4. Do not rewrite. Hand off to `backend/node/skills/pattern-writer`.
+1. **Fix the diff's base**: the branch the change will merge into, fetched fresh (`git merge-base HEAD origin/<target>`). A stale base produces findings for code the change did not write. Read a diff over ~400 changed lines commit by commit.
+2. Read the rule files, then each changed file end to end.
+3. Walk the rules in this order: Types, Boundaries (runtime validation and config), Errors and async, authorization and row ownership, persistence, then the rest. Most blockers and majors live there.
+4. Per finding: file and line, the rule broken, a one-sentence fix. The severity is the tag on the rule, never a new judgment.
+5. **Verify each finding before reporting it**: re-read the code path that proves it (the caller, the provider registration, the query actually sent), or drop it. A finding you could not confirm goes under `Not verified:` with what would settle it, never into the table.
+6. Do not rewrite. Hand off to `backend/node/skills/pattern-writer`.
 
 ## Output format
 
@@ -39,4 +41,12 @@ Detect the Node major (`engines`, `.nvmrc`, the lockfile), the TypeScript versio
 | minor    | src/shared/types.ts:9                    | `enum OrderStatus` with four members               | `type OrderStatus = 'pending' \| 'paid' \| …`                        |
 ```
 
-End with one line: `Rules: project .claude/rules/be-node/ | plugin copy (not installed)`.
+Then, one line each:
+
+```
+Verified: <what was checked, e.g. typecheck and tests at <sha>; or none>
+Not verified: <findings or areas left unconfirmed, and what would settle each; or none>
+Rules: project .claude/rules/be-node/ | plugin copy (not installed)
+```
+
+A blocker is the only finding that stops the change; a major is fixed unless the author states why not; a minor or nit becomes a follow-up. Group findings when there are more than eight.
