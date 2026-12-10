@@ -37,7 +37,7 @@ public sealed class OrdersDbContext(DbContextOptions<OrdersDbContext> options) :
     {
         // Default text columns to a reasonable max length unless overridden
         configurationBuilder.Properties<string>().HaveMaxLength(255);
-        // Money in minor units (long) — never decimal as a default
+        configurationBuilder.Properties<decimal>().HavePrecision(19, 4);
     }
 }
 ```

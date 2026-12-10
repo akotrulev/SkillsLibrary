@@ -2,6 +2,8 @@
 
 The audit's spine. Section letters and check numbers are **permanent** — a finding is `<letter><n>` (`C3`, `G7`) and keeps that ID across every round, forever. Never renumber; append new checks at the end of a section with the next free number.
 
+**Contents:** A — Build health, TFM & version lane · B — Pattern application · C — Dependency injection & composition · D — Async & concurrency · E — State & immutability · F — Layering & boundaries · G — Persistence (EF Core mechanics) · H — API contract & validation · I — Service-side auth · J — Error handling & resilience · K — Configuration & secrets · L — Observability · M — Testability & unit tests · N — Project structure, type safety & comments · Section index — for the report's applicability matrix
+
 **How to read a row.** *Check* = the invariant. *Violation looks like* = what disqualifies it. *Find it with* = a mechanical lead (a hit is never a finding — read the code). *Sev* = the default severity; adjust for real impact and say why.
 
 **Recipes** use `rg` (ripgrep), which honours `.gitignore` — so `bin/`, `obj/`, and `packages/` are skipped without flags. Without ripgrep, `grep -rn --include='*.cs' --exclude-dir=bin --exclude-dir=obj` is equivalent.
@@ -85,6 +87,10 @@ rg -n "<pattern>" --glob '*.csproj'    # project-level checks
 | D8 | Background work uses `IHostedService` / `BackgroundService` | A `Thread`/`Timer` started in a constructor or controller | `rg -n "new Thread\(\|new Timer\(" --glob '*.cs'` | major |
 | D9 | Concurrent collections where shared state is genuinely concurrent | `Dictionary`/`List` mutated from multiple requests (see also E1) | `rg -n "static.*Dictionary<\|static.*List<" --glob '*.cs'` | blocker |
 | D10 | `IAsyncEnumerable` / streaming for large result sets | A whole table materialized into a `List<T>` and returned | `rg -n "ToListAsync\(\)" --glob '*.cs'` on unbounded queries | minor |
+| D11 | Shutdown cancellation is rethrown, not logged as a failure | A broad `catch (Exception)` in a loop or handler with no `OperationCanceledException` filter before it; deploys show up as job errors | `rg -n "catch \(Exception" -B6 --glob '*.cs'` near `ExecuteAsync` / run methods | major |
+| D12 | State-changing scheduled work runs once per cluster and is safe under overlap | The same job firing on every replica with no lease; a lease treated as a mutex, writes unguarded when a run outlives it | `rg -n "BackgroundService\|PeriodicTimer\|IJob\b" --glob '*.cs'`, then read each for a lease and a concurrency guard | major |
+| D13 | Each background item is idempotent and gets its own scope | A rerun or redelivery repeats a side effect; one `DbContext` reused across a batch after a failed `SaveChangesAsync` | Read each run method and consumer | major; blocker for money or outbound side effects |
+| D14 | A background loop's whole body is inside its error handling | One exception escapes `ExecuteAsync` and the host stops the service for good; a failure handler that can itself throw | `rg -n "ExecuteAsync" -A25 --glob '*.cs'` | blocker |
 
 ---
 
@@ -101,6 +107,9 @@ rg -n "<pattern>" --glob '*.csproj'    # project-level checks
 | E6 | `sealed` by default on concrete classes | Public concrete class, no `sealed`, no real subclass | `rg -n "public class " --glob '*.cs'` vs `rg -c "public sealed class"` | minor |
 | E7 | No `!` null-forgiving to silence the compiler | `x!.Foo` instead of a guard, `?.`, or a real fix | `rg -n "\w!\.\|\w!\)" --glob '*.cs'` | major |
 | E8 | Domain invariants enforced in the type, not by convention | Public setters allowing an invalid aggregate; no factory/guard | Read 2–3 aggregates | major |
+| E9 | Money is `decimal` or integer minor units, rounded once by one helper with an explicit `MidpointRounding` | `double`/`float` amounts; `Math.Round(x, 2)` with no mode, scattered across services; split parts that do not sum to the whole | `rg -n "(double\|float)\s+\w*(Amount\|Price\|Total\|Balance\|Fee\|Rate)" --glob '*.cs'`; `rg -n "Math\.Round\(" --glob '*.cs'` | blocker for float money, major otherwise |
+| E10 | A value that changes the result is required; unknown is not zero | An optional parameter or config default silently deciding a rate or mode; `?? 0` on a missing part of a total | `rg -n "\?\? 0\b\|= 0m\)" --glob '*.cs'` | major |
+| E11 | Calendar days are computed in code with an explicit time zone | `.Date` on a timestamp inside a query; a SQL cast to `date`; day boundaries taken from the server's or session's zone | `rg -n "\.Date\b\|AS date\|::date" --glob '*.cs'` | major |
 
 ---
 
@@ -143,6 +152,10 @@ rg -n "<pattern>" --glob '*.csproj'    # project-level checks
 | G16 | Transaction boundaries are explicit and minimal | Multi-aggregate writes with no transaction; or a transaction spanning an HTTP call | `rg -n "BeginTransactionAsync\|TransactionScope" --glob '*.cs'` | major |
 | G17 | `Find`/`First` results are null-checked before mutation | `var x = await _db.Orders.FindAsync(id); x.Status = …` with no null guard | `rg -n "FindAsync\(\|FirstOrDefaultAsync\(" -A3 --glob '*.cs'` | major |
 | G18 | Connection strings come from config/secret store | Literal connection string in `appsettings.json` or code | `rg -n "Server=\|Host=\|Data Source=" --glob '*.json' --glob '*.cs'` | blocker |
+| G19 | Unique violations are caught by constraint name and mapped | A bare `catch (DbUpdateException)`; check-then-insert with no unique index behind it | `rg -n "catch \(DbUpdateException" --glob '*.cs'` | major |
+| G20 | A sort feeding paging or first/last ends in a unique key | `OrderBy(x => x.CreatedAt).Skip(...)` — rows repeat or vanish across pages | `rg -n "OrderBy" -A3 --glob '*.cs' \| rg "Skip\|Take\|First\|Last"` | major |
+| G21 | Each migration runs against the previous release's code | A column dropped or renamed in the release that stops reading it; a non-nullable column added with no default | `rg -n "DropColumn\|RenameColumn\|nullable: false" --glob '**/Migrations/*.cs'` | major |
+| G22 | A state change and its event commit together | `SaveChangesAsync` followed by `Publish` with no outbox or retry — a broker blip loses the event | `rg -n "SaveChangesAsync" -A6 --glob '*.cs' \| rg "Publish\|Send"` | major |
 
 ---
 
@@ -160,6 +173,10 @@ rg -n "<pattern>" --glob '*.csproj'    # project-level checks
 | H7 | The contract is documented and versioned | No OpenAPI/Swagger, or a breaking change shipped with no version segment | `rg -n "AddSwaggerGen\|AddOpenApi\|MapOpenApi" --glob '*.cs'` | minor |
 | H8 | Long operations don't block the request thread | A 30-second job run inline in the request instead of queued | Read the slowest endpoints | major |
 | H9 | Health endpoints exist and are anonymous | No `/health`, or health requiring auth (breaks probes) | `rg -n "AddHealthChecks\|MapHealthChecks" --glob '*.cs'` | minor |
+| H10 | Breaking contract changes go add, migrate, remove | A DTO or event member renamed, removed or retyped in place; a nullable member made required | `git log -p` over contract types; read event and DTO diffs | blocker |
+| H11 | Liveness and readiness are separate | One health endpoint that checks the database is used as liveness, so an outage restarts every instance | `rg -n "MapHealthChecks\|AddHealthChecks" -A6 --glob '*.cs'` | major |
+| H12 | Collections and exports are bounded | No unique sort key; caller-chosen filters or sorts beyond an indexed allow-list; an export with no row ceiling or truncation flag; an empty selector meaning "everything"; CSV cells unguarded against formula injection | Read list and export endpoints | major |
+| H13 | Input is normalised and bounded | Blank strings treated as present; a date range or lookback with an open end | Read request validators | major |
 
 ---
 
@@ -180,6 +197,9 @@ rg -n "<pattern>" --glob '*.csproj'    # project-level checks
 | I10 | Outbound auth via a `DelegatingHandler` on a typed client | Manual `Authorization` header construction in business code | `rg -n "Headers.Authorization\|Bearer " --glob '*.cs'` | minor |
 | I11 | Client secrets only in a secret store | Secret in `appsettings*.json`, source, or a committed `.env` | `rg -ni "client_?secret" --glob '*.json' --glob '*.cs' --glob '*.yml'` | blocker |
 | I12 | Tenant isolation enforced server-side | Tenant taken from a request field instead of the token claim | `rg -n "TenantId" --glob '*.cs'` — trace the source | blocker |
+| I13 | Deny by default | No fallback authorization policy and no `RequireAuthorization()` on route groups; a hub or endpoint mapped outside the protected group | `rg -n "FallbackPolicy\|RequireAuthorization\|MapHub" --glob '*.cs'` | blocker |
+| I14 | Row ownership is enforced in the query the service returns | An unscoped `IQueryable` exposed to filtering or paging; ownership checked after paging; an admin bypass inside the ownership predicate; no test that a second caller cannot see the first one's rows | Read every list/get service method and its tests | blocker |
+| I15 | Test-only and fault-injection endpoints are off in production | A simulator, seed or fault endpoint mapped unconditionally or anonymous | `rg -n "Map(Get\|Post\|Put\|Delete)\(\"[^\"]*(test\|simulat\|fault\|seed)" -i --glob '*.cs'` | blocker |
 
 ---
 
@@ -198,6 +218,7 @@ rg -n "<pattern>" --glob '*.csproj'    # project-level checks
 | J8 | Retries only on idempotent operations | A blind retry policy wrapping a non-idempotent POST | `rg -n "Retry" -B4 --glob '*.cs'` | major |
 | J9 | Exceptions aren't control flow | Expected validation failures thrown and caught as flow | Read validation paths | minor |
 | J10 | Graceful shutdown honoured | `IHostApplicationLifetime`/token ignored by background work; in-flight work dropped | `rg -n "BackgroundService\|ExecuteAsync\(CancellationToken" -A10 --glob '*.cs'` | minor |
+| J11 | Fixes remove the cause | A catch returning a default, a retry around a deterministic failure, a relaxed validator or a fallback that hides missing data; a deliberate workaround with no label, owner, metric or removal condition | `rg -n "catch[^{]*\{\s*return (default\|null\|0\|false)" -U --glob '*.cs'` | major |
 
 ---
 
@@ -213,6 +234,7 @@ rg -n "<pattern>" --glob '*.csproj'    # project-level checks
 | K5 | No hardcoded URLs / hosts / ports | Literal `https://api.internal…` in a service | `rg -n "https?://" --glob '*.cs'` | major |
 | K6 | Feature toggles read through config, not recompiled constants | `const bool UseNewFlow = true` | `rg -n "const bool" --glob '*.cs'` | minor |
 | K7 | Config keys are consistent and namespaced | Three spellings of the same section across projects | `rg -o "\"[A-Z]\w+:[A-Za-z:]+\"" --glob '*.cs' \| sort -u` | nit |
+| K8 | Options are validated for shape and limits are clamped | Options checked for presence only; a URL that is not absolute; an interval or batch size of zero that spins a loop | `rg -n "ValidateOnStart\|ValidateDataAnnotations\|IValidateOptions" --glob '*.cs'` | major |
 
 ---
 
@@ -237,6 +259,7 @@ rg -n "<pattern>" --glob '*.csproj'    # project-level checks
 | L14 | Loki labels stay low-cardinality | `order_id`/`user_id` configured as Loki **labels** rather than JSON fields | `rg -n "Labels\|labels:" --glob '*.json' --glob '*.yml'` | major |
 | L15 | Trace context propagated across async boundaries | Queue/bus messages published with no `traceparent` injected — the trace breaks at the hop | `rg -n "Propagators\|Inject\(" --glob '*.cs'` vs publish sites | major |
 | L16 | OTel package versions pinned as one train | Instrumentation packages at a different major than `OpenTelemetry` core | `rg -n "OpenTelemetry[^\"]*Version" --glob '*.csproj' --glob '*.props'` | minor |
+| L17 | Meters come from `IMeterFactory`; silent skips are counted | `new Meter(` in application code [net8+]; an item skipped with no metric and no log | `rg -n "new Meter\(" --glob '*.cs'`; `rg -n "continue;" -B3 --glob '*.cs'` | minor |
 
 ---
 
@@ -254,6 +277,7 @@ rg -n "<pattern>" --glob '*.csproj'    # project-level checks
 | M7 | Logic-bearing types have unit tests | Handlers, strategies, resolvers, decorators, calculators, validators, mappers with no test class — per `unit-testing`'s selection matrix | List logic-bearing types, compare with `rg -l "Tests" --glob '*Tests.cs'`; spot-check 3 handlers/strategies | major |
 | M8 | The unit-test project stays in-process | `WebApplicationFactory`, Testcontainers, or a real connection string inside a project named `*.UnitTests`/beside the unit fixtures — the fence has moved | `rg -n "WebApplicationFactory\|Testcontainers\|ConnectionString" --glob '*UnitTests*'` | major |
 | M9 | No assertion-free or in-memory-DB "unit" tests | A `[Test]` whose body only exercises code, or `UseInMemoryDatabase` standing in for a repository test (a false-negative machine) | `rg -n "UseInMemoryDatabase" --glob '*.cs'`; scan fixtures for bodies with no `Assert`/`Received`/`Should` | major |
+| M10 | Every new test was seen failing; a fix ships its regression test | A bug-fix change with no test that fails without it; a test that passes with the guarded line deleted | Read the change's tests against its diff | major |
 
 ---
 

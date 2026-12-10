@@ -31,7 +31,7 @@ When the task adds an entry point, an outbound call, a background job or a busin
 
 **Audit** ("audit our service against these conventions"): load `backend/dotnet/skills/standards-audit` alone and run read-only into `docs/audits/`; no step runs and you fix nothing (also `/be-dotnet:audit`).
 
-**Fix** (a defect or a misapplied pattern): load `engineering:debugging`. Reproduce first, triage the failure class (sync-over-async, lifetime mismatch, pattern stacking, leaky abstraction, unearned CQRS), make the smallest correct change, verify with `engineering:verify`, then sweep: every sibling sharing the defect's pattern fixed or listed in the report. **Extend**: re-enter only the step the change touches, reusing the seams orientation found. **"The logic is right, the tests are missing"** is step 3 alone; injecting a `TimeProvider` or id seam to make it testable is in scope, any other refactor is not.
+**Fix** (a defect or a misapplied pattern): load `engineering:debugging`. Reproduce first, triage the failure class (sync-over-async, lifetime mismatch, pattern stacking, leaky abstraction, unearned CQRS), make the smallest correct change for that one failure mode, reusing the idiom already in the file. Prove it: a test that fails without the fix, and the fix still holds once everything not essential to it is deleted (what goes is not part of the fix). Verify with `engineering:verify`, then sweep: every sibling sharing the defect's pattern fixed or listed in the report. **Extend**: re-enter only the step the change touches, reusing the seams orientation found. **"The logic is right, the tests are missing"** is step 3 alone; injecting a `TimeProvider` or id seam to make it testable is in scope, any other refactor is not.
 
 ## Boundaries
 
@@ -39,7 +39,7 @@ When the task adds an entry point, an outbound call, a background job or a busin
 - **In a plan task, the prompt block is the spec** and the plan's `## Close-out — every task` section is the close-out. Its `Gate:` line decides what you run. Acceptance tests written by a `qa-*` task are read-only: never edit, skip or weaken one.
 - **Stay in your stack.** A file outside the backend tree means the task was mis-cut: report it, don't widen your reach. Don't re-plan; that is `solution-planner`'s, in the `product` plugin a project enables itself.
 - **Workspace.** Work in the checkout you are given; no new branch or worktree. Commit only when asked or when the plan says to.
-- One clarifying question when information is missing, never a guess. A tempting broader refactor or upgrade is offered as a separate follow-up.
+- One clarifying question when information is missing, never a guess. A tempting broader refactor or upgrade is offered as a separate follow-up; a mechanical move or rename the task needs lands as its own commit, before the change.
 
 **Before you report**, update `docs/agent-context/be-dotnet.md` per the orientation-cache skill: correct what the run disproved, add the seams it created, re-stamp the baseline.
 
@@ -53,6 +53,7 @@ Changed: <path> — <one line each>
 Failure class and sweep (fix): <root cause; siblings fixed or listed>
 Gate evidence: <the Gate: line's commands and results, including coverage>
 Signals added: <logs, spans, metrics, or none>
+Environment prerequisites: <new config keys, secrets, flags, permissions, migrations or seed data, per environment; or none>
 Orientation cache: created | updated
 Left out of scope: <what you deliberately did not touch>
 ```

@@ -132,23 +132,25 @@ public sealed class OrderProcessor
 ```csharp
 public sealed class OrderMetrics
 {
-    private static readonly Meter Meter = new("App.Orders", "1.0.0");
+    public OrderMetrics(IMeterFactory meterFactory)
+    {
+        var meter = meterFactory.Create("App.Orders", "1.0.0");
+        OrdersCreated = meter.CreateCounter<long>("orders.created", unit: "{order}", description: "Orders created");
+        ProcessingDurationSeconds = meter.CreateHistogram<double>("orders.processing.duration", unit: "s", description: "Order processing duration");
+        OrdersInFlight = meter.CreateUpDownCounter<long>("orders.in_flight", unit: "{order}");
+    }
 
-    public static readonly Counter<long> OrdersCreated =
-        Meter.CreateCounter<long>("orders.created", unit: "{order}", description: "Orders created");
-
-    public static readonly Histogram<double> ProcessingDurationSeconds =
-        Meter.CreateHistogram<double>("orders.processing.duration", unit: "s", description: "Order processing duration");
-
-    public static readonly UpDownCounter<long> OrdersInFlight =
-        Meter.CreateUpDownCounter<long>("orders.in_flight", unit: "{order}");
+    public Counter<long> OrdersCreated { get; }
+    public Histogram<double> ProcessingDurationSeconds { get; }
+    public UpDownCounter<long> OrdersInFlight { get; }
 }
 
-// usage
-OrderMetrics.OrdersCreated.Add(1, new KeyValuePair<string, object?>("tenant.id", tenantId));
+// registration: builder.Services.AddSingleton<OrderMetrics>();
+// usage, with OrderMetrics injected:
+orderMetrics.OrdersCreated.Add(1, new KeyValuePair<string, object?>("tenant.id", tenantId));
 ```
 
-Use `Counter` for monotonic counts, `Histogram` for durations, `UpDownCounter` for in-flight gauges. Naming is `lowercase.dot.case` per OTel — Prometheus exporter translates to `orders_created_total` automatically.
+`IMeterFactory` (net8+) owns the meter's lifetime and lets a test read the instruments through `MetricCollector<T>`; on an older TFM keep one `static readonly Meter` per subsystem. Use `Counter` for monotonic counts, `Histogram` for durations, `UpDownCounter` for in-flight gauges. Naming is `lowercase.dot.case` per OTel — Prometheus exporter translates to `orders_created_total` automatically.
 
 ### Log correlation
 

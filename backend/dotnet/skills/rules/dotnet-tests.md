@@ -4,7 +4,7 @@ paths:
   - "**/*.{Application,Domain,Infrastructure}.Tests/**/*.cs"
 ---
 
-<!-- be-dotnet rules v2 (2026-11-21): unit tests. Installed by /be-dotnet:rules; edit the paths above to this project's unit-test projects (integration and E2E suites belong to qa-dotnet). -->
+<!-- be-dotnet rules v3 (2026-12-10): unit tests. Installed by /be-dotnet:rules; edit the paths above to this project's unit-test projects (integration and E2E suites belong to qa-dotnet). -->
 
 # .NET unit test standards
 
@@ -19,6 +19,7 @@ Severity tags as in the core .NET rules: **blocker**, **major**, **minor**, **ni
 - Fake only types you own: never substitute `DbContext`, `HttpClient`, `TimeProvider` or an SDK client, and never a concrete class. *major*
 - No `InternalsVisibleTo` or reflection to reach private behaviour; extract the class. Assert the return value, the state changed or the message sent, never `Received()` on a collaborator the class owns; a call that is the contract (an event published, an email sent) may be asserted. *major*
 - Do not test the framework, records or DTOs, and assert the field a test is about, not a whole record. *minor*
-- No `[Ignore]` without a linked issue. *minor*
+- Every new test is seen failing once by breaking the behaviour it guards; a bug fix ships a test that fails without the fix. *major*
+- No `[Ignore]` without a linked issue; no culture-dependent formatting or random data without a fixed seed. *minor*
 - Test data with four or more fields comes from a builder. *minor*
-- New code ships with unit tests covering at least 80% of the branches it wrote (coverlet + ReportGenerator); only an asserting test counts. *major*
+- New code ships with unit tests covering at least 80% of the branches it wrote, 90% for money, authorization and deletion (coverlet + ReportGenerator); only an asserting test counts, and a branch no test can reach is deleted. *major*
