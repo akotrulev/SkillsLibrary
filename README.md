@@ -6,13 +6,14 @@ A shared library of Claude skills and rules for backend, frontend, DevOps, obser
 
 ### Install as a Claude Code plugin (recommended)
 
-The repo is a Claude Code plugin marketplace of **24 plugins**. Add it once, then install **one plugin per category** for your project — `qa-*`, `fe-*`, `mobile-*`, `desktop-*`, `be-*` are the categories with several stacks; every other plugin is its own category. Claude Code handles fetching and updates, no cloning or syncing required.
+The repo is a Claude Code plugin marketplace of **26 plugins**. Add it once, then install **one plugin per category** for your project — `qa-*`, `fe-*`, `mobile-*`, `desktop-*`, `be-*`, `ai-*` are the categories with several stacks; every other plugin is its own category. Claude Code handles fetching and updates, no cloning or syncing required.
 
 **Shared layers install themselves.** Anything used by more than one category lives in exactly one plugin, and the others declare it as a `dependency`:
 
 | Plugin | Pulls in |
 |---|---|
 | `qa-*` · `be-*` · `devops` · `product` | `engineering` |
+| `ai-*` | `engineering` + `tooling` |
 | `fe-*` · `mobile-*` · `desktop-*` | `engineering` + `design` |
 | `data` · `tooling` · `training-data` · `penetration-testing` · `security-governance` | nothing |
 
@@ -23,10 +24,7 @@ The repo is a Claude Code plugin marketplace of **24 plugins**. Add it once, the
 /plugin install engineering@skills-library         # technical workflow: debugging, verification, audits, untested code
 /plugin install product@skills-library             # planning, documentation, requirements, business analysis: refine, feature, plan, document
 /plugin install design@skills-library              # visual/UX craft layer + ui-ux-pro-max corpus + design audit
-/plugin install qa-java@skills-library             # complete Java 21 QA toolkit
 /plugin install qa-dotnet@skills-library           # complete .NET 10 / C# QA toolkit (8/9 supported)
-/plugin install qa-typescript@skills-library       # complete TypeScript QA toolkit
-/plugin install fe-blazor@skills-library           # complete Blazor (.NET 8/9/10) frontend toolkit
 /plugin install fe-react@skills-library            # complete React 19/18 (Next.js App Router / Vite) frontend toolkit
 /plugin install mobile-react-native@skills-library # React Native + Expo (SDK 57) mobile toolkit
 /plugin install mobile-ios@skills-library          # Swift / SwiftUI iOS toolkit
@@ -34,10 +32,9 @@ The repo is a Claude Code plugin marketplace of **24 plugins**. Add it once, the
 /plugin install desktop-macos@skills-library        # Swift / SwiftUI macOS toolkit (+ AppKit lane)
 /plugin install desktop-windows@skills-library      # WinUI / C# Windows 11 toolkit (+ WPF, WinForms, C++/WinRT)
 /plugin install be-dotnet@skills-library           # .NET 10 backend design-pattern + EF Core + Auth0/Cognito toolkit
-/plugin install be-java@skills-library             # Java 21 / Spring Boot backend design-pattern + JPA + Auth0/Cognito toolkit
-/plugin install be-node@skills-library             # Node 24 / TypeScript backend design-pattern + Prisma toolkit
 /plugin install be-python@skills-library           # Python 3.13 sandboxed upload-processing worker (Pillow / rembg / VTracer, no-network container, pytest)
-/plugin install be-rust@skills-library             # Rust (edition 2024) axum + tokio + sqlx backend toolkit: async correctness, profiling/benchmarks, tracing + OTel
+/plugin install ai-typescript@skills-library       # TypeScript agent loops and AI libraries: Anthropic SDK, Claude Agent SDK, Vercel AI SDK, scripted-model tests
+/plugin install ai-python@skills-library           # Python agent loops and AI libraries: Anthropic SDK, Claude Agent SDK, pytest with a scripted model
 /plugin install devops@skills-library              # platform / delivery lane: docker, kubernetes, IaC, cloud deploy, CI hosts + infra security
 /plugin install data@skills-library                # complete database-engineering toolkit (8 engines)
 /plugin install penetration-testing@skills-library # offensive kill-chain + purple-team detection validation
@@ -51,7 +48,7 @@ The repo is a Claude Code plugin marketplace of **24 plugins**. Add it once, the
 Install at user scope, keep every `skills-library` plugin `false` in `~/.claude/settings.json`, and enable the project's set in the project's `.claude/settings.json` — the higher scope wins per plugin:
 
 ```json
-{ "enabledPlugins": { "be-java@skills-library": true, "fe-react@skills-library": true, "qa-typescript@skills-library": true,
+{ "enabledPlugins": { "be-dotnet@skills-library": true, "fe-react@skills-library": true, "qa-dotnet@skills-library": true,
                       "engineering@skills-library": true, "product@skills-library": true, "design@skills-library": true } }
 ```
 
@@ -67,11 +64,12 @@ A model can run them too: asked to "set up this project", it reads `enabledPlugi
 
 | Command | Loads when a session touches |
 |---|---|
-| `/be-dotnet:rules` · `/be-java:rules` · `/be-node:rules` · `/be-python:rules` · `/be-rust:rules` | the stack's source, persistence, test and config files |
-| `/fe-react:rules` · `/fe-blazor:rules` | components, styles, tests, config |
+| `/be-dotnet:rules` · `/be-python:rules` | the stack's source, persistence, test and config files |
+| `/ai-typescript:rules` · `/ai-python:rules` | the lane's source, test and config files |
+| `/fe-react:rules` | components, styles, tests, config |
 | `/mobile-ios:rules` · `/mobile-android:rules` · `/mobile-react-native:rules` | the app's source, UI, persistence, tests, localisation |
 | `/desktop-macos:rules` · `/desktop-windows:rules` | the app's source, UI, persistence, tests, localisation |
-| `/qa-java:rules` · `/qa-dotnet:rules` · `/qa-typescript:rules` | test suites, page objects, API clients, test CI jobs |
+| `/qa-dotnet:rules` | test suites, page objects, API clients, test CI jobs |
 | `/data:rules` | SQL, schema and migration files (engine files only for the engines the project uses) |
 | `/devops:rules` | Dockerfiles, compose, Kubernetes/Helm, Terraform/Bicep, build and deploy pipelines, env/config files |
 | `/engineering:rules` | `docs/audits/` rounds |
@@ -104,9 +102,9 @@ Skill and command names do not change, only the plugin prefix: a skill or comman
 
 ### Typing names
 
-Skills and commands are `/<plugin>:<name>`. A bare `/<name>` works while only one enabled plugin has that name; when two do (for example `forms` in `fe-react` and `mobile-react-native`), type the plugin-qualified form. A plugin's front-door command is the plugin's own name (`/fe-react`, `/be-java`, `/data`, `/devops`), so a bare `/fe-react` keeps working. Skill names are the topic only — the plugin namespace already carries the domain and the stack.
+Skills and commands are `/<plugin>:<name>`. A bare `/<name>` works while only one enabled plugin has that name; when two do (for example `forms` in `fe-react` and `mobile-react-native`), type the plugin-qualified form. A plugin's front-door command is the plugin's own name (`/fe-react`, `/be-dotnet`, `/data`, `/devops`), so a bare `/fe-react` keeps working. Skill names are the topic only — the plugin namespace already carries the domain and the stack.
 
-**One self-contained plugin per language** — `qa-java`, `qa-dotnet`, `qa-typescript`. Each is a complete QA toolkit for its stack: it bundles every discipline (API / UI / mobile / performance / LLM authoring and review, BDD living documentation, deep verification, contracts, chaos, feature flags) **plus** the shared, cross-cutting capabilities that used to be separate peer plugins:
+**One self-contained QA plugin, `qa-dotnet`** (the frozen `qa-java` and `qa-typescript` keep the same shape; see Frozen lanes). It is a complete QA toolkit for .NET: it bundles every discipline (API / UI / mobile / performance / LLM authoring and review, BDD living documentation, deep verification, contracts, chaos, feature flags) **plus** the shared, cross-cutting capabilities that used to be separate peer plugins:
 
 - **Manual QA** — the language-agnostic `qa/manual` process skills and the `qa-test-case-designer`, `qa-test-planner`, `qa-feature-spec-writer`, `qa-explorer` and `qa-manual-tester` agents (test-basis analysis, business-first test design — end-to-end journeys, rules and calculations before field validation — cross-feature test design, hands-on exploration of a running web or mobile app, executable runbooks that carry a suite out across API, UI and DB, test-case / test-plan / bug-report / charter writing).
 - **Test audit** — `test-audit`, a read-only sweep that ranks tests by upkeep against protection and saves findings to `docs/audits/`.
@@ -118,20 +116,41 @@ So installing a single plugin gives you the stack's authoring/verification skill
 
 **The other plugins:**
 
-- **`fe-blazor`** — the Blazor (.NET 8/9/10) frontend **development** stack: 23 `fe-blazor` skills (scaffold, state, styling, forms, data access, realtime, quality layers, bUnit + pure-logic tests, hostile reviewer), the step-by-step `fe-blazor` orchestrator agent, plus `auth/auth0-blazor`. The `design` craft skills — including the **`ui-ux-pro-max` design-intelligence corpus**, the source of truth for every design fact — arrive through the `design` dependency, with **`/design:audit`** (see below).
 - **`fe-react`** — the React 19/18 + TypeScript frontend **development** stack (Next.js 15 App Router / RSC primary, Vite SPA fallback, shadcn/ui + Tailwind default): 26 `fe-react` skills, the step-by-step `fe-react` orchestrator agent, plus `auth/auth0-react` and the bundled React performance, composition and view-transitions rule sets. The `design` craft skills arrive through the `design` dependency. Includes `/fe-react:audit` — a one-call, read-only conformance sweep of an existing codebase against every convention the plugin defines, saved as a re-runnable findings report in `docs/audits/`. Both `fe-*` plugins get the **`design-auditor`** agent (`/design:audit`) through `design` — the one-call, read-only sweep of the whole UI across every design altitude at once (visual identity, tokens, IA, Nielsen heuristics, flow friction, responsiveness, UI-code guidelines, copy voice, charts, icons, brand fidelity, **design-time accessibility**, **ethical patterns**, **AI-feature UX**, **motion**, **landing structure**), every section judged against the `ui-ux-pro-max` design corpus, with its own screenshot capture per user task (Playwright MCP by default, Claude in Chrome as the backup), cross-altitude deduplication, and re-runnable rounds in `docs/audits/`.
 - **`be-dotnet`** — the .NET (10 primary / 8-9 supported) backend **design-pattern + persistence + unit-test** stack: `pattern-guide`/`pattern-writer`/`code-review`/`database-code` (EF Core)/`unit-testing` (NUnit 4 + NSubstitute + `FakeTimeProvider`) + `auth0`/`cognito` (JWT bearer validation, RBAC, Client Credentials M2M), the step-by-step `be-dotnet` orchestrator agent, plus the stack-agnostic `architecture-review` and `patterns` skills. Planning and reverse-documentation (`/product:plan-system`, `/product:document-system`) come from `product`, which a project enables itself.
-- **`be-java`** — the Java 21 + Spring Boot 3.x backend **design-pattern + persistence + unit-test** stack: the same six skills, Spring-idiomatic (JPA/Hibernate + Spring Data, Spring Security OAuth2 Resource Server for `auth0`/`cognito`, `unit-testing` on JUnit 5 + Mockito + AssertJ with **no Spring context**), the step-by-step `be-java` orchestrator agent, plus the stack-agnostic `architecture-review` and `patterns` skills. Planning and reverse-documentation (`/product:plan-system`, `/product:document-system`) come from `product`, which a project enables itself.
-- **`be-node`** — the Node (24 primary / 22 maintenance) + TypeScript strict backend **design-pattern + persistence + unit-test** stack: `pattern-guide`/`pattern-writer`/`code-review`/`database-code` (Prisma default / Drizzle / TypeORM)/`unit-testing` (Vitest, DI over `vi.mock`, both `Result` branches), the step-by-step `be-node` orchestrator agent, plus the stack-agnostic `architecture-review` and `patterns` skills (no `auth0`/`cognito` skill yet — a known gap). Planning and reverse-documentation come from `product`, which a project enables itself.
 - **`be-python`** — the Python 3.13 (3.12 / 3.14 supported) **sandboxed upload-processing worker** stack, the one isolated Python process an otherwise-TypeScript repo needs: `pattern-guide`/`pattern-writer` (uv + ruff + `mypy --strict`, tagged-union `Result`, `Protocol` injection, `pydantic-settings`, JSON logging) / **`media-processing`** (content-sniffed validation, allowlist SVG sanitising that rejects rather than strips, total EXIF/GPS/XMP strip, rembg, VTracer, DPI verdict, dominant colours, resize ladders) / **`sandboxed-worker`** (baked checksum-verified weights, no outbound network, non-root read-only container, per-job spawned child with rlimits and a wall-clock kill) / **`unit-testing`** (pytest with self-proving hostile fixture builders and a `model` lane) / `conventions-review` (an untrusted-input checklist) and the step-by-step `be-python` orchestrator agent. Planning and reverse-documentation come from `product`, which a project enables itself.
-- **`be-rust`** — the Rust (current stable, edition 2024 primary / 2021 supported) **backend service and library** stack on axum 0.8 + tokio + sqlx 0.9: `pattern-guide` (ownership in signatures, enum vs generic vs `dyn` dispatch, newtype, typestate, `thiserror` vs `anyhow`, shared state) / `pattern-writer` (Cargo.toml with lints configured once, typed config, `thiserror` errors mapped once to RFC 9457 problem+json, `AppState`, handlers and tower-http layers, crate-per-module workspaces the compiler enforces) / **`async-concurrency`** (task ownership, cancellation and `select!` cancel safety, no lock across `.await`, blocking off the runtime, backpressure, timeouts, graceful shutdown) / `database-code` (sqlx compile-checked queries and offline metadata, migrations, transactions, optimistic concurrency, `UNNEST` bulk, `SqlSafeStr`) / `unit-testing` (cargo test / nextest, `rstest`, `proptest`, paused tokio time, fakes before `mockall`, the 80% branch floor via `cargo +nightly llvm-cov --branch`) / **`performance`** (benchmark → profile → fix the top frame: criterion / divan / gungraun, samply / perf / heaptrack / tokio-console, allocation, hashing, release profiles, PGO, allocators, compile times) / `code-review`, the step-by-step `be-rust` and `observability-engineer-rust` agents (`tracing` + `tracing-opentelemetry` over OTLP), plus `backend/_shared`. No Rust QA plugin exists yet: black-box HTTP tests go to `qa-api-typescript`, and `#[sqlx::test]` / router tests are written by `be-rust` on request.
+- **`ai-typescript`** — the TypeScript (Node 24 primary / 22 supported) **AI-engineering** stack for agent loops and AI libraries on the Anthropic TypeScript SDK, the Claude Agent SDK or the Vercel AI SDK: `agent-design` (the stack-neutral rules: one loop per agent, typed tools with one result envelope, tool-error repair, per-principal isolation, turn/cost/time budgets with a kill switch, stable prompt prefixes, human approval on consequential tools, what is logged), `agent-runtime` (SDK syntax read from the vendors' pages), `unit-testing` (Vitest with a scripted model, a fake clock and a no-spend guard, 80% branch floor), `conventions-review`, the `rules` installer and the step-by-step `ai-typescript` orchestrator agent. Depends on `engineering` and `tooling`; MCP servers go through `tooling:mcp-builder`, real-model evals through `qa-dotnet`, on-screen AI behaviour through `design:ai-experience`. In the manifest its `category` is `development`; the surface check's `ai` stack category comes from the name prefix.
+- **`ai-python`** — the Python (3.13 primary / 3.12 and 3.14 supported) twin of `ai-typescript` on the Anthropic Python SDK and the Claude Agent SDK: the same `agent-design`, plus `agent-runtime`, `unit-testing` (pytest with a scripted model, an injected clock and a no-spend guard), `conventions-review`, `rules` (uv, ruff, `mypy --strict`, pydantic at every tool and model boundary) and the `ai-python` agent. MCP servers go through `tooling:mcp-builder`'s Python lane. The sandboxed upload worker stays with `be-python`.
 - **`devops`** — the platform / delivery lane, the path from a built service to a running one: 9 cloud/CI-keyed skills (docker, kubernetes, infrastructure-as-code, aws-deployment, azure-deployment, github-actions, gitlab-ci, azure-pipelines, environment-config) and two stack-agnostic agents — **`devops-engineer`** builds, **`devops-auditor`** audits read-only. Unlike the stack-first plugins these skills are keyed to *tools* rather than languages, so picking which to load **is** the design decision: both agents inspect the repo, derive what the workload requires, and **confirm the tool stack (or the audit scope) with you before loading a single skill**. `/devops:audit` is the read-only conformance sweep of an existing setup — image, IaC, k8s, deploy target, pipeline, identity, secrets — saved as a re-runnable findings report in `docs/audits/`. OIDC / Workload Identity Federation throughout; no static cloud credentials anywhere.
 - **`penetration-testing`** — the **offensive** half of the `security/` domain, language-agnostic throughout (every tool is a Docker/CLI binary). Seven kill-chain skills — recon-enumeration, initial-access, privilege-escalation, lateral-movement, credential-attacks, post-exploitation, penetration-testing:reporting — plus the two purple-team skills (`atomic-simulation` detonates known ATT&CK techniques, `detection-validation` then asserts the SIEM/alert actually fired). Three agents: **`penetration-tester`** runs the full chain to prove an attacker could chain findings into impact, **`security-test-planner`** sequences an assessment across every lane before it starts, and **`purple-team-engineer`** re-runs technique sets on a cadence to catch detection drift. **The safety model is load-bearing and non-optional:** every run refuses to start without a committed engagement scope file (`docs/security/engagement-<NNN>.md` — in-scope hosts, hard exclusions, blast-radius cap, window, named authorizer), re-reads it before every step, treats authorization as expiring rather than cached, requires per-act opt-in for anything irreversible, **never** does DoS, redacts all recovered loot out of the report, logs every action, verifies cleanup, and halts mid-run rather than quietly narrowing scope. Spines are MITRE ATT&CK Enterprise + CVSS. It finds and retests; it never remediates.
 - **`security-governance`** — the **defensive / blue-team** half, at CISO altitude. Four governance skills: `detection-engineering` (vendor-neutral Sigma rules as code, unit-tested against a true-AND-benign log sample before deploy, each mapped to a pinned ATT&CK technique), `security-hardening` (nonce + `strict-dynamic` CSP, the OWASP Secure Headers baseline, OWASP CRS on Coraza/ModSecurity rolled out detection-only → tuned → blocking), `secrets-hardening` (rotate-first-purge-second, the two-slot rotation runbook, Vault/ESO/SOPS wiring, dynamic over static-and-rotated), and `compliance-evidence-mapping` (the library's own controls and tests mapped to SOC 2 / PCI DSS 4.0.1 / ISO 27001:2022 / GDPR — it **maps, never certifies**). The **`security-architect`** agent is the roll-up: it consumes findings from *every* lane, normalizes offensive CVSS against the library severity table onto one risk band, and produces one posture picture — risk register, ATT&CK coverage map, evidence register with gaps, leverage-ordered roadmap. `/security-governance:audit` is its read-only conformance sweep (14 sections, 127 checks). It authors governance artifacts and prescribes; it never runs a scan and never edits application code.
 - **`data`** — the database-engineering stack: 8 version-aware per-engine skills (PostgreSQL, SQL Server / Azure SQL, MySQL, MongoDB, Redis / Valkey, DynamoDB, Cosmos DB, Elasticsearch / OpenSearch), 4 cross-engine `_shared` skills (schema-design, migrations, caching-patterns, slow-query-fixes), and the step-by-step `data-architect` agent.
 - **`training-data`** — the **LLM/VLM training-data engineering** domain: building the datasets a *small* model trains on, as distinct from `ai-development/` (apps built *on top of* a hosted model) and from QA's `ai-feature-testing` (which *tests* a model). Eight skills cover all four training stages (pretraining corpus, instruction/SFT, preference/DPO, evaluation sets) across both modalities (text and image-text), by curation and/or teacher-model synthesis as equal-weight lanes, over three shared foundations: the on-disk contract (`training-data:dataset-formats`), the quality gate (`training-data:data-quality`), and the synthesis engine (`training-data:synthetic-generation`). Two agents — the step-by-step **`dataset-engineer`** builder and the read-only **`dataset-auditor`**. Two invariants hold everywhere: **decontamination runs last and always** (no eval number is trustworthy until the train split has been checked against its eval targets — the teacher model is itself a prime contamination source), and **synthetic data is a flagged draft, never verified truth**. Out of scope: training the model and the training harness itself.
-- **`tooling`** — the agent-drivable-surface lane: turn a project, or a chosen set of its functionalities, into something an agent (or a script, or a CI step) can drive **correctly on the first call**. Its one rule is *contract first, code second* — `tooling:capability-contract` reads the codebase's entry points and writes one reviewable contract document (capability table with a `file:line` source per row, typed inputs carrying their examples, an error table whose last column is *what the caller does next*, the multi-step flows, and the dependency + trust boundary), and `tooling:mcp-builder` / `tooling:cli-builder` then render **that** document mechanically into an MCP server and/or a subcommand CLI sharing one response envelope, one closed error vocabulary, clamped paging, and a gate on every destructive capability. MCP defaults to the TypeScript SDK (in-process for Node projects, a sidecar for anything reachable over HTTP, stack-native .NET / Spring AI only when the capabilities are in-process and unreachable otherwise); the CLI matches the project's stack (commander · System.CommandLine · picocli). One agent, `tooling-engineer`. Distinct from `ai-development/mcp-builder`, which wraps a **third-party API with no local codebase**.
+- **`tooling`** — the agent-drivable-surface lane: turn a project, or a chosen set of its functionalities, into something an agent (or a script, or a CI step) can drive **correctly on the first call**. Its one rule is *contract first, code second* — `tooling:capability-contract` reads the codebase's entry points and writes one reviewable contract document (capability table with a `file:line` source per row, typed inputs carrying their examples, an error table whose last column is *what the caller does next*, the multi-step flows, and the dependency + trust boundary), and `tooling:mcp-builder` / `tooling:cli-builder` then render **that** document mechanically into an MCP server and/or a subcommand CLI sharing one response envelope, one closed error vocabulary, clamped paging, and a gate on every destructive capability. MCP defaults to the TypeScript SDK (in-process for Node projects, a sidecar for anything reachable over HTTP, stack-native .NET / Spring AI only when the capabilities are in-process and unreachable otherwise), with a Python lane on the `mcp` SDK's `MCPServer` for Python services; the CLI matches the project's stack (commander · System.CommandLine · picocli, and `argparse` under uv for Python). One agent, `tooling-engineer`. Distinct from `ai-development/mcp-builder`, which wraps a **third-party API with no local codebase**.
 - **`product`** — planning, documentation and business analysis, in one plugin (25 skills, 4 agents, 4 commands; depends on `engineering`). **Two planning front doors:** `/product:plan-system` (the `solution-planner` agent) turns a vision for a whole system into one system plan — vision and scope, a thin skeleton, epics, and a flat list of features, each with a paste-ready `/product:plan-feature` prompt — and `/product:plan-feature` takes one feature through the interview, an approved spec with its acceptance criteria and the implementation plan Plan Queue runs, then writes the result back into the system plan. The twelve skills that are only steps inside them are hidden. The **reasoning** lane (`product:knowledge-base`, `product:process-flow`, `product:state-grid`, `product:decision-table`, `product:dependency-map`, the 11-class `product:conflict-check` + the `business-analyst` agent) keeps a persistent per-project business model, detects conflicts between features, and audits a backlog written elsewhere.
+
+### Frozen lanes
+
+Six plugins are **frozen** (2026-12-15): `be-java`, `be-node`, `be-rust`, `qa-java`, `qa-typescript` and `fe-blazor`. The library's defaults are .NET for backends and QA, React for front ends, and TypeScript and Python for AI work.
+
+- **Still registered and installable.** The manifest entry, folder, skills, agents and rules skill stay, so a project that enables one keeps working.
+- **Marked.** Each manifest `description` starts `Frozen (2026-12-15): no new projects.`
+- **Not maintained.** No new skill and no version bump; a change goes in only to keep the plugin loading.
+- **Not offered.** No kept skill, agent, command or default names a frozen plugin for new work, and none is in the install block above.
+- **Removed later**, one plugin at a time, once no project enables it.
+
+| Frozen plugin | Move to |
+|---|---|
+| `be-java` · `be-node` · `be-rust` | `be-dotnet` (agent loops: `ai-typescript` or `ai-python`) |
+| `qa-java` · `qa-typescript` | `qa-dotnet` |
+| `fe-blazor` | `fe-react` |
+
+A project still on one keeps using `/<plugin>`, `/<plugin>:rules` and its agents unchanged. **Moving a project off a frozen lane:**
+
+1. In `.claude/settings.json` `enabledPlugins`, set the frozen plugin to `false` (or remove it) and enable the replacement.
+2. Install the replacement from the project root (`claude plugin install <plugin>@skills-library --scope project`) and reload the session.
+3. Run the replacement's rules skill (`/be-dotnet:rules`, `/qa-dotnet:rules`, `/fe-react:rules`, `/ai-typescript:rules` or `/ai-python:rules`).
+4. Delete the old `.claude/rules/<frozen-plugin>/` folder and commit `.claude/rules/` with the settings.
 
 ### The `engineering` and `product` plugins and the always-on internals
 
@@ -153,9 +172,9 @@ Three skills are **unregistered and loaded by path only** — they never appear 
 
 **Every skill is already slash-invocable as `/<plugin>:<name>`** — `/design:tokens`, `/product:decision-table`, `/qa-<stack>:bug-report-writer`, `/engineering:audit-feature` — except the twelve hidden `product` steps, which set `user-invocable: false` and are read by path by the front door that runs them; the commands below are the agent entry points. **Only front doors are listed to the model**: each plugin's `rules` skill, the `product` and `engineering` workflow skills (`plan-feature`, `notebooklm`, `debugging`, `verify`, `writing-for-agents` and six more), `design:prototype` and two QA skills no agent loads. Every other skill carries `disable-model-invocation: true`, so it costs a session nothing until its agent or command reads it or you type its name; a session will not load it on a description match (CONTRIBUTING.md, "Front doors"). Prefer the agent for anything that touches code: an agent's first act is version detection (TFM / React major / engine version / Node major) plus reading existing files for conventions, and a skill invoked directly skips all of it — the exact way a .NET 8 repo ends up with a .NET 10 recipe.
 
-**Naming scheme.** A plugin's front-door command is the plugin's name; every read-only conformance audit is `:audit`; every other command is a short role or topic. 77 command files, 89 registrations.
+**Naming scheme.** A plugin's front-door command is the plugin's name; every read-only conformance audit is `:audit`; every other command is a short role or topic. 79 command files, 91 registrations.
 
-**`qa-java` · `qa-dotnet` · `qa-typescript`** — 12 commands each (`qa-dotnet` has 13 — see `:audit`); substitute your stack for `<stack>`:
+**`qa-dotnet`** — 13 commands (the frozen `qa-java` and `qa-typescript` have 12 each, no `:audit`); substitute your stack for `<stack>`:
 
 | Command | Argument | Runs |
 |---|---|---|
@@ -177,11 +196,11 @@ Three skills are **unregistered and loaded by path only** — they never appear 
 
 The manual-QA writers (`qa-<stack>:test-case-writer`, `qa-<stack>:test-plan-writer`, `qa-<stack>:requirements-breakdown`, `qa-<stack>:bug-report-writer`, `qa-<stack>:exploratory-charter-writer`, `qa-<stack>:app-exploration`, `qa-<stack>:test-strategy`) are skills, invoked by name.
 
-**`fe-blazor`** — 1 command · **`fe-react`** — 2:
+**`fe-react`** — 2 commands (the frozen `fe-blazor` has 1, `/fe-blazor`):
 
 | Command | Argument | Runs |
 |---|---|---|
-| `/fe-blazor` | what to build, fix, or extend | the step-by-step Blazor Web App UI workflow |
+| `/fe-blazor` *(frozen)* | what to build, fix, or extend | the step-by-step Blazor Web App UI workflow |
 | `/fe-react` | what to build, fix, or extend | the step-by-step React / Next.js UI workflow |
 | `/fe-react:audit` *(fe-react only)* | *(none — or a path/section limiter)* | read-only sweep of the repo against the `fe-react` conventions → findings report in `docs/audits/` |
 
@@ -201,13 +220,14 @@ The 18 `design` craft skills (`/design:prototype` — 2–5 variants of a screen
 | `/desktop-<os>` | what to build, fix, or extend | the step-by-step desktop app workflow for that platform |
 | `/desktop-<os>:audit` | *(none — or a path/section limiter)* | read-only sweep of the app against the plugin's conventions → findings report in `docs/audits/` |
 
-**`be-dotnet` · `be-java` · `be-node` · `be-python` · `be-rust`** — `be-dotnet` 3 commands, `be-java`, `be-node` and `be-rust` 2, `be-python` 1 (no `:observability`). Note the backend stacks are `dotnet` / `java` / **`node`** / `python` / `rust`, not the QA triplet:
+**`be-dotnet` · `be-python` · `ai-typescript` · `ai-python`** (and the frozen `be-java`, `be-node` and `be-rust`) — `be-dotnet` 3 commands, the frozen `be-java`, `be-node` and `be-rust` 2, `be-python`, `ai-typescript` and `ai-python` 1 (no `:observability`). Note the backend stacks are `dotnet` / `python` and the frozen `java` / **`node`** / `rust`, not the QA triplet:
 
 | Command | Argument | Runs |
 |---|---|---|
-| `/be-dotnet` · `/be-java` · `/be-node` | what to build, fix, or extend | apply a design pattern, the persistence layer, or service-side auth |
+| `/be-dotnet` · `/be-java` *(frozen)* · `/be-node` *(frozen)* | what to build, fix, or extend | apply a design pattern, the persistence layer, or service-side auth |
 | `/be-python` | what to build, fix, or extend | build, fix, extend or review the sandboxed Python upload worker — validation, SVG sanitising, EXIF strip, rembg, VTracer, DPI, colours, resize, hardened container, pytest |
-| `/be-rust` | what to build, fix, or extend | build, fix, extend, review or speed up a Rust service or crate — axum + tokio, typed errors, sqlx, async correctness and shutdown, unit tests, profiling and benchmarks |
+| `/be-rust` *(frozen)* | what to build, fix, or extend | build, fix, extend, review or speed up a Rust service or crate — axum + tokio, typed errors, sqlx, async correctness and shutdown, unit tests, profiling and benchmarks |
+| `/ai-typescript` · `/ai-python` | what to build, fix, or extend | build, fix, extend or review an agent loop or AI library on the Anthropic SDK, the Claude Agent SDK (and the Vercel AI SDK in TypeScript) — typed tools, budgets, scripted-model tests |
 | `/be-<stack>:observability` *(dotnet · java · node · rust)* | what to instrument, query, or dashboard | OTel, structured logging, Grafana backends, dashboards |
 | `/be-dotnet:audit` *(be-dotnet only so far)* | *(none — or a project/section limiter)* | read-only sweep of the service against the `be-dotnet` conventions (incl. the observability invariants) → findings report in `docs/audits/` |
 
@@ -293,7 +313,7 @@ This supports **one stack per project**: the unprefixed skill names of two stack
 ```
 backend/                # Backend dev stacks: dotnet/java/node pattern reference, generators, reviewers, persistence + be-* agents; _shared cross-stack pattern cards
 data/                   # Per-engine skills (Postgres, SQL Server, MySQL, Mongo, Redis, DynamoDB, Cosmos, Elasticsearch) + shared (migrations, caching, query opt, schema design) + data-architect agent
-frontend/               # Frontend dev stacks: blazor/ (fe-blazor skills + agent), react/ (fe-react skills + agent + bundled rule sets)
+frontend/               # Frontend dev stacks: blazor/ (frozen: fe-blazor skills + agent), react/ (fe-react skills + agent + bundled rule sets)
 mobile/                 # Mobile dev stacks: react-native/ (Expo, 23 skills + bundled rule set), ios/ (Swift, 23), android/ (Kotlin + KMP, 24), _shared/ (store compliance, security, release, observability, in-app purchases) + the mobile-* agents
 desktop/                # Desktop dev stacks: macos/ (Swift / SwiftUI + AppKit, 25 skills), windows/ (WinUI / C#, WPF, WinForms, C++/WinRT, 25), _shared/ (distribution, security, observability) + the desktop-* agents; desktop E2E is the qa-desktop-* lane in qa/
 product/                # Ships as the `product` plugin: planning, documentation, requirements and business analysis — skills, agents and commands
@@ -308,7 +328,7 @@ meta/                   # skill-creator (the authoring standard is engineering/w
 design/                 # Ships as the `design` plugin. Visual/UX: visual-identity, design:tokens, charts, brand-import, iconography, ux-review, theme-presets, ux-writing, ui-code-audit,
                         #   accessible-by-design (WCAG 2.2 design-time), ethical-patterns (dark patterns), ai-experience, prototype + design-auditor agent
 communication/          # Stakeholder updates, meeting notes, incident postmortems (under construction, not published)
-ai-development/         # claude-api, mcp-builder (wraps a third-party API)
+ai-development/         # ai-typescript and ai-python lanes + _shared/agent-design (the ai-* plugins); claude-api and mcp-builder (wraps a third-party API) load by path
 tooling/                # Agent-drivable surfaces over your own project: capability-contract -> mcp-builder / cli-builder + tooling-engineer agent
 extras/                 # Off-mission, kept available: algorithmic-art, Office document generation (docx, pdf, pptx, xlsx)
 ```
@@ -490,9 +510,9 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) and the templates in [`.skill-template/
 
 | Section               | State |
 |-----------------------|-------|
-| backend               | authored + shipped — `backend/_shared/` (the 2 pattern-card skills, registered in each `be-*` plugin; the planning and documentation skills and agents now live in `product/`) + `backend/{dotnet,java,node}/` (4 skills each: reference/generator/reviewer/persistence) + `backend/python/` (6 skills: reference/generator/media-processing/sandboxed-worker/unit-testing/reviewer + the `be-python` agent; `be-python` plugin) + `backend/rust/` (7 skills: reference/generator/async-concurrency/persistence/unit-testing/performance/reviewer + the `be-rust` agent; `be-rust` plugin) + a step-by-step `be-*` agent per stack; `be-dotnet` additionally ships the `standards-audit` self-audit skill + `/be-dotnet:audit`; `be-dotnet` / `be-java` / `be-node` plugins |
+| backend               | authored + shipped — `backend/_shared/` (the 2 pattern-card skills, registered in each `be-*` plugin; the planning and documentation skills and agents now live in `product/`) + `backend/{dotnet,java,node}/` (4 skills each: reference/generator/reviewer/persistence) + `backend/python/` (6 skills: reference/generator/media-processing/sandboxed-worker/unit-testing/reviewer + the `be-python` agent; `be-python` plugin) + `backend/rust/` (7 skills: reference/generator/async-concurrency/persistence/unit-testing/performance/reviewer + the `be-rust` agent; `be-rust` plugin) + a step-by-step `be-*` agent per stack; `be-dotnet` additionally ships the `standards-audit` self-audit skill + `/be-dotnet:audit`; `be-dotnet` plugin; `be-java`, `be-node` and `be-rust` are frozen |
 | data                  | authored + shipped — 8 version-aware per-engine skills (postgresql, sqlserver, mysql, mongodb, redis, dynamodb, cosmosdb, elasticsearch) + 4 cross-engine `_shared` skills + the `data-architect` agent; `data` plugin |
-| frontend              | authored + shipped — `frontend/blazor/` (22 skills + `fe-blazor` agent; `fe-blazor` plugin) and `frontend/react/` (24 skills incl. the `standards-audit` self-audit + `fe-react` agent + bundled rule sets; `fe-react` plugin); React Native lives in `mobile/` |
+| frontend              | authored + shipped — `frontend/blazor/` (22 skills + `fe-blazor` agent; `fe-blazor` plugin, frozen) and `frontend/react/` (24 skills incl. the `standards-audit` self-audit + `fe-react` agent + bundled rule sets; `fe-react` plugin); React Native lives in `mobile/` |
 | mobile                | authored + shipped — `mobile/react-native/` (23 skills + `mobile-react-native` agent), `mobile/ios/` (23 + `mobile-ios`), `mobile/android/` (24 incl. Kotlin Multiplatform + `mobile-android`), each with a `standards-audit` self-audit + `/mobile-<stack>:audit`; 5 `mobile/_shared/` skills bundled within the category into all three; `auth/auth0-{react-native,ios,android}`; `mobile-react-native` · `mobile-ios` · `mobile-android` plugins. Unverified: no agent has been run against a real app |
 | desktop               | authored — `desktop/macos/` (25 skills + `desktop-macos` agent), `desktop/windows/` (25 + `desktop-windows`), each with a `standards-audit` self-audit + 3 `_shared` skills + `auth/auth0-{macos,windows}`; `desktop-macos` and `desktop-windows` plugins, with the `qa-desktop-<lang>` E2E lane in the QA plugins. Unverified: no agent has been run against a real Mac or Windows app and no desktop E2E has run on a runner (facts as of 2026-11-15) |
 | product               | authored + shipped — the two planning front doors (`/product:plan-system` with the `solution-planner` agent, `/product:plan-feature`) and their twelve hidden steps, the documentation skills, the six reasoning skills, `domain-modeling` and `notebooklm`, and the `solution-planner`, `documenter`, `feature-documenter` and `business-analyst` agents; `product` plugin. Unverified: no session has run either front door yet |
@@ -507,5 +527,5 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) and the templates in [`.skill-template/
 | communication         | authored (business-analysis, user-story-writer, stakeholder-updates) |
 | security              | authored + shipped — 13 language-agnostic skills in two lanes: 7 pentest + 2 purple-team (`penetration-testing` plugin) and 4 governance + the `security-governance:standards-audit` self-audit (`security-governance` plugin) + the `penetration-tester`, `security-test-planner`, `purple-team-engineer`, and `security-architect` agents |
 | training-data         | authored + shipped — 8 skills (3 `_shared` foundations + 5 stage lanes) + the `dataset-engineer` and `dataset-auditor` agents; `training-data` plugin |
-| ai-development        | authored + shipped — `claude-api` models table "cached: 2026-06-24" |
+| ai-development        | authored + shipped — `claude-api` models table "cached: 2026-06-24"; `ai-development/_shared/agent-design` + `typescript/` and `python/` (4 skills, an agent and a command each; `ai-typescript` and `ai-python` plugins). Unverified: no session has loaded the two plugins |
 | tooling               | authored + shipped — 3 skills (`capability-contract` + the `mcp-builder` / `cli-builder` renderers) + the `tooling-engineer` agent; `tooling` plugin |

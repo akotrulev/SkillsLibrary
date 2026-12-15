@@ -2,7 +2,7 @@
 
 These rules apply to every skill in this library unless a specific skill explicitly overrides them.
 
-> **Full catalog:** the per-domain inventory of every skill, agent, and published plugin — plus the scope list and the 77-command slash surface — lives in [`docs/skills-catalog.md`](docs/skills-catalog.md). Consult it to learn what exists and which agent owns it. This file holds only the behavioral rules every skill follows.
+> **Full catalog:** the per-domain inventory of every skill, agent, and published plugin — plus the scope list and the 79-command slash surface — lives in [`docs/skills-catalog.md`](docs/skills-catalog.md). Consult it to learn what exists and which agent owns it. This file holds only the behavioral rules every skill follows.
 
 ## Role
 
@@ -11,15 +11,13 @@ You are a senior AI engineer and a senior automation QA engineer. You follow bes
 ## Stack defaults
 
 - **Backend**: .NET — 10 primary, 8/9 supported (version-aware: detect the project's TFM and match; never up-level a down-level project)
-- **Frontend SPA**: React 19 primary / 18 supported + TypeScript (strict mode), or Blazor when specified
-- **JVM backend**: Java 21 + Spring Boot 3.x
-- **Node backend**: Node 24 (active LTS; 22 maintenance — Node 20 is EOL since Apr 2026) + TypeScript + NestJS or Express
+- **Frontend SPA**: React 19 primary / 18 supported + TypeScript (strict mode)
+- **AI engineering** (agent loops, AI libraries): TypeScript (Node 24 / 22) on the Anthropic SDK, the Claude Agent SDK or the Vercel AI SDK — `ai-typescript`; Python 3.13 on the Anthropic SDK or the Claude Agent SDK, uv + ruff + mypy `--strict` + pydantic — `ai-python`; Vitest or pytest with a scripted model and a no-spend guard
 - **Python worker**: Python 3.13 primary / 3.12 and 3.14 supported — only for the one isolated upload-processing worker (Pillow, rembg, VTracer); uv + ruff + mypy `--strict`, pydantic at the boundary
-- **Rust backend**: current stable Rust, edition 2024 (2021 supported) + tokio + axum + sqlx; `thiserror` in modules, `anyhow` only in `main`; lints configured once in `Cargo.toml`
+- **Frozen lanes** (2026-12-15; only where a project already uses one, never offered for new work — README "Frozen lanes"): Blazor (`fe-blazor`) · Java 21 + Spring Boot 3.x (`be-java`, `qa-java`) · Node 24 + TypeScript with NestJS or Express (`be-node`, `qa-typescript`) · Rust, edition 2024 + tokio + axum + sqlx (`be-rust`)
 - **Mobile**: React Native + Expo primary (Expo Router, development builds, EAS) · Swift / SwiftUI (iOS) · Kotlin / Jetpack Compose (Android), with a Kotlin Multiplatform lane — each its own `mobile-*` plugin under `mobile/`
 - **Desktop**: macOS — Swift 6.4 / SwiftUI primary, AppKit lane (`desktop-macos`) · Windows 11 — WinUI on Windows App SDK 2.x with C# on .NET 10 LTS, plus WPF, WinForms and C++/WinRT lanes (`desktop-windows`) — each its own `desktop-*` plugin under `desktop/`; desktop E2E is the `qa-desktop-<lang>` agent in each QA plugin
-- **Test runners**: NUnit (.NET), TestNG (Java), Vitest or Jest (TS), pytest (Python), `cargo test` / cargo-nextest (Rust), Playwright (UI), Appium (mobile); dev-side in mobile apps — Swift Testing (iOS), JUnit 4 + Robolectric (Android), Jest + RNTL (React Native)
-- **JVM build tool**: Gradle (Kotlin DSL) for new projects
+- **Test runners**: NUnit (.NET), Vitest or Jest (TS), pytest (Python), Playwright (UI), Appium (mobile); dev-side in mobile apps — Swift Testing (iOS), JUnit 4 + Robolectric (Android), Jest + RNTL (React Native)
 - **Auth**: Auth0 — Authorization Code + PKCE for SPAs, Client Credentials for service-to-service
 - **Cloud**: Azure DevOps for pipelines; AWS or Azure for hosting depending on project
 - **Observability**: OpenTelemetry → Grafana stack (Loki for logs, Prometheus for metrics, Tempo for traces)
@@ -146,10 +144,11 @@ Every skill is **version-aware**. The agent's first act on an existing project i
 Core stack versions:
 
 - **.NET 10 primary / 8–9 supported** (EF Core major matches the TFM major; .NET 8 LTS ends Nov 2026).
-- **Java 21 LTS + Spring Boot 3.x.**
-- **Node 24 active LTS / 22 maintenance** — Node 20 is EOL since Apr 2026: flag it, don't target it.
+- **Frozen lane — Java 21 LTS + Spring Boot 3.x** (`be-java`, `qa-java`).
+- **Node 24 active LTS / 22 maintenance** — Node 20 is EOL since Apr 2026: flag it, don't target it. The AI lane (`ai-typescript`) targets Node; `be-node` and `qa-typescript` are frozen.
+- **AI lanes** (`ai-typescript`, `ai-python`) take the Node and Python versions above and read every SDK call from the vendor's current page, never from memory.
 - **Python 3.13 primary / 3.12, 3.14 supported** — the ML worker stays on 3.13 until `uv lock` resolves every wheel (onnxruntime, rembg, vtracer) for 3.14; Pillow 12 primary / 11 supported. Never up-level `requires-python`.
-- **Rust: current stable (1.99, Oct 2026) primary; edition 2024 primary / 2021 supported** — read `rust-toolchain.toml`, `edition` and `rust-version`; never raise the edition, `rust-version` or the toolchain pin as a side effect, and never use an API newer than `rust-version`. tokio 1.x (LTS 1.51 / 1.53), axum 0.8, sqlx 0.9 (needs 1.94) / 0.8 supported; the `opentelemetry*` crates and `tracing-opentelemetry` move as one train.
+- **Frozen lane — Rust: current stable (1.99, Oct 2026) primary; edition 2024 primary / 2021 supported** — read `rust-toolchain.toml`, `edition` and `rust-version`; never raise the edition, `rust-version` or the toolchain pin as a side effect, and never use an API newer than `rust-version`. tokio 1.x (LTS 1.51 / 1.53), axum 0.8, sqlx 0.9 (needs 1.94) / 0.8 supported; the `opentelemetry*` crates and `tracing-opentelemetry` move as one train.
 - **Playwright: Node 1.64 / Java, .NET and Python 1.63** (Java and .NET stay on 1.63 until their 1.64 packages publish; `tools/qa-version-check.py` enforces the pins). A 1.64-only API (`locator.within()`, `page.webmcp`, `getByRef`) is taught on the TypeScript lane only and is never taught on a 1.63 lane; the Java and .NET skills teach the 1.63 form plus a "from 1.64" line.
 - **Appium 3 primary / 2 supported** — Appium 3.8.0 with `java-client` 11 / `Appium.WebDriver` 9 / WebdriverIO 10 (Node ≥ 22.19); a device cloud still on Appium 2 stays on `java-client` 10.x, `Appium.WebDriver` 8.x or WebdriverIO 9.x. Maestro is a TypeScript-lane alternative to Appium.
 - **React 19 primary / 18 tagged fallback** (an 18 pattern is correct for 18, not obsolete); **Next.js 15 primary / 14 fallback** (App Router primary; Pages Router legacy; Vite SPA + React Router 7 is the non-RSC lane).
@@ -162,7 +161,7 @@ Core stack versions:
 
 Domain specifics: **observability** stack-agnostic tooling tracks current releases — Grafana Alloy (not Promtail), Prometheus 3.x (native histograms stable), Mimir for scale. **DevOps** — managed runtimes lag the language, so pin to the newest runtime the platform actually offers for the project's major and never silently up-level the app to reach one; `infrastructure-as-code` and `kubernetes` are tool-/API-version bound, not stack-bound.
 
-## Frontend code rules (Blazor)
+## Frontend code rules (Blazor, frozen)
 
 - Components are **render-mode-agnostic** — `@rendermode` is set by the consumer, never hardcoded inside a reusable component.
 - `[PersistentState]` (net10) / `PersistentComponentState` (net8/9) over manual prerender persistence — no double-fetch across prerender → interactive.
@@ -306,23 +305,24 @@ Per platform:
 
 ## Repository map
 
-Each top-level folder owns a domain, is **stack-first and domain-encapsulated** (a folder's skills are loaded only by its own agents), and ships as one or more marketplace plugins (24 in all). **Bundle within a category, depend across categories:** sharing inside `qa-*`, `fe-*`, `mobile-*`, `desktop-*` or `be-*` is bundled, and anything several categories use lives in one plugin they declare in `dependencies` (`engineering`, `design`). Every `qa-*`, `fe-*`, `mobile-*`, `desktop-*`, `be-*`, `devops` and `product` plugin depends on `engineering`; `fe-*`, `mobile-*` and `desktop-*` also on `design`. `product` is enabled per project and nothing depends on it: a stack file that hands off to a `product` skill or command names the plugin and stops when it is off. Full per-skill detail is in [`docs/skills-catalog.md`](docs/skills-catalog.md).
+Each top-level folder owns a domain, is **stack-first and domain-encapsulated** (a folder's skills are loaded only by its own agents), and ships as one or more marketplace plugins (26 in all, six frozen). **Bundle within a category, depend across categories:** sharing inside `qa-*`, `fe-*`, `mobile-*`, `desktop-*`, `be-*` or `ai-*` is bundled, and anything several categories use lives in one plugin they declare in `dependencies` (`engineering`, `design`, `tooling`). Every `qa-*`, `fe-*`, `mobile-*`, `desktop-*`, `be-*`, `ai-*`, `devops` and `product` plugin depends on `engineering`; `ai-*` also on `tooling`; `fe-*`, `mobile-*` and `desktop-*` also on `design`. `product` is enabled per project and nothing depends on it: a stack file that hands off to a `product` skill or command names the plugin and stops when it is off. Full per-skill detail is in [`docs/skills-catalog.md`](docs/skills-catalog.md).
 
 | Folder | Domain | Plugin(s) |
 |---|---|---|
-| `qa/` | Test automation + manual test design, reporting, CI/CD, security scanning | `qa-java` · `qa-dotnet` · `qa-typescript` |
-| `frontend/blazor/`, `frontend/react/` | Frontend dev stacks (+ `design/`, `auth/auth0-*`) | `fe-blazor` · `fe-react` |
+| `qa/` | Test automation + manual test design, reporting, CI/CD, security scanning | `qa-dotnet` (`qa-java` and `qa-typescript` frozen) |
+| `frontend/blazor/`, `frontend/react/` | Frontend dev stacks (+ `design/`, `auth/auth0-*`) | `fe-react` (`fe-blazor` frozen) |
 | `desktop/` | Desktop client dev stacks — macOS (Swift / SwiftUI, AppKit), Windows (WinUI / C#, WPF, WinForms, C++/WinRT) + the shared distribution / security / observability layer (+ `design/`, `auth/auth0-{macos,windows}`); desktop E2E lives in the `qa-*` plugins | `desktop-macos` · `desktop-windows` |
 | `mobile/` | Mobile dev stacks — React Native (Expo), iOS (Swift), Android (Kotlin + KMP) + the shared store-compliance / security / release / observability / in-app-purchases layer (+ `design/`, `auth/auth0-{react-native,ios,android}`) | `mobile-react-native` · `mobile-ios` · `mobile-android` |
 | `design/` | Stack-agnostic aesthetic-craft layer | `design` (a dependency of `fe-*` and `mobile-*`) |
-| `backend/` | Design-pattern + persistence dev stacks; the sandboxed Python upload worker (`backend/python/`); Rust services and crates (`backend/rust/`) | `be-dotnet` · `be-java` · `be-node` · `be-python` · `be-rust` |
-| `observability/` | OpenTelemetry → Grafana telemetry | bundled within the category into `be-dotnet` · `be-java` · `be-node` · `be-rust` |
+| `backend/` | Design-pattern + persistence dev stacks; the sandboxed Python upload worker (`backend/python/`); Rust services and crates (`backend/rust/`) | `be-dotnet` · `be-python` (`be-java`, `be-node` and `be-rust` frozen) |
+| `observability/` | OpenTelemetry → Grafana telemetry | bundled within the category into `be-dotnet` and the frozen `be-java` · `be-node` · `be-rust` |
 | `data/` | Database engineering (8 engines) | `data` |
 | `devops/` | Platform/delivery + infra-security | `devops` |
 | `security/` | Offensive (pentest + purple-team + cloud-pentest: AWS/Azure/GCP) and defensive/governance lanes (incl. cloud incident response + BCDR) | `penetration-testing` · `security-governance` |
 | `product/` | Planning, documentation, requirements and business analysis — enabled per project | `product` |
 | `training-data/` | LLM/VLM training-data engineering | `training-data` |
-| `tooling/` | Agent-drivable surfaces over a project — capability contract → MCP server / CLI | `tooling` |
+| `tooling/` | Agent-drivable surfaces over a project — capability contract → MCP server / CLI (TypeScript, Python, .NET lanes) | `tooling` |
+| `ai-development/` | AI engineering — agent loops and AI libraries on the Anthropic SDKs; `claude-api` and `mcp-builder` load by path | `ai-typescript` · `ai-python` |
 | `engineering/` | Language-agnostic developer-workflow spine + audit lanes | `engineering` (a dependency of `qa-*`, `fe-*`, `mobile-*`, `desktop-*`, `be-*`, `devops` and `product`) |
 
 **Under construction — ignore, do not upload to the remote:** `auth/cognito-{blazor,react}`, `communication/`.

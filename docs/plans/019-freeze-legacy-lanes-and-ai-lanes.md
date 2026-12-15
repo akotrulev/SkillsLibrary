@@ -10,7 +10,7 @@ TypeScript and Python for AI work.
 - **New:** two AI plugins, `ai-typescript` and `ai-python`, in `ai-development/`. `tooling` gains a
   Python lane.
 
-**Status:** F1 and R1 landed (six plugins frozen in the manifest, `ai` category in the surface check, skill-lint baseline `0 findings`; kept plugins route to peers by role, `.NET` by default; `be-dotnet` is the reference agent). T1 landed (Python lane in both builders, D13). A1 landed (`ai-typescript` and `agent-design`). A2 landed (`ai-python`, the 26th plugin). Next: M1. M1 still clears the routing hits in `README.md` and `docs/skills-catalog.md`. Unverified: no session has loaded a frozen plugin from the edited manifest.
+**Status:** F1 and R1 landed (six plugins frozen in the manifest, `ai` category in the surface check, skill-lint baseline `0 findings`; kept plugins route to peers by role, `.NET` by default; `be-dotnet` is the reference agent). T1 landed (Python lane in both builders, D13). A1 landed (`ai-typescript` and `agent-design`). A2 landed (`ai-python`, the 26th plugin). M1 landed (`README.md`, catalog, `CONTRIBUTING.md` and `CLAUDE.md` describe 26 plugins and the frozen lanes; §8's routing greps print nothing). Next: G1. Unverified: no session has loaded a frozen plugin from the edited manifest or either new plugin.
 
 **Test design:** none. The plan serves no stories. It changes skill text, the manifest and one check
 script. The checks are `tools/plugin-surface-check.py`, `tools/skill-lint.py`, `tools/token-audit.py`,
@@ -590,6 +590,21 @@ rules table.
 - The routing grep in §8 still prints the lines R1 left for M1: `README.md:127` and `docs/skills-catalog.md`
   (`qa-*-java`, `qa-*-typescript` peers named for new work). Apply §4's rule or a frozen note to each.
 - **Not in M1:** any skill text outside these four files.
+- **As built (2026-12-15):** `README.md`: 26 plugins, install block and rules table list current plugins only (the
+  two `ai-*` added), dependency table gains `ai-*` -> `engineering` + `tooling`, a "Frozen lanes" section (what frozen
+  means, replacement table, the four steps to move a project off one), frozen entries removed from the plugin list
+  and marked in the command tables, tooling entry names the Python lane, 79 command files / 91 registrations (counted
+  from the manifest). `docs/skills-catalog.md`: 26 plugins, frozen markers in the plugin and command tables, a new
+  "AI-development catalog", frozen notes on the QA, frontend (Blazor) and backend sections, the Python lane in the
+  tooling catalog; the routing hits (`:82`, `:193`, `:199`, `:296`, `:299`) now say `qa-*-<stack>` peers or frozen.
+  `CONTRIBUTING.md:65`: `ai-*` category, `tooling` dependency, the one shared `agent-design` exception, frozen rule.
+  `CLAUDE.md`: Stack defaults (AI line, one "Frozen lanes" line replacing the JVM, Node and Rust lines and the Gradle
+  line), Version policy (Java and Rust marked, an AI-lanes line), `Frontend code rules (Blazor, frozen)`, Repository
+  map (26 in all, `ai-development/` row, frozen markers), 79 commands. In the manifest the new plugins' `category` is
+  `development`; the surface check's `ai` stack category comes from the name prefix. Divergence: none, no new D.
+  Gate: `plugin-surface-check` `OK`; `token-audit --violations-only` `1 total`, `be-java` only; `skill-lint` `0
+  findings`; the §8 routing greps print nothing; every `README.md`/`CLAUDE.md` hit of the frozen-name grep sits in a
+  frozen-lane line or the Frozen lanes section. Built but unverified: no session has loaded the new plugins.
 
 ### G1 — The whole sweep, and filing the plan
 
