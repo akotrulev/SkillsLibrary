@@ -672,51 +672,6 @@ F1, R1, T1, A1 and A2 have landed.
 
 ---
 
-### A2 — ai-python loads (general-purpose, docs)
-
-````
-Depends on: A1
-Agent: general-purpose · Stack: docs
-
-Task A2 of docs/plans/019-freeze-legacy-lanes-and-ai-lanes.md: create the ai-python plugin.
-
-Deliverable: .claude-plugin/marketplace.json registers ai-python (dependencies engineering and
-tooling; skills ai-development/_shared/agent-design and ai-development/python/skills/{rules,
-agent-runtime,unit-testing,conventions-review}; agent ai-development/python/agents/ai-python.md;
-command ai-development/python/commands/ai-python.md), every one of those paths exists, and
-python3 tools/plugin-surface-check.py prints OK.
-
-Read, in this order:
-1. CLAUDE.md, "Test code rules" and "Version policy" (Python).
-2. The plan: §6, D4, D7, O6, task A2 (and A1's As built note), and "Close-out — every task".
-3. ai-development/_shared/agent-design/SKILL.md and ai-development/typescript/ as A1 left them: the
-   shape to mirror.
-4. backend/python/skills/rules/ (rule-file conventions for uv, ruff, mypy --strict, pydantic).
-5. The Anthropic Python SDK and Claude Agent SDK (Python) documentation, read this session. Cite each
-   page and the date.
-
-Do:
-- python/skills: rules (installs ai-python.md, ai-python-tests.md, ai-python-config.md to
-  .claude/rules/ai-python/), agent-runtime, unit-testing (pytest, scripted model, no-spend guard,
-  >= 80% branch floor), conventions-review.
-- The agent loads ai-development/claude-api/SKILL.md by path and states that no Python observability
-  skill exists yet (O6).
-- MCP servers in Python go through tooling:mcp-builder's Python lane (T1 wrote it).
-- Manifest entry via a scratchpad script; dependencies ["engineering", "tooling"].
-
-Traps:
-- No skill name may carry a lane suffix (-python): the check bans it.
-- be-python stays the upload-worker lane; do not move or rename anything in backend/python/.
-
-Gate:
-  python3 tools/plugin-surface-check.py
-  python3 tools/skill-lint.py ai-development | tail -1
-  python3 tools/token-audit.py --violations-only | tail -2   (only the known be-java violation, D11)
-
-Commit: `feat(ai-python): the Python AI lane (019 A2)`.
-Close out per the plan's "Close-out — every task" before you stop.
-````
-
 ### M1 — The catalog, README, CONTRIBUTING, CLAUDE.md and the Frozen lanes section (general-purpose, docs)
 
 ````
