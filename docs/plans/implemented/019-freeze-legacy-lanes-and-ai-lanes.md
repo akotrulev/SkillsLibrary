@@ -698,43 +698,4 @@ session that runs the task.
 | G1 | `docs` | `general-purpose` | M1 | — | ~90k |
 | — | restart, try `/ai-typescript` and `/ai-python`, then migrate projects one at a time (§3) | **the user** | G1 | — | — |
 
-F1, R1, T1, A1, A2 and M1 have landed.
-
----
-
-### G1 — The whole sweep, and filing the plan (general-purpose, docs)
-
-````
-Depends on: M1
-Agent: general-purpose · Stack: docs
-
-Task G1 of docs/plans/019-freeze-legacy-lanes-and-ai-lanes.md: run the plan's whole sweep, fix what
-it finds, merge master, and file the plan.
-
-Deliverable: every command in the plan's §8 passes on the merged tree, and the plan is filed in
-docs/plans/implemented/.
-
-Read, in this order:
-1. CLAUDE.md, "Planning".
-2. The plan: §4 (the rule), §8, every task's As built note (F1's skill-lint baseline), and
-   "Close-out — every task".
-
-Do:
-- Run §8 once. Fix each failure at the narrowest file, rerun only what failed, then run §8 once more.
-  A failure that moves between runs is fixed in its cause, never retried until green.
-- Merge master into the plan's branch (close-out step 6). Where a plan merged since F1 routes new
-  work to a frozen lane, apply §4's rule to it.
-- Status, when filing: name as unverified that no session has loaded ai-typescript or ai-python and
-  none has confirmed a frozen plugin still loads. The user restarts, types /ai-typescript and
-  /ai-python, and opens one project per frozen lane.
-
-Traps:
-- No new restructuring here. A finding outside §8 goes into Status as a follow-up.
-- Never edit a frozen plugin's folder to make a check pass; fix the kept file or record a D<n>.
-
-Gate (this is the last runnable task, so it runs the whole set once more across the plan, in order):
-  the commands in the plan's §8
-
-Commit: `chore: 019 sweep green (019 G1)`.
-Close out per the plan's "Close-out — every task" before you stop.
-````
+F1, R1, T1, A1, A2, M1 and G1 have landed; no prompt blocks remain.
