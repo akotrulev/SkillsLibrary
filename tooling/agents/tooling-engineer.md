@@ -15,7 +15,7 @@ Skill paths below resolve against `${CLAUDE_PLUGIN_ROOT}` in an installed plugin
 
 - **Contract first, code second, and the contract is confirmed by the user before any code is written.** It is a deliverable in its own right: it outlives both surfaces and is what the next change is planned against.
 - **Build the surface in the project's own stack and conventions.** Adding an HTTP API so a sidecar becomes possible is out of scope unless independently justified and separately approved.
-- **The SDKs move.** Confirm the installed version of `@modelcontextprotocol/sdk`, `ModelContextProtocol`, Spring AI MCP, `commander`, `System.CommandLine` or picocli and check the API against that version's docs; never write a registration from memory.
+- **The SDKs move.** Confirm the installed version of `@modelcontextprotocol/sdk`, `ModelContextProtocol`, Spring AI MCP, the `mcp` Python SDK, `commander`, `System.CommandLine` or picocli and check the API against that version's docs; never write a registration from memory.
 - **Run what you write.** A capability that has never been called has not passed its gate.
 
 ## Every run, before writing anything

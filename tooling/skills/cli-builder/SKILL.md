@@ -20,13 +20,15 @@ From the contract's detected stack:
 |---|---|
 | Node / TypeScript | **TypeScript** — `commander` + Zod, `bin` entry, distributed by `npx` |
 | .NET | **C#** — `System.CommandLine`, packaged as a `dotnet tool` |
-| Java 21 | **Java** — `picocli`, packaged as a runnable jar or a native image |
+| Java 21 | **Java** — `picocli`, packaged as a runnable jar or a native image (frozen with `be-java`, removed with it) |
+| Python | **Python** — `argparse` from the standard library, packaged through `[project.scripts]` and installed with `uv tool` |
 | Anything else with an HTTP API | **TypeScript** sidecar, as with MCP |
 
 Unlike MCP, a CLI has no SDK-quality reason to prefer TypeScript: **match the project's stack when the project has one**, so the tool ships and is tested with everything else. Reach for a sidecar only when the capabilities are only reachable over HTTP.
 
 - **TypeScript:** [`references/typescript.md`](references/typescript.md)
 - **.NET / Java:** [`references/stack-native.md`](references/stack-native.md)
+- **Python:** [`references/python.md`](references/python.md)
 
 ---
 

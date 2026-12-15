@@ -20,12 +20,14 @@ Decide once, from the contract's detected stack, and state which lane you took:
 |---|---|---|
 | Node / TypeScript | **In-process TypeScript** — the server imports the project's own modules | No network hop, types shared with the source |
 | .NET, Java, Python, Go, anything else reached over HTTP | **TypeScript sidecar** over the project's HTTP API | The SDK is best-supported, `npx` distribution is trivial, and the project keeps one deployable |
-| .NET or Java **with no HTTP API**, where the capabilities are in-process only | **Stack-native** — `ModelContextProtocol` (.NET) or Spring AI MCP (Java) | A sidecar cannot reach in-process code; do not add an HTTP API just to enable one |
+| .NET or Java **with no HTTP API**, where the capabilities are in-process only | **Stack-native** — `ModelContextProtocol` (.NET) or Spring AI MCP (Java; frozen with `be-java`, removed with it) | A sidecar cannot reach in-process code; do not add an HTTP API just to enable one |
+| Python **with no HTTP API**, where the capabilities are in-process only (an `ai-python` project) | **Python** — the official `mcp` SDK's `MCPServer` | Same reason; a Python service that has an HTTP API keeps the TypeScript sidecar row above |
 
 TypeScript is the default because it is where the SDK is strongest — not because the project's stack is wrong. **Never up-level or rewrite the project to suit the tool surface.**
 
 - **TypeScript (both TS lanes):** [`references/typescript.md`](references/typescript.md)
 - **Stack-native .NET / Java:** [`references/stack-native.md`](references/stack-native.md)
+- **Python (in-process only):** [`references/python.md`](references/python.md)
 
 ## Transport
 
@@ -44,7 +46,7 @@ Do not build both until something needs both. If the server may become remote la
 
 Read 2–3 existing files in the project before writing any: how it does config, how it does errors, how it calls its own API. Match that over this skill's defaults. If the project already ships an MCP server, read it and inherit its prefix and envelope — a second convention in the same repo is a defect.
 
-Confirm the SDK version you actually have (`npm view @modelcontextprotocol/sdk version`, or the NuGet/Maven equivalent) and check the registration API against it before generating. **The MCP SDKs move; do not write from memory.**
+Confirm the SDK version you actually have (`npm view @modelcontextprotocol/sdk version`, or the NuGet/Maven/PyPI equivalent) and check the registration API against it before generating. **The MCP SDKs move; do not write from memory.**
 
 ### Step 2 — Project skeleton
 

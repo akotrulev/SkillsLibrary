@@ -10,7 +10,7 @@ TypeScript and Python for AI work.
 - **New:** two AI plugins, `ai-typescript` and `ai-python`, in `ai-development/`. `tooling` gains a
   Python lane.
 
-**Status:** F1 and R1 landed (six plugins frozen in the manifest, `ai` category in the surface check, skill-lint baseline `0 findings`; kept plugins route to peers by role, `.NET` by default; `be-dotnet` is the reference agent). Next: T1. M1 still clears the routing hits in `README.md` and `docs/skills-catalog.md`. Unverified: no session has loaded a frozen plugin from the edited manifest.
+**Status:** F1 and R1 landed (six plugins frozen in the manifest, `ai` category in the surface check, skill-lint baseline `0 findings`; kept plugins route to peers by role, `.NET` by default; `be-dotnet` is the reference agent). T1 landed (Python lane in both builders, D13). Next: A1. M1 still clears the routing hits in `README.md` and `docs/skills-catalog.md`. Unverified: no session has loaded a frozen plugin from the edited manifest.
 
 **Test design:** none. The plan serves no stories. It changes skill text, the manifest and one check
 script. The checks are `tools/plugin-surface-check.py`, `tools/skill-lint.py`, `tools/token-audit.py`,
@@ -291,6 +291,14 @@ and `observability/agents/observability-engineer-{java,node}.md` (D9: frozen plu
 them, and the last `grep -vE` also keeps `plan-format.md`'s worked example row (`| Q1 |`), which §4 says stays. Original reading:
 the grep prints nothing with the old filter. Cost: `README.md` and `docs/skills-catalog.md` stay in the sweep, so M1 clears them.
 
+**D13 — The MCP Python lane is written for `MCPServer`, not FastMCP, because `mcp` 2.x renamed it (2026-12-15).**
+PyPI's current release is `mcp` 2.3.0 (2026-10-02). In 2.x `from mcp.server.fastmcp import FastMCP` raises
+`ModuleNotFoundError`; the class is `from mcp.server import MCPServer`, transport options moved from the constructor
+to `run()`, and a tool signals failure by returning a `CallToolResult` (a raised `ToolError` carries no
+`structured_content`). Original reading: §5 and T1 say "the `mcp` package's FastMCP server API". The lane teaches
+`MCPServer` and notes that a project still on `mcp` 1.x imports `FastMCP`. Cost: A1 and A2 must say `MCPServer` wherever
+they mention the Python server class (neither does today).
+
 ## Answered questions (2026-12-15)
 
 - **O1 — Delete the six lanes, or freeze them?** "draft the plan, we will implement it and then i will
@@ -428,6 +436,24 @@ pointing at them, the Java rows carry the "frozen with `be-java`" note, and
 - `mcp-builder/SKILL.md:22-23`: a Python service with an HTTP API keeps the TypeScript sidecar. The
   Python row applies only to in-process capabilities (§5).
 - **Not in T1:** removing the Java lane (D5); the AI plugins (A1, A2).
+
+- **As built (2026-12-15):** `tooling/skills/mcp-builder/references/python.md` (354 lines) and
+  `tooling/skills/cli-builder/references/python.md` (about 270 lines) created, each mirroring its TypeScript
+  sibling: envelope, closed error vocabulary, clamped paging, destructive gate, one smoke test per capability.
+  `mcp-builder/SKILL.md:23-24` gains the Python in-process row (a Python service with an HTTP API keeps the
+  sidecar row at `:22`) and the reference link at `:30`; Java rows carry "frozen with `be-java`, removed with it"
+  (`mcp-builder/SKILL.md:23`, `cli-builder/SKILL.md:23`); `cli-builder/SKILL.md:24` Python row;
+  `tooling/agents/tooling-engineer.md:18` names the `mcp` Python SDK. Sources read 2026-12-15: PyPI
+  `https://pypi.org/pypi/mcp/json` (`mcp` 2.3.0, released 2026-10-02); the SDK README on GitHub; the SDK docs
+  `py.sdk.modelcontextprotocol.io` pages `/servers/tools/`, `/servers/structured-output/`,
+  `/servers/handling-errors/`, `/run/`, `/run/deploy/`, `/whats-new/`, `/migration/`; `docs.python.org/3/library/argparse.html`
+  (3.15 docs); `docs.astral.sh/uv/concepts/projects/config/`, `/uv/concepts/tools/`, `/uv/guides/tools/`.
+  Divergence: D13 (`MCPServer`, not FastMCP). Built but unverified: no sample was run against `mcp` 2.3.0, the
+  docs page for `Annotated[CallToolResult, Model]` shows no example (the file says so), and PyPI lists
+  `requires_python >=3.10` where the docs say 3.11+ (the file requires 3.12). Gate:
+  `python3 tools/plugin-surface-check.py` `OK`; `python3 tools/skill-lint.py tooling | tail -1` `0 findings`
+  (whole repo `0 findings`; one R9 contents-list finding on the new file was fixed); `token-audit
+  --violations-only` `1 total`, `be-java` only.
 
 ### A1 — `ai-typescript` loads, with its shared skill
 
@@ -609,7 +635,7 @@ session that runs the task.
 | G1 | `docs` | `general-purpose` | M1 | — | ~90k |
 | — | restart, try `/ai-typescript` and `/ai-python`, then migrate projects one at a time (§3) | **the user** | G1 | — | — |
 
-F1 and R1 have landed.
+F1, R1 and T1 have landed.
 
 ---
 
