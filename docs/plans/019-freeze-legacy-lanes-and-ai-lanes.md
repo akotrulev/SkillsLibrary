@@ -652,64 +652,9 @@ session that runs the task.
 | G1 | `docs` | `general-purpose` | M1 | — | ~90k |
 | — | restart, try `/ai-typescript` and `/ai-python`, then migrate projects one at a time (§3) | **the user** | G1 | — | — |
 
-F1, R1 and T1 have landed.
+F1, R1, T1 and A1 have landed.
 
 ---
-
-### A1 — ai-typescript loads, with its shared skill (general-purpose, docs)
-
-````
-Depends on: T1
-Agent: general-purpose · Stack: docs
-
-Task A1 of docs/plans/019-freeze-legacy-lanes-and-ai-lanes.md: create the ai-typescript plugin and
-the shared agent-design skill.
-
-Deliverable: .claude-plugin/marketplace.json registers ai-typescript (dependencies engineering and
-tooling; skills ai-development/_shared/agent-design and ai-development/typescript/skills/{rules,
-agent-runtime,unit-testing,conventions-review}; agent ai-development/typescript/agents/ai-typescript.md;
-command ai-development/typescript/commands/ai-typescript.md), every one of those paths exists, and
-python3 tools/plugin-surface-check.py prints OK.
-
-Read, in this order:
-1. CLAUDE.md, "Planning", "Test code rules", "Backend code rules" and "Repository map".
-2. The plan: §6 (layout, what each skill owns, rule files, loaded by path, written from public
-   documentation only), D2, D3, D4, D7, D10, task A1, and "Close-out — every task".
-3. .skill-template/ (agent.md, generator.SKILL.md, reference.SKILL.md, reviewer.SKILL.md).
-4. engineering/writing-for-agents/SKILL.md, the description rule R1 and the agent skeleton.
-5. backend/python/skills/rules/SKILL.md, backend/python/agents/be-python.md and
-   backend/python/commands/be-python.md: the shapes to copy.
-6. The Anthropic TypeScript SDK, Claude Agent SDK (TypeScript) and Vercel AI SDK documentation, read
-   this session. Cite each page and the date.
-
-Do:
-- _shared/agent-design/SKILL.md: the stack-neutral rules in §6's table.
-- typescript/skills: rules (installs ai-typescript.md, ai-typescript-tests.md, ai-typescript-config.md to
-  .claude/rules/ai-typescript/, same steps and [replace | keep | beside] argument as be-python's),
-  agent-runtime, unit-testing (Vitest, scripted model, fake clock, no-spend guard, >= 80% branch floor),
-  conventions-review.
-- The agent's Load table names ai-development/claude-api/SKILL.md,
-  observability/opentelemetry-node/SKILL.md and observability/structured-logging-node/SKILL.md by path;
-  do not register them (D4).
-- Manifest entry via a scratchpad script, as F1 did; dependencies ["engineering", "tooling"].
-- One fence sentence each: MCP servers -> tooling:mcp-builder; real-model evals -> qa-dotnet's
-  ai-feature-testing / ai-answer-quality-testing (D7); on-screen AI behaviour -> design:ai-experience.
-
-Traps:
-- No skill name may carry a lane suffix (-typescript, -node): the check bans it.
-- Only rules and front doors omit disable-model-invocation; every other skill sets it true.
-- No text from Anvil's code or docs: Anvil is PolyForm Noncommercial, this library is MIT (§6).
-- If the budget runs out, the split point is: _shared/agent-design alone, then the TypeScript lane.
-
-Gate:
-  python3 tools/plugin-surface-check.py
-  python3 tools/skill-lint.py ai-development | tail -1
-  python3 tools/token-audit.py --violations-only | tail -2   (only the known be-java violation, D11)
-  python3 -m pytest tools/test_skill_lint.py -q
-
-Commit: `feat(ai-typescript): agent-design and the TypeScript AI lane (019 A1)`.
-Close out per the plan's "Close-out — every task" before you stop.
-````
 
 ### A2 — ai-python loads (general-purpose, docs)
 
