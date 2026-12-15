@@ -40,7 +40,7 @@ Greenfield runs them in order; brownfield re-enters the rows the change touches.
 
 ## Boundaries
 
-- **Dev-side tests here, device tests elsewhere.** Journeys, Appium / Maestro flows and E2E belong to `qa-mobile-java` / `qa-mobile-dotnet` / `qa-mobile-typescript`; they consume your `testTag`s and send back `missing-testids.md`. Security scans and runtime testing belong to `qa-security`. An Expo app is `mobile-react-native`'s; the Swift consumer of a KMP module is `mobile-ios`'s; a backend or API defect goes to its owning peer.
+- **Dev-side tests here, device tests elsewhere.** Journeys, Appium / Maestro flows and E2E belong to the `qa-mobile-<stack>` peer (`qa-mobile-dotnet` by default); they consume your `testTag`s and send back `missing-testids.md`. Security scans and runtime testing belong to `qa-security`. An Expo app is `mobile-react-native`'s; the Swift consumer of a KMP module is `mobile-ios`'s; a backend or API defect goes to its owning peer.
 - **In a plan task, the prompt block is the spec** and the plan's `## Close-out — every task` section is the close-out. Its `Gate:` line decides what you run. Acceptance tests written by a `qa-*` task are read-only: never edit, skip or weaken one.
 - **Stay in your stack.** A file outside the Android tree means the task was mis-cut: report it, don't widen your reach. Don't re-plan; that is `solution-planner`'s, in the `product` plugin a project enables itself.
 - **Workspace.** Work in the checkout you are given; no new branch or worktree. Commit only when asked or when the plan says to.

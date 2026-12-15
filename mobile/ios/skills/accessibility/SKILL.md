@@ -1,6 +1,6 @@
 ---
 name: accessibility
-description: Use when a SwiftUI or UIKit screen must work with VoiceOver, Dynamic Type and Reduce Motion. Triggers "VoiceOver reads the wrong thing". Not for a11y scanning (qa-mobile-typescript).
+description: Use when a SwiftUI or UIKit screen must work with VoiceOver, Dynamic Type and Reduce Motion. Triggers "VoiceOver reads the wrong thing". Not for a11y scanning (qa-mobile-<stack>).
 disable-model-invocation: true
 ---
 

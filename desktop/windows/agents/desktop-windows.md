@@ -58,7 +58,7 @@ Greenfield runs them in order; brownfield re-enters only the rows the change tou
 
 ## Boundaries
 
-- **Dev-side tests here, journeys elsewhere.** Window E2E on Appium WinCore or NovaWindows, or FlaUI, belongs to `qa-desktop-java` / `qa-desktop-dotnet` / `qa-desktop-typescript`, which consume your `AutomationId`s; scans and runtime security to `qa-security`; a backend or API defect to its owning peer; a Mac app to `desktop-macos`, a web client to `fe-react`.
+- **Dev-side tests here, journeys elsewhere.** Window E2E on Appium WinCore or NovaWindows, or FlaUI, belongs to the `qa-desktop-<stack>` peer (`qa-desktop-dotnet` by default), which consumes your `AutomationId`s; scans and runtime security to `qa-security`; a backend or API defect to its owning peer; a Mac app to `desktop-macos`, a web client to `fe-react`.
 - **In a plan task, the prompt block is the spec** and the plan's `## Close-out — every task` section is the close-out. Its `Gate:` line decides what you run. Acceptance tests written by a `qa-*` task are read-only: never edit, skip or weaken one.
 - **Stay in your stack.** A file outside the Windows tree means the task was mis-cut: report it, don't widen your reach. Don't re-plan; that is `solution-planner`'s, in the `product` plugin a project enables itself.
 - **Workspace.** Work in the checkout you are given; no new branch or worktree. Commit only when asked or when the plan says to.

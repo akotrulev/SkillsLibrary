@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # QA — Native Desktop E2E Rules (Shared)
 
-Cross-stack. The `qa-desktop-typescript`, `qa-desktop-java` and `qa-desktop-dotnet` agents load this skill first; their `desktop-project-setup`, `desktop-screen-explorer` and `desktop-window-objects` skills do the per-language work. This skill owns **what is the same in every lane**: the pinned Appium drivers, the test-id contract with the dev agents, how window objects behave, and the CI facts that decide where a desktop suite can run.
+Cross-stack. The `qa-desktop-<stack>` agents (`qa-desktop-dotnet` by default; the Java and TypeScript lanes are frozen) load this skill first; their `desktop-project-setup`, `desktop-screen-explorer` and `desktop-window-objects` skills do the per-language work. This skill owns **what is the same in every lane**: the pinned Appium drivers, the test-id contract with the dev agents, how window objects behave, and the CI facts that decide where a desktop suite can run.
 
 Scope: **native** macOS (SwiftUI, AppKit) and Windows (WinUI, WPF, WinForms, C++/WinRT) apps. Electron and Tauri shells are out of scope (plan 012, Q1); embedded WebView2 content is reached through Playwright over CDP (see *The test-id contract*).
 

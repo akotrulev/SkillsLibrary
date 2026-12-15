@@ -31,7 +31,7 @@ Report path: `docs/audits/<NNN>-mobile-ios-conformance-r<N>.md`.
 | Code vs a written spec / stories | `engineering:audit-spec` (or the `code-auditor` agent) |
 | How one feature works, where it is defective | `engineering:audit-feature` |
 | Proof of pinning, on-disk data, resilience controls on a built IPA | **peer** `qa-security` (`mobile-app-scan`, `mobile-runtime-testing`) — a row a static read cannot prove is reported **unverified**, never passed |
-| E2E suites, device journeys | **peer** `qa-mobile-java` / `qa-mobile-dotnet` / `qa-mobile-typescript` |
+| E2E suites, device journeys | **peer** `qa-mobile-<stack>` (`qa-mobile-dotnet` by default) |
 | Design heuristics on screens | `design/ux-review` on simulator screenshots |
 | Applying any fix | the `mobile-ios` agent |
 

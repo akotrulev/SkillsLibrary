@@ -164,4 +164,4 @@ The standards this skill's output must meet are the mobile-react-native rule fil
 - Fail the list query with search and filters filled → both stay interactive; only the rows carry the error; the banner sits below the notch until its close control is pressed.
 - Fail a pull-to-refresh after a load → rows remain, stale marker with an age, one banner.
 - Airplane mode → offline or stale, never "failed", no retry attempts; hang the endpoint → the timeout body at the deadline.
-- Dev-side tests: [`component-testing`](../component-testing/SKILL.md); device journeys → `qa-mobile-typescript` (peer).
+- Dev-side tests: [`component-testing`](../component-testing/SKILL.md); device journeys → the `qa-mobile-<stack>` peer (`qa-mobile-dotnet` by default).

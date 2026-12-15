@@ -1,6 +1,6 @@
 ---
 name: accessibility
-description: Use when a React Native screen must work with VoiceOver, TalkBack and large text. Triggers "VoiceOver reads the wrong thing". Not for a11y scanning (qa-mobile-typescript).
+description: Use when a React Native screen must work with VoiceOver, TalkBack and large text. Triggers "VoiceOver reads the wrong thing". Not for a11y scanning (qa-mobile-<stack>).
 disable-model-invocation: true
 ---
 
@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Standardises **authoring** accessible RN screens, targeting **WCAG 2.2 AA** as the baseline and the platform conventions of VoiceOver (iOS) and TalkBack (Android). The house rule: **real controls with the right role, label and state; never rebuild semantics from a bare `View`.** Web analog: [`fe-react:accessibility`](../../../../frontend/react/skills/accessibility/SKILL.md) — semantic-first, live announcements and focus management carry over; HTML, ARIA landmarks, `:focus-visible`, keyboard Tab order and skip links do not.
 
-**Boundary — authoring, not scanning.** This skill makes the app accessible as it is built. *Proving* it on devices (a VoiceOver / TalkBack pass, Accessibility Inspector, Android Accessibility Scanner, journeys with a screen reader on) is `qa-mobile-typescript`'s. Several WCAG 2.2 criteria (target size, a non-drag alternative, accessible authentication, consistent help) are design decisions made first — `design/accessible-by-design` decides, this skill implements.
+**Boundary — authoring, not scanning.** This skill makes the app accessible as it is built. *Proving* it on devices (a VoiceOver / TalkBack pass, Accessibility Inspector, Android Accessibility Scanner, journeys with a screen reader on) is the `qa-mobile-<stack>` peer's. Several WCAG 2.2 criteria (target size, a non-drag alternative, accessible authentication, consistent help) are design decisions made first — `design/accessible-by-design` decides, this skill implements.
 
 Design facts (type scale, contrast, touch target) come from `design/ui-ux-pro-max` (`--stack react-native`); where the corpus disagrees with this skill, the corpus wins.
 
@@ -119,5 +119,5 @@ The standards this skill's output must meet are the mobile-react-native rule fil
 ## Validation
 
 - Dev-side: `getByRole('button', { name })` finds each control; `toBeDisabled`, `toHaveAccessibleName` and `accessibilityState` assertions hold ([`component-testing`](../component-testing/SKILL.md)).
-- On devices (peer): VoiceOver and TalkBack read each screen in order with sensible names; the largest text size clips nothing; Reduce Motion removes decorative motion — `qa-mobile-typescript`.
+- On devices (peer): VoiceOver and TalkBack read each screen in order with sensible names; the largest text size clips nothing; Reduce Motion removes decorative motion — the `qa-mobile-<stack>` peer (`qa-mobile-dotnet` by default).
 - Lint: `eslint-plugin-react-native-a11y` through the project's ESLint config catches missing roles and labels as you type.

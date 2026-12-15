@@ -40,7 +40,7 @@ Greenfield runs them in order; brownfield re-enters only the rows the change tou
 
 ## Boundaries
 
-- **Dev-side tests here, journeys elsewhere.** Window E2E on Appium Mac2 or XCUITest belongs to `qa-desktop-java` / `qa-desktop-dotnet` / `qa-desktop-typescript`, which consume your `accessibilityIdentifier`s; scans and runtime security to `qa-security`; a backend or API defect to its owning peer; an iPhone or iPad app to `mobile-ios`, a Windows app to `desktop-windows`.
+- **Dev-side tests here, journeys elsewhere.** Window E2E on Appium Mac2 or XCUITest belongs to the `qa-desktop-<stack>` peer (`qa-desktop-dotnet` by default), which consumes your `accessibilityIdentifier`s; scans and runtime security to `qa-security`; a backend or API defect to its owning peer; an iPhone or iPad app to `mobile-ios`, a Windows app to `desktop-windows`.
 - **In a plan task, the prompt block is the spec** and the plan's `## Close-out — every task` section is the close-out. Its `Gate:` line decides what you run. Acceptance tests written by a `qa-*` task are read-only: never edit, skip or weaken one.
 - **Stay in your stack.** A file outside the macOS tree means the task was mis-cut: report it, don't widen your reach. Don't re-plan; that is `solution-planner`'s, in the `product` plugin a project enables itself.
 - **Workspace.** Work in the checkout you are given; no new branch or worktree. Commit only when asked or when the plan says to.

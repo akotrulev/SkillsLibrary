@@ -89,7 +89,7 @@ Rules for a module:
 - **Lifecycle** — register `OnCreate` / `OnDestroy` / `OnStartObserving`; a module that holds a listener or a hardware handle releases it; events stop when no JS listener remains.
 - **Swift follows `mobile-ios:concepts`** (Swift 6 isolation, no force unwrap, `os.Logger`, narrowest access); **Kotlin follows `mobile-android:concepts`** (no `!!`, structured concurrency, injected dispatchers). Read the matching basics before the first line.
 - **Untrusted input** — arguments from JS are validated natively before they reach a file path, a URL or an Intent.
-- **Tests** — the TypeScript wrapper with Jest and a fake native module; Swift / Kotlin logic that is not API glue is pulled into a plain class and tested with `mobile-ios:unit-testing` / `mobile-android:unit-testing` patterns. Device behaviour is `qa-mobile-typescript`'s.
+- **Tests** — the TypeScript wrapper with Jest and a fake native module; Swift / Kotlin logic that is not API glue is pulled into a plain class and tested with `mobile-ios:unit-testing` / `mobile-android:unit-testing` patterns. Device behaviour is the `qa-mobile-<stack>` peer's.
 - A module that fails to link or load **crashes at startup** — wrap optional modules with `requireOptionalNativeModule` and degrade, and record the dependency in [`error-handling`](../error-handling/SKILL.md)'s third-party-failure rule.
 
 ## Expo UI — native SwiftUI and Compose primitives

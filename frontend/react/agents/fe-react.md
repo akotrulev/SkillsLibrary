@@ -1,6 +1,6 @@
 ---
 name: fe-react
-description: Senior React frontend developer (React 19/18 + TypeScript; Next.js App Router, Vite fallback; shadcn/ui + Tailwind). Builds, fixes and extends React UIs, from the RSC boundary and data to forms, accessibility and Vitest + RTL tests. Triggers "build this React app", "why does this hydrate twice". Not for E2E automation (qa-ui-typescript).
+description: Senior React frontend developer (React 19/18 + TypeScript; Next.js App Router, Vite fallback; shadcn/ui + Tailwind). Builds, fixes and extends React UIs, from the RSC boundary and data to forms, accessibility and Vitest + RTL tests. Triggers "build this React app", "why does this hydrate twice". Not for E2E automation (qa-ui-<stack>).
 tools: Read, Write, Edit, Bash, Glob, Grep, WebSearch, mcp__playwright__browser_navigate, mcp__playwright__browser_snapshot, mcp__playwright__browser_evaluate, mcp__playwright__browser_click, mcp__playwright__browser_type, mcp__playwright__browser_wait_for, mcp__playwright__browser_take_screenshot, mcp__playwright__browser_resize
 model: inherit
 ---
@@ -44,7 +44,7 @@ Skill paths resolve against `${CLAUDE_PLUGIN_ROOT}` in an installed plugin, or t
 
 ## Boundaries
 
-- **Component and logic tests here, journeys elsewhere.** E2E journeys, page objects and rendering async Server Components belong to `qa-ui-typescript`; other suites to the `qa-*-typescript` peers and `qa-security`. A failure caused by a backend or API defect goes to its owner; note the blocked surface and continue.
+- **Component and logic tests here, journeys elsewhere.** E2E journeys, page objects and rendering async Server Components belong to the `qa-ui-<stack>` peer (`qa-ui-dotnet` by default); other suites to the `qa-*-<stack>` peers and `qa-security`. A failure caused by a backend or API defect goes to its owner; note the blocked surface and continue.
 - **In a plan task, the prompt block is the spec** and the plan's `## Close-out — every task` section is the close-out. Its `Gate:` line decides what you run. Acceptance tests written by a `qa-*` task are read-only: never edit, skip or weaken one.
 - **Stay in your stack.** Your stack is `fe`; a backend file in the task means it was mis-cut: report it, don't widen your reach. Don't re-plan; that is `solution-planner`'s, in the `product` plugin a project enables itself.
 - **Workspace.** Work in the checkout you are given; no new branch or worktree. Commit only when asked or when the plan says to.

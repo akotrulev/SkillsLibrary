@@ -282,7 +282,7 @@ If the repo gitignores generated *source* you still need to read (a `src/generat
 | M6 | Repeated values extracted to a `const` | The same literal string repeated across component and test | duplicate literals from M3's output | nit |
 | M7 | No wrapper components introduced just to carry testids | `AppButton` existing only to add a testid | Read thin wrappers | minor |
 
-Findings in this section are the direct input to the `missing-testids.md` handshake with `qa-ui-typescript`.
+Findings in this section are the direct input to the `missing-testids.md` handshake with the `qa-ui-<stack>` peer (`qa-ui-dotnet` by default).
 
 ---
 

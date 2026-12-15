@@ -122,7 +122,7 @@ From `ux-patterns` §5–§9, only what this feature changes: **density** · **a
 ````markdown
 ## Experience
 
-**Frontend agent:** `fe-react` | `fe-blazor` — per §3's areas · **Discipline:** `design:app-structure`
+**Frontend agent:** `fe-react` (`fe-blazor` only where the project already uses it) — per §3's areas · **Discipline:** `design:app-structure`
 
 ### Builds on
 | What | Defined in | This feature |

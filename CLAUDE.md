@@ -190,7 +190,7 @@ Domain specifics: **observability** stack-agnostic tooling tracks current releas
 - **No server data in client stores** — RSC fetch / TanStack Query owns server state; Zustand/Context own client state.
 - Keys are **stable domain ids**, never array index; **no `useEffect` to derive state** (compute in render); effects have exhaustive deps; subscriptions/timers/listeners are cleaned up; no browser reads (`window`/`localStorage`/`Date.now()`) during render (hydration mismatch).
 - Strict TypeScript (`strict: true`), no `any`; async all the way; structured logging on the server; HTTP through a typed client / server util.
-- **Vitest + RTL for logic-bearing components, plain Vitest for non-rendering logic** (dev-side — RTL if it renders, a `*.test.ts` on the function if it doesn't; query by role/label first; assert schema errors on `issues[].path`/`code`, never the message), to the ≥ 80% branch floor in Test code rules; E2E / user journeys and async-RSC rendering belong to the `qa-ui-typescript` peer.
+- **Vitest + RTL for logic-bearing components, plain Vitest for non-rendering logic** (dev-side — RTL if it renders, a `*.test.ts` on the function if it doesn't; query by role/label first; assert schema errors on `issues[].path`/`code`, never the message), to the ≥ 80% branch floor in Test code rules; E2E / user journeys and async-RSC rendering belong to the `qa-ui-<stack>` peer (`qa-ui-dotnet` by default).
 
 ## Mobile code rules
 

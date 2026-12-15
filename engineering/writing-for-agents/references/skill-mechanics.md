@@ -73,7 +73,7 @@ An agent says in what order to work and where its boundaries are. The standards 
 6. the orientation-cache update;
 7. one **Report** template with a `Mode: BUILD | FIX | EXTEND` line (R13).
 
-An agent restates no rule file, no plan-execution protocol and no list of related agents (R17). Reference: `backend/java/agents/be-java.md`.
+An agent restates no rule file, no plan-execution protocol and no list of related agents (R17). Reference: `backend/dotnet/agents/be-dotnet.md`.
 
 **A step loads by condition.** A skill costs 2–5k tokens each time an agent reads it, so a `Load` cell holds two groups split by a `·`: the skills every task entering the step needs, then `<what the task contains> → <skill>` for the rest. Keep the first group to what no task in that step can do without. A form, an API call, a new route, motion, translated text and each platform feature are conditions. A condition names something visible in the task or the code (R14). Measured on `fe-react` (2026-11-20): a task entering steps 2 to 5 read about 72k tokens of skills unconditionally, and 30k plus its conditions once the cells were split.
 

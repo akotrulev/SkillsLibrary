@@ -121,7 +121,7 @@ purpose**. Recorded so a later round doesn't re-litigate them — each carries o
 ## 11. Handoff
 
 - **Fixes:** `fe-react` agent (Mode FIX for defects, EXTEND for missing capability). Work the priority table top-down.
-- **Testids (section M):** feed to `qa-ui-typescript` as `missing-testids.md`.
+- **Testids (section M):** feed to the `qa-ui-<stack>` peer (`qa-ui-dotnet` by default) as `missing-testids.md`.
 - **Security-flavoured findings (R2–R4, S6):** `qa-security` owns proving exploitability.
 - **Next round:** re-run this skill; it enters Mode B and reuses every ID above.
 ````

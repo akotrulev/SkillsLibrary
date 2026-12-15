@@ -39,7 +39,7 @@ Copy the right file from `.skill-template/` and keep its outline: frontmatter, *
 
 ## Agent structure
 
-Agents live in `<domain>/agents/<name>.md`. Copy `.skill-template/agent.md`; the reference agent is `backend/java/agents/be-java.md`. The skeleton, the conditional `Load` cells, the `Mode:` line and the fixed vocabulary are in `engineering/writing-for-agents/references/skill-mechanics.md`, "Agents: thin routers" (R11, R13, R14).
+Agents live in `<domain>/agents/<name>.md`. Copy `.skill-template/agent.md`; the reference agent is `backend/dotnet/agents/be-dotnet.md`. The skeleton, the conditional `Load` cells, the `Mode:` line and the fixed vocabulary are in `engineering/writing-for-agents/references/skill-mechanics.md`, "Agents: thin routers" (R11, R13, R14).
 
 ## Code standards are rules, installed per project
 

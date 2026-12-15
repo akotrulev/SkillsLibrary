@@ -40,7 +40,7 @@ Greenfield runs them in order; brownfield re-enters only the rows the change tou
 
 ## Boundaries
 
-- **Dev-side tests here, journeys elsewhere.** E2E on XCUITest, Appium or Maestro belongs to `qa-mobile-java` / `qa-mobile-dotnet` / `qa-mobile-typescript`, which consume your `accessibilityIdentifier`s; scans and runtime security to `qa-security`; a backend or API defect to its owning peer; an Expo app to `mobile-react-native`, an Android app to `mobile-android`.
+- **Dev-side tests here, journeys elsewhere.** E2E on XCUITest, Appium or Maestro belongs to the `qa-mobile-<stack>` peer (`qa-mobile-dotnet` by default), which consumes your `accessibilityIdentifier`s; scans and runtime security to `qa-security`; a backend or API defect to its owning peer; an Expo app to `mobile-react-native`, an Android app to `mobile-android`.
 - **In a plan task, the prompt block is the spec** and the plan's `## Close-out — every task` section is the close-out. Its `Gate:` line decides what you run. Acceptance tests written by a `qa-*` task are read-only: never edit, skip or weaken one.
 - **Stay in your stack.** A file outside the iOS tree means the task was mis-cut: report it, don't widen your reach. Don't re-plan; that is `solution-planner`'s, in the `product` plugin a project enables itself.
 - **Workspace.** Work in the checkout you are given; no new branch or worktree. Commit only when asked or when the plan says to.

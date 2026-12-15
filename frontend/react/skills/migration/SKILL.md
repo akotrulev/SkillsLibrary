@@ -123,7 +123,7 @@ Re-opt in explicitly where you relied on it: `fetch(url, { cache: 'force-cache' 
 Per [`engineering:verify`](../../../../engineering/verify-before-done/SKILL.md) — an upgrade you haven't run is not done.
 
 1. `<pm> build` clean · `tsc --noEmit` 0 errors · lint 0 warnings
-2. `<pm> test` green (Vitest) — plus the `qa-ui-typescript` peer's E2E suite if one exists; a major upgrade is exactly when E2E earns its cost
+2. `<pm> test` green (Vitest) — plus the E2E suite of the `qa-ui-<stack>` peer (`qa-ui-dotnet` by default) if one exists; a major upgrade is exactly when E2E earns its cost
 3. **Boot the app and click the critical paths.** Hydration mismatches, caching-default changes, and lost `'use client'` boundaries do not show up in a type check.
 4. Diff the **network panel** on a key route before/after a Next 15 upgrade — this is how you catch the caching flip.
 5. Report what changed, what the codemod did, and what you fixed by hand.

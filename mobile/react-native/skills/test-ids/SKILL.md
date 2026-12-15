@@ -1,12 +1,12 @@
 ---
 name: test-ids
-description: Use when adding testID props so Appium and Maestro can target an Expo/React Native app. Triggers "E2E can't find this element". Not for writing device tests (qa-mobile-typescript).
+description: Use when adding testID props so Appium and Maestro can target an Expo/React Native app. Triggers "E2E can't find this element". Not for writing device tests (qa-mobile-<stack>).
 disable-model-invocation: true
 ---
 
 # React Native — Testability (`testID` writer)
 
-Adds and audits `testID` on React Native components so device suites locate elements by one stable id. It is the dev-side half of a loop QA owns: `qa-mobile-typescript`'s `mobile-screen-explorer` reads the live page source and files a `missing-testids.md`; this skill consumes that report. Web analog: [`fe-react:test-ids`](../../../../frontend/react/skills/test-ids/SKILL.md) — the naming, static-row and "one attribute only" rules carry over unchanged; `data-testid`, per-library slot props and DOM verification do not.
+Adds and audits `testID` on React Native components so device suites locate elements by one stable id. It is the dev-side half of a loop QA owns: the `qa-mobile-<stack>` peer's `mobile-screen-explorer` reads the live page source and files a `missing-testids.md`; this skill consumes that report. Web analog: [`fe-react:test-ids`](../../../../frontend/react/skills/test-ids/SKILL.md) — the naming, static-row and "one attribute only" rules carry over unchanged; `data-testid`, per-library slot props and DOM verification do not.
 
 ## Version lane
 

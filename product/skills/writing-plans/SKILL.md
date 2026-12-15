@@ -134,8 +134,8 @@ Where a stack-cut task cannot be demonstrated end to end on its own, its `Not in
 **Split along a seam inside the same stack**, never by handing part of a task to another stack.
 
 **Every task also names its agent** — an exact catalog name on the same line as the stack
-(`be-dotnet`, `be-java`, `be-node`, `be-python`, `be-rust`, `fe-react`, `fe-blazor`, `data-architect`,
-`devops-engineer`, `tooling-engineer`, `qa-api-<stack>`, …). One stack, one agent, one session: the
+(`be-dotnet`, `be-python`, `ai-typescript`, `ai-python`, `fe-react`, `data-architect`,
+`devops-engineer`, `tooling-engineer`, `qa-api-<stack>`, … and, on a project that still uses one, a frozen lane's agent such as `be-node`). One stack, one agent, one session: the
 agent is who the session is opened as, and it is who each prompt block tells the session to be. A task
 whose agent you cannot name is a task whose stack you have not actually decided; an invented agent name
 is the most damaging defect in the document.

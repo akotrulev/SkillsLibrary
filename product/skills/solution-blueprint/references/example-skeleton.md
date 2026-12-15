@@ -63,7 +63,7 @@ flowchart LR
 |---|---|---|---|---|
 | Foundation | Scaffold, config, auth wiring, telemetry base, CI, app shell | all | `src/Api/*`, `contracts/*`, `web/app/layout.tsx`, `web/lib/*`, `.github/*`, `deploy/local/*` | `be-dotnet`, `fe-react`, `observability-engineer-dotnet`, `devops-engineer` |
 | Membership | Who a member is and what role they hold | E1, E2 | `src/Membership/*`, `tests/Membership.Tests/*` | `be-dotnet` |
-| Booking | Sessions, seats, cancellations | E1, E2 | `src/Booking/*`, `tests/Booking.Tests/*`, `web/app/bookings/*`, `web/app/schedule/*` | `be-dotnet`, `fe-react`, `qa-api-dotnet`, `qa-ui-typescript` |
+| Booking | Sessions, seats, cancellations | E1, E2 | `src/Booking/*`, `tests/Booking.Tests/*`, `web/app/bookings/*`, `web/app/schedule/*` | `be-dotnet`, `fe-react`, `qa-api-dotnet`, `qa-ui-dotnet` |
 
 **Capabilities with no agent:** the Auth0 tenant and the email sender domain are provisioned by the
 owner, as human tasks in F1's implementation plan.

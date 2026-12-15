@@ -29,7 +29,7 @@ Load the **owning skill's `SKILL.md`** (named per section in the checklist) when
 | "How does feature X actually work / where is it defective" | `engineering:audit-feature` | Behaviour tracing of one area, no fixed rule set |
 | Multi-lane audit engagement, stakeholder report, other stacks | `code-auditor` agent | Stack-agnostic and lane-driven. Hand off when the ask grows past "does the React code follow our conventions" |
 | Attacking authz / injection / DAST | `qa-security` peer | This inventories gates; it does not attack them |
-| Running axe / Lighthouse / E2E to *prove* a11y or perf | `qa-ui-typescript` / `qa-security` peers | Static conformance only — see the evidence policy |
+| Running axe / Lighthouse / E2E to *prove* a11y or perf | `qa-ui-<stack>` (`qa-ui-dotnet` by default) / `qa-security` peers | Static conformance only — see the evidence policy |
 | Applying any fix found here | `fe-react` agent (Mode FIX / EXTEND) | Read-only is the contract that makes the report trustworthy |
 
 ## Two modes

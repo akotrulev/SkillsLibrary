@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Owns **dev-side unit tests of worker and backend logic**: call the function, pass fakes in, assert on the returned value or on the bytes written to `tmp_path`. **In-process only — no container, no network, no `docker run`, no real model unless the `model` marker says so.**
 
-**The boundary, one sentence:** if the test runs the image, calls the worker over HTTP, or asserts what the TypeScript service sees, it belongs to the **peer** `qa-api-typescript`. The `sandboxed-worker` validation list (egress check, read-only rootfs, bomb-survives-the-worker) is that peer's and CI's, not this suite's.
+**The boundary, one sentence:** if the test runs the image, calls the worker over HTTP, or asserts what the host service sees, it belongs to the **peer** `qa-api-<stack>` (`qa-api-dotnet` by default). The `sandboxed-worker` validation list (egress check, read-only rootfs, bomb-survives-the-worker) is that peer's and CI's, not this suite's.
 
 ## Version policy
 

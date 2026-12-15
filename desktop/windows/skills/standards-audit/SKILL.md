@@ -31,7 +31,7 @@ Report path: `docs/audits/<NNN>-desktop-windows-conformance-r<N>.md`.
 | Code vs a written spec / stories | `engineering:audit-spec` (or the `code-auditor` agent) |
 | How one feature works, where it is defective | `engineering:audit-feature` |
 | Proof of package capabilities, signing, SmartScreen behaviour, on-disk data, IPC abuse on a built app | **peer** `qa-security`: a row a static read cannot prove is reported **unverified**, never passed |
-| E2E suites, window journeys | **peer** `qa-desktop-java` / `qa-desktop-dotnet` / `qa-desktop-typescript` |
+| E2E suites, window journeys | **peer** `qa-desktop-<stack>` (`qa-desktop-dotnet` by default) |
 | Design heuristics on windows | `design/ux-review` on window screenshots |
 | Applying any fix | the `desktop-windows` agent |
 

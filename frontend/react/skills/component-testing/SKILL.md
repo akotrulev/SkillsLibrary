@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Owns **every dev-side test in the app**, at two altitudes: **component tests** (it renders → RTL) and **pure-logic tests** (it doesn't render → plain Vitest, no RTL). The split is mechanical — *does the unit need a renderer?* — and both live in the same project, runner and config.
 
-Owns **dev-side component tests**: render a React component in isolation, drive it as a user would, and assert on the rendered output and behavior. This is the unit layer under the component — it runs headless in a simulated DOM (jsdom/happy-dom), with no real browser and no real backend. **Boundary:** end-to-end user journeys, real navigation, real network, and cross-page flows belong to the peer agent [`qa-ui-typescript`](../../../../qa/typescript/agents/qa-ui-typescript.md) (Playwright). If a test needs a running app and a real browser, it is not a Vitest component test.
+Owns **dev-side component tests**: render a React component in isolation, drive it as a user would, and assert on the rendered output and behavior. This is the unit layer under the component — it runs headless in a simulated DOM (jsdom/happy-dom), with no real browser and no real backend. **Boundary:** end-to-end user journeys, real navigation, real network, and cross-page flows belong to the `qa-ui-<stack>` peer (`qa-ui-dotnet` by default; Playwright). If a test needs a running app and a real browser, it is not a Vitest component test.
 
 **Guiding principle (RTL):** test components **the way users interact with them** — query by role and accessible name, drive with `userEvent`, assert on visible behavior — **not** implementation details (state internals, instance methods, class names). If a refactor that preserves behavior breaks the test, the test was coupled to implementation.
 
@@ -38,7 +38,7 @@ React 19 idioms are primary; React 18 equivalents are tagged fallbacks (not obso
 | **Sync** Server Component (no `await` in body) | Yes | Renders expected markup from props |
 | **Async** Server Component (`await` in body) | **No** | Extract the fetch → test the function; E2E the page |
 | Static markup, no branches | No | Nothing — skip it |
-| Real navigation / real HTTP / full journey | No | Belongs to `qa-ui-typescript` |
+| Real navigation / real HTTP / full journey | No | Belongs to the `qa-ui-<stack>` peer (`qa-ui-dotnet` by default) |
 
 ## Setup (project)
 

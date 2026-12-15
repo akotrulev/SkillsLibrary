@@ -43,7 +43,7 @@ For Expo apps. Docs: docs.expo.dev/eas, docs.expo.dev/eas-update. Pipeline YAML 
 
 ## EAS Workflows — the E2E job
 
-Rule: **a simulator / emulator build, then a `type: maestro` job running the project's `.maestro/` flows.** The flows are written by `qa-mobile-typescript`'s Maestro lane (plan 003). **No flows → no E2E job — never an empty one.**
+Rule: **a simulator / emulator build, then a `type: maestro` job running the project's `.maestro/` flows.** The flows are written by the `qa-mobile-<stack>` peer's Maestro lane (only `qa-mobile-typescript`, frozen, has one; plan 003). **No flows → no E2E job — never an empty one.**
 
 `eas.json` carries the build shape (the simulator / emulator setting is a profile field, not a workflow field):
 

@@ -16,7 +16,7 @@ This file is the **agent-agnostic half**: where the map lives, its format, how t
 
 `docs/agent-context/<agent-name>.md` — in the **target** project, resolved against the current working directory, versioned with the code like `docs/app-map/` and `docs/business-model/`. Never in this skills-library checkout and never in a global config directory (`~/.claude/...`) unless the user explicitly asks for a shared copy.
 
-**One file per agent type** (`fe-react.md`, `be-dotnet.md`, `qa-api-typescript.md`). Not one shared file: each agent orients on different things, so a shared file would be the union of unrelated concerns and stale for everyone. Different agent types never write the same file, so there is no cross-agent write contention.
+**One file per agent type** (`fe-react.md`, `be-dotnet.md`, `qa-api-dotnet.md`). Not one shared file: each agent orients on different things, so a shared file would be the union of unrelated concerns and stale for everyone. Different agent types never write the same file, so there is no cross-agent write contention.
 
 Leave it untracked if the project's `.gitignore` already excludes `docs/`; otherwise it is a normal committed file. Committing is still governed by the global rule — commit only when the user asks.
 

@@ -1,6 +1,6 @@
 ---
 name: component-testing
-description: Use when a React Native component, hook or logic needs a dev-side unit test (Jest + jest-expo + RNTL). Triggers "unit-test this screen". Not for device journeys (qa-mobile-typescript).
+description: Use when a React Native component, hook or logic needs a dev-side unit test (Jest + jest-expo + RNTL). Triggers "unit-test this screen". Not for device journeys (qa-mobile-<stack>).
 disable-model-invocation: true
 ---
 
@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Owns **every dev-side test in an Expo app**, at two altitudes: **component tests** (it renders → RNTL) and **pure-logic tests** (it doesn't → plain Jest, no renderer). The split is mechanical — *does the unit need a renderer?* Web analog: [`fe-react:component-testing`](../../../../frontend/react/skills/component-testing/SKILL.md) — query-by-role-first, behaviour-over-implementation, logic-not-markup carry over; **jsdom, Vitest, `vi.*` and async Server Components do not exist here.**
 
-**Boundary.** Real devices, real navigation, real network and cross-screen journeys are `qa-mobile-typescript`'s — **Appium**, or its **Maestro** lane on Expo projects. A component test fakes the native layer, so it can never prove a gesture, a permission dialog or a deep link on a device.
+**Boundary.** Real devices, real navigation, real network and cross-screen journeys are the `qa-mobile-<stack>` peer's — **Appium**, or its **Maestro** lane on Expo projects. A component test fakes the native layer, so it can never prove a gesture, a permission dialog or a deep link on a device.
 
 ## Version lane
 

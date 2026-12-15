@@ -22,5 +22,5 @@ Severity tags as in the core rules: **blocker**, **major**, **minor**, **nit**. 
 - No whole-screen snapshot, no query by style or host type, no testing the library. *minor*
 - Test data with four or more fields comes from a builder. *minor*
 - Assert what renders and what a handler prop was called with, never component internals, state or refs. *major*
-- Test logic, not markup: `*.test.ts` for logic that does not render. Device journeys belong to `qa-mobile-typescript`; no router mocked into a fake journey. *minor*
+- Test logic, not markup: `*.test.ts` for logic that does not render. Device journeys belong to the `qa-mobile-<stack>` peer (`qa-mobile-dotnet` by default); no router mocked into a fake journey. *minor*
 - New code ships with tests covering at least 80% of the branches it wrote (`jest --coverage`); only an asserting test counts. *major*

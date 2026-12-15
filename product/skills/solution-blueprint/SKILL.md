@@ -109,17 +109,20 @@ skeleton can carry, because every feature's implementation plan routes its tasks
 
 | Domain | Agents |
 |---|---|
-| Backend | `be-dotnet` · `be-java` · `be-node` · `be-python` (the isolated upload-processing worker only) · `be-rust` |
+| Backend | `be-dotnet` · `be-python` (the isolated upload-processing worker only) |
+| AI | `ai-typescript` · `ai-python` |
 | Data | `data-architect` |
-| Frontend | `fe-blazor` · `fe-react` |
+| Frontend | `fe-react` |
 | Mobile | `mobile-react-native` · `mobile-ios` · `mobile-android` |
 | Desktop | `desktop-macos` · `desktop-windows` |
 | Observability | `observability-engineer-dotnet` · `observability-engineer-java` · `observability-engineer-node` · `observability-engineer-rust` |
 | DevOps | `devops-engineer` · `devops-auditor` |
 | Agent tooling (MCP server or CLI over the project) | `tooling-engineer` |
-| QA, per stack (`dotnet`, `java`, `typescript`) | `qa-api-<stack>` · `qa-ui-<stack>` · `qa-mobile-<stack>` · `qa-desktop-<stack>` · `qa-performance-<stack>` · `qa-llm-<stack>` · `qa-bdd-<stack>` · `qa-cicd-<stack>` · `qa-reporting-<stack>` |
+| QA, per stack (`dotnet` by default) | `qa-api-<stack>` · `qa-ui-<stack>` · `qa-mobile-<stack>` · `qa-desktop-<stack>` · `qa-performance-<stack>` · `qa-llm-<stack>` · `qa-bdd-<stack>` · `qa-cicd-<stack>` · `qa-reporting-<stack>` |
 | QA, stack-agnostic | `qa-security` · `qa-test-case-designer` · `qa-test-planner` |
 | Audit | `code-auditor` |
+
+Frozen lanes (`be-java`, `be-node`, `be-rust`, `fe-blazor`, `qa-*-java`, `qa-*-typescript`) are named only where the project already uses one.
 
 A capability with no agent is said so, naming the human step or skill that covers it.
 

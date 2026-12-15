@@ -168,7 +168,7 @@ export function useWidthClass() {
 - **iPad:** set `ios.supportsTablet: true` in the config; multitasking sizes arrive as width changes. **Android large screens:** do not lock orientation in config — from Android 16 the OS ignores orientation and resizability restrictions on screens ≥ 600 dp, so a layout that only works in portrait is a defect.
 - **Foldables:** a fold changes the window width while the app is running; the layout must reflow without losing state. Never key local state to the width class.
 - **Orientation:** support both unless the product demands otherwise and record the reason; read the live value, never assume.
-- Test targets: a small phone with the largest font scale, a tablet in split view, a foldable unfolded — the device lanes belong to `qa-mobile-typescript`.
+- Test targets: a small phone with the largest font scale, a tablet in split view, a foldable unfolded — the device lanes belong to the `qa-mobile-<stack>` peer (`qa-mobile-dotnet` by default).
 
 ## Rules
 

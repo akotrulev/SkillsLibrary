@@ -10,7 +10,7 @@ TypeScript and Python for AI work.
 - **New:** two AI plugins, `ai-typescript` and `ai-python`, in `ai-development/`. `tooling` gains a
   Python lane.
 
-**Status:** F1 landed (six plugins frozen in the manifest, `ai` category in the surface check, skill-lint baseline `0 findings`). Next: R1. Unverified: no session has loaded a frozen plugin from the edited manifest.
+**Status:** F1 and R1 landed (six plugins frozen in the manifest, `ai` category in the surface check, skill-lint baseline `0 findings`; kept plugins route to peers by role, `.NET` by default; `be-dotnet` is the reference agent). Next: T1. M1 still clears the routing hits in `README.md` and `docs/skills-catalog.md`. Unverified: no session has loaded a frozen plugin from the edited manifest.
 
 **Test design:** none. The plan serves no stories. It changes skill text, the manifest and one check
 script. The checks are `tools/plugin-surface-check.py`, `tools/skill-lint.py`, `tools/token-audit.py`,
@@ -196,8 +196,8 @@ python3 tools/token-audit.py --violations-only | tail -2  # 1 total: be-java's u
 python3 -m pytest tools/test_skill_lint.py -q           # green
 python3 tools/qa-version-check.py                       # OK
 K='--exclude-dir=.git --exclude-dir=implemented --exclude-dir=audits --exclude-dir=fixtures'
-F='^\./(backend/(java|node|rust)|qa/(java|typescript)|qa/(cicd|reporting)/(java|typescript)|frontend/blazor|auth/(auth0|cognito)-blazor|observability/(opentelemetry|structured-logging)-(java|node|rust)|qa/dotnet)/|^\./docs/plans/019-'
-grep -rnE $K 'qa-(ui|api|mobile|cicd|desktop|llm|reporting)-typescript|qa-(ui|api|mobile|cicd|desktop|llm|reporting)-java' . | grep -vE "$F" | grep -vE '<stack>|by default|still uses|frozen'   # prints nothing
+F='^\./(backend/(java|node|rust)|qa/(java|typescript)|qa/(cicd|reporting)/(java|typescript)|frontend/blazor|auth/(auth0|cognito)-blazor|observability/(opentelemetry|structured-logging)-(java|node|rust)|qa/dotnet)/|^\./(qa/(cicd|reporting)/agents/qa-(cicd|reporting)-(java|typescript)|observability/agents/observability-engineer-(java|node))\.md|^\./\.claude-plugin/marketplace\.json|^\./docs/(plans|research)/'
+grep -rnE $K 'qa-(ui|api|mobile|cicd|desktop|llm|reporting)-typescript|qa-(ui|api|mobile|cicd|desktop|llm|reporting)-java' . | grep -vE "$F" | grep -vE '<stack>|by default|still uses|frozen|\| Q1 \|'   # prints nothing
 grep -rnE $K 'agents/be-java\.md' . | grep -vE "$F"                                                    # prints nothing
 python3 - <<'PY'
 import json
@@ -283,6 +283,13 @@ spend effort on lanes that are going away.
 `backend/java/skills/unit-testing/SKILL.md` is 16,035 characters, over the file budget. It is in a
 frozen plugin, which 019 does not edit (D9). Every 019 gate accepts that one violation and no other.
 Cost: the audit stays red until `be-java` is removed.
+
+**D12 — R1 widened §8's routing-grep exclusions, because the original ones listed hits no kept plugin owns (2026-12-15).**
+The grep's folder filter missed frozen files that sit in shared folders: `qa/cicd/agents/qa-{cicd,reporting}-{java,typescript}.md`
+and `observability/agents/observability-engineer-{java,node}.md` (D9: frozen plugins are not edited), the registry paths in
+`.claude-plugin/marketplace.json`, and other plans and research under `docs/plans/` and `docs/research/`. The filter now excludes
+them, and the last `grep -vE` also keeps `plan-format.md`'s worked example row (`| Q1 |`), which §4 says stays. Original reading:
+the grep prints nothing with the old filter. Cost: `README.md` and `docs/skills-catalog.md` stay in the sweep, so M1 clears them.
 
 ## Answered questions (2026-12-15)
 
@@ -372,6 +379,23 @@ are unchanged.
   leave both lines.
 - **Not in R1:** stack defaults and the repo map in `CLAUDE.md`, `README.md`, the catalog (M1); any file
   in a frozen folder (D9).
+- **As built (2026-12-15):** 47 files changed. Peers named by role, `.NET` by default, in `CLAUDE.md:193`;
+  `frontend/react/` (`fe-react.md`, `component-testing`, `migration`, `standards-audit` and its two references);
+  `mobile/` (all four agents, `test-ids`, `accessibility`, `unit-testing`, `standards-audit`, `component-testing`,
+  `error-handling`, `native-modules`, `styling`, `rules/react-native-tests.md`, `release/references/eas.md`);
+  `desktop/macos` and `desktop/windows` (agents and skills, incl. `test-ids:3`); `qa/_shared/desktop-testing`;
+  `backend/python` (`be-python.md:3,36,42,58` and `unit-testing:11`, the worker's host named as "host service");
+  `product` (`solution-blueprint` catalog: Backend `be-dotnet` · `be-python`, new AI row, Frontend `fe-react`, a
+  frozen-lanes line; `writing-plans/SKILL.md:137` and `plan-format.md:138`; `experience-plan:125`; the example
+  skeleton row 66 now `qa-ui-dotnet`); `engineering/agent-orientation-cache` example filename. Reference
+  agent: `backend/dotnet/agents/be-dotnet.md` meets the skeleton (role paragraph, every-run steps, steps table
+  with conditional `Load`, boundaries, orientation update, `Mode:` report), so `CONTRIBUTING.md:42` and
+  `skill-mechanics.md:76` now point at it. `plan-format.md:116,399-404` and `mobile/react-native` rules `:11` untouched.
+  Divergence: D12 (the §8 filter). Gate: first grep prints only `README.md:127` and `docs/skills-catalog.md`
+  lines (M1's, via the old-filter-plus-D12 filter), second grep prints nothing; `plugin-surface-check` `OK`;
+  `skill-lint` over the named folders `0 findings` (whole repo `0 findings`); `token-audit --violations-only`
+  `1 total`, `be-java` only (one edit pushed `component-testing/SKILL.md` to 16,001 chars and was shortened).
+  Built but unverified: nothing runs these skills.
 
 ### T1 — `tooling` has a Python lane in both builders
 
@@ -504,6 +528,8 @@ rules table.
   the replacement, run the replacement's rules skill, delete the old `.claude/rules/<plugin>/` folder.
   The plugin count becomes 26.
 - `docs/skills-catalog.md`: entries for the two AI plugins and their skills; a frozen note on the six.
+- The routing grep in §8 still prints the lines R1 left for M1: `README.md:127` and `docs/skills-catalog.md`
+  (`qa-*-java`, `qa-*-typescript` peers named for new work). Apply §4's rule or a frozen note to each.
 - **Not in M1:** any skill text outside these four files.
 
 ### G1 — The whole sweep, and filing the plan
@@ -583,7 +609,7 @@ session that runs the task.
 | G1 | `docs` | `general-purpose` | M1 | — | ~90k |
 | — | restart, try `/ai-typescript` and `/ai-python`, then migrate projects one at a time (§3) | **the user** | G1 | — | — |
 
-F1 has landed.
+F1 and R1 have landed.
 
 ---
 
@@ -823,6 +849,9 @@ Do:
   folder. The dependency table gains `ai-*` -> engineering + tooling. The rules table gains
   /ai-typescript:rules and /ai-python:rules. The count becomes 26.
 - docs/skills-catalog.md: entries for both AI plugins and their skills; a frozen note on the six.
+- The first routing grep in the plan's §8 still prints README.md:127 and the docs/skills-catalog.md
+  lines naming qa-*-java or qa-*-typescript peers for new work (R1 left them for M1). Apply §4's rule
+  or a frozen note to each, so the grep prints nothing.
 
 Traps:
 - Do not list a frozen plugin in the install block.
