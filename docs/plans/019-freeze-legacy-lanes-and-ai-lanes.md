@@ -683,60 +683,9 @@ session that runs the task.
 | G1 | `docs` | `general-purpose` | M1 | — | ~90k |
 | — | restart, try `/ai-typescript` and `/ai-python`, then migrate projects one at a time (§3) | **the user** | G1 | — | — |
 
-F1, R1, T1, A1 and A2 have landed.
+F1, R1, T1, A1, A2 and M1 have landed.
 
 ---
-
-### M1 — The catalog, README, CONTRIBUTING, CLAUDE.md and the Frozen lanes section (general-purpose, docs)
-
-````
-Depends on: A2
-Agent: general-purpose · Stack: docs
-
-Task M1 of docs/plans/019-freeze-legacy-lanes-and-ai-lanes.md: make the library's own docs describe
-the 019 lineup.
-
-Deliverable: README.md, docs/skills-catalog.md, CONTRIBUTING.md and CLAUDE.md describe the plan's §2
-lineup: 26 plugins; the six frozen ones in a README "Frozen lanes" section with the steps to move a
-project off one; ai-typescript and ai-python in the install block, the dependency table and the rules
-table.
-
-Read, in this order:
-1. CLAUDE.md, whole (you edit "Stack defaults", "Version policy" where it names a lane, "Frontend code
-   rules (Blazor)" heading and "Repository map").
-2. The plan: §2, §3, §6, and the As built notes of F1, R1, T1, A1 and A2; "Close-out — every task".
-3. README.md: the install block, the dependency table, the rules table and the plugin list.
-4. docs/skills-catalog.md: the sections for backend, frontend, qa, tooling and ai-development.
-5. CONTRIBUTING.md.
-
-Do:
-- CLAUDE.md "Stack defaults" (:13-21): current stacks first; Java, Node, Rust backends and Blazor
-  marked "frozen: only where a project already uses one"; add the AI lanes (TypeScript and Python).
-  "Repository map" (:313-319): add the ai-development/ row with both plugins and mark the frozen
-  plugins. The Blazor rules section stays, with "(frozen)" in its heading.
-- README.md: the install block lists current plugins only; a new "Frozen lanes" section lists the six,
-  what frozen means (plan §3) and how a project moves off one: disable it in .claude/settings.json,
-  enable the replacement, run the replacement's rules skill, delete the old .claude/rules/<plugin>/
-  folder. The dependency table gains `ai-*` -> engineering + tooling. The rules table gains
-  /ai-typescript:rules and /ai-python:rules. The count becomes 26.
-- docs/skills-catalog.md: entries for both AI plugins and their skills; a frozen note on the six.
-- The first routing grep in the plan's §8 still prints README.md:127 and the docs/skills-catalog.md
-  lines naming qa-*-java or qa-*-typescript peers for new work (R1 left them for M1). Apply §4's rule
-  or a frozen note to each, so the grep prints nothing.
-
-Traps:
-- Do not list a frozen plugin in the install block.
-- Keep every README claim checkable against the manifest (plugin names, dependencies, counts).
-
-Gate:
-  python3 tools/plugin-surface-check.py
-  python3 tools/token-audit.py --violations-only | tail -2   (only the known be-java violation, D11)
-  grep -nE 'be-java|be-node|be-rust|qa-java|qa-typescript|fe-blazor' README.md CLAUDE.md
-    (every hit sits in a frozen-lane line or section)
-
-Commit: `docs: README, catalog, CLAUDE.md for the 019 lineup and frozen lanes (019 M1)`.
-Close out per the plan's "Close-out — every task" before you stop.
-````
 
 ### G1 — The whole sweep, and filing the plan (general-purpose, docs)
 
