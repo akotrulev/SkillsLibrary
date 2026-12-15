@@ -440,8 +440,8 @@ pointing at them, the Java rows carry the "frozen with `be-java`" note, and
 - **As built (2026-12-15):** `tooling/skills/mcp-builder/references/python.md` (354 lines) and
   `tooling/skills/cli-builder/references/python.md` (about 270 lines) created, each mirroring its TypeScript
   sibling: envelope, closed error vocabulary, clamped paging, destructive gate, one smoke test per capability.
-  `mcp-builder/SKILL.md:23-24` gains the Python in-process row (a Python service with an HTTP API keeps the
-  sidecar row at `:22`) and the reference link at `:30`; Java rows carry "frozen with `be-java`, removed with it"
+  `mcp-builder/SKILL.md:24` gains the Python in-process row (a Python service with an HTTP API keeps the
+  sidecar row at `:22`) and the reference link at `:30`; `cli-builder/SKILL.md:31` links `references/python.md`; Java rows carry "frozen with `be-java`, removed with it"
   (`mcp-builder/SKILL.md:23`, `cli-builder/SKILL.md:23`); `cli-builder/SKILL.md:24` Python row;
   `tooling/agents/tooling-engineer.md:18` names the `mcp` Python SDK. Sources read 2026-12-15: PyPI
   `https://pypi.org/pypi/mcp/json` (`mcp` 2.3.0, released 2026-10-02); the SDK README on GitHub; the SDK docs
@@ -638,55 +638,6 @@ session that runs the task.
 F1, R1 and T1 have landed.
 
 ---
-
-### T1 — tooling has a Python lane in both builders (general-purpose, docs)
-
-````
-Depends on: R1
-Agent: general-purpose · Stack: docs
-
-Task T1 of docs/plans/019-freeze-legacy-lanes-and-ai-lanes.md: add a Python lane to
-tooling:mcp-builder and tooling:cli-builder.
-
-Deliverable: tooling/skills/mcp-builder/references/python.md and
-tooling/skills/cli-builder/references/python.md exist; both builders' lane tables have a Python row
-pointing at them; the Java rows carry a "frozen with be-java" note; and
-tooling/agents/tooling-engineer.md:18 names the MCP Python SDK.
-
-Read, in this order:
-1. CLAUDE.md, "Simplicity" and "Version policy".
-2. The plan: §5, D5, D6, task T1, and "Close-out — every task".
-3. tooling/skills/mcp-builder/SKILL.md and references/typescript.md (the pattern to mirror).
-4. tooling/skills/cli-builder/SKILL.md and references/typescript.md.
-5. tooling/_shared/capability-contract/references/output-contract.md (the envelope and error
-   vocabulary every lane keeps).
-6. The MCP Python SDK's current release on PyPI and its documentation, and the Python argparse
-   documentation, read this session. Cite each page and the date.
-
-Do:
-- references/python.md in each builder mirrors its TypeScript sibling section by section: the one
-  response envelope, the closed error vocabulary, clamped paging, the gate on destructive capabilities,
-  one smoke test per capability.
-- MCP lane: the official `mcp` package and its FastMCP server API, stdio and Streamable HTTP. It applies
-  only when the capabilities are in-process Python; a Python service with an HTTP API keeps the
-  TypeScript sidecar (mcp-builder/SKILL.md:22-23).
-- CLI lane: argparse with typed `type=` converters, packaged through `[project.scripts]` and run with
-  `uv tool` (D6). Parse failures exit 2 before any work, as the other lanes do.
-- Add the "frozen with be-java; removed with it" note to the Java rows (D5). Remove nothing.
-
-Traps:
-- Never write an SDK call from memory: confirm each against the version you read (tooling-engineer.md
-  "The SDKs move").
-- No new dependency for the CLI (D6).
-
-Gate:
-  python3 tools/plugin-surface-check.py
-  python3 tools/skill-lint.py tooling | tail -1
-  python3 tools/token-audit.py --violations-only | tail -2   (only the known be-java violation, D11)
-
-Commit: `feat(tooling): Python lane for mcp-builder and cli-builder (019 T1)`.
-Close out per the plan's "Close-out — every task" before you stop.
-````
 
 ### A1 — ai-typescript loads, with its shared skill (general-purpose, docs)
 
