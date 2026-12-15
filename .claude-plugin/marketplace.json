@@ -1275,6 +1275,44 @@
       ]
     },
     {
+      "name": "ai-typescript",
+      "description": "Self-contained senior TypeScript AI-engineering plugin (Node 24 primary, 22 supported) for agent loops and AI libraries built on the Anthropic TypeScript SDK, the Claude Agent SDK or the Vercel AI SDK. Covers the stack-neutral agent design rules (one loop per agent, typed tools with one result envelope, tool-error repair, per-principal isolation, turn/cost/time budgets with a kill switch, stable prompt prefixes, human approval on consequential tools, what is logged), the SDK syntax read from the vendors' pages, Vitest tests with a scripted model, a fake clock and a no-spend guard to an 80% branch floor, and a conventions reviewer. Bundles the step-by-step ai-typescript orchestrator. MCP servers go through tooling:mcp-builder, real-model evals through qa-dotnet, on-screen AI behaviour through design:ai-experience.",
+      "source": "./",
+      "strict": false,
+      "author": {
+        "name": "Aleksandar Kotrulev",
+        "email": "alexandur.kotrulev@gmail.com"
+      },
+      "license": "MIT",
+      "keywords": [
+        "ai",
+        "agents",
+        "typescript",
+        "anthropic",
+        "claude-agent-sdk",
+        "vercel-ai-sdk",
+        "llm"
+      ],
+      "category": "development",
+      "dependencies": [
+        "engineering",
+        "tooling"
+      ],
+      "skills": [
+        "./ai-development/_shared/agent-design",
+        "./ai-development/typescript/skills/agent-runtime",
+        "./ai-development/typescript/skills/unit-testing",
+        "./ai-development/typescript/skills/conventions-review",
+        "./ai-development/typescript/skills/rules"
+      ],
+      "commands": [
+        "./ai-development/typescript/commands/ai-typescript.md"
+      ],
+      "agents": [
+        "./ai-development/typescript/agents/ai-typescript.md"
+      ]
+    },
+    {
       "name": "be-rust",
       "description": "Frozen (2026-12-15): no new projects. Kept until no project enables it; see README \"Frozen lanes\". Self-contained senior Rust backend developer plugin (stable Rust, edition 2024 primary / 2021 supported) for axum + tokio services and library crates. Covers idiomatic design (ownership in signatures, enum vs generic vs trait-object dispatch, newtypes, typestate, thiserror vs anyhow), scaffolding a service (Cargo.toml with lints configured once, typed config with secrets wrapped, thiserror errors mapped once to RFC 9457 problem+json, AppState composition root, axum 0.8 handlers and tower-http layers, crate-per-module workspaces whose boundaries the compiler enforces), async correctness on tokio (task ownership with JoinSet / TaskTracker, cancellation and select! cancel safety, no lock across .await, blocking work off the runtime, bounded channels, timeouts, graceful shutdown), sqlx 0.9 persistence (compile-checked queries with offline metadata, migrations, transactions, optimistic concurrency, N+1 and UNNEST bulk fixes, dynamic SQL under SqlSafeStr), dev-side unit testing (cargo test / nextest, rstest, proptest, paused tokio time, fakes before mockall, the 80% branch floor measured with cargo-llvm-cov on nightly), performance work (criterion / divan / gungraun benchmarks, samply / perf / heaptrack / tokio-console profiling, allocation and hashing fixes, release-profile, PGO, allocator and compile-time tuning), and a reviewer whose checklist covers panics, error leaks, async hazards, casts and overflow, unsafe and secrets. Bundles the language-agnostic pattern reference/reviewer and the full observability toolkit (tracing + tracing-opentelemetry, OTLP traces/metrics/logs, JSON logs with trace ids, Loki/Tempo/Prometheus-Mimir backend, LogQL/PromQL, Grafana dashboards), plus the step-by-step be-rust orchestrator and observability-engineer-rust agents — install just this one plugin for a complete Rust backend toolkit. The developer-workflow skills and the read-only code audit (/engineering:audit) arrive through the `engineering` plugin this one depends on. The whole-application solution-planner (/product:plan-system), the documenter and feature-documenter agents that reverse-engineer guides from existing code — the user's tasks for every role (administrators included), the analyst's rules and calculations, the product owner's summary, open questions with answers and a delivery note per plan, with screenshots when an environment is given (/product:document-system, /product:document-feature) are in the `product` plugin, which a project enables itself.",
       "source": "./",

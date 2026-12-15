@@ -10,7 +10,7 @@ TypeScript and Python for AI work.
 - **New:** two AI plugins, `ai-typescript` and `ai-python`, in `ai-development/`. `tooling` gains a
   Python lane.
 
-**Status:** F1 and R1 landed (six plugins frozen in the manifest, `ai` category in the surface check, skill-lint baseline `0 findings`; kept plugins route to peers by role, `.NET` by default; `be-dotnet` is the reference agent). T1 landed (Python lane in both builders, D13). Next: A1. M1 still clears the routing hits in `README.md` and `docs/skills-catalog.md`. Unverified: no session has loaded a frozen plugin from the edited manifest.
+**Status:** F1 and R1 landed (six plugins frozen in the manifest, `ai` category in the surface check, skill-lint baseline `0 findings`; kept plugins route to peers by role, `.NET` by default; `be-dotnet` is the reference agent). T1 landed (Python lane in both builders, D13). A1 landed (`ai-typescript` and `agent-design`, 26th plugin pending A2). Next: A2. M1 still clears the routing hits in `README.md` and `docs/skills-catalog.md`. Unverified: no session has loaded a frozen plugin from the edited manifest.
 
 **Test design:** none. The plan serves no stories. It changes skill text, the manifest and one check
 script. The checks are `tools/plugin-surface-check.py`, `tools/skill-lint.py`, `tools/token-audit.py`,
@@ -490,6 +490,23 @@ Split point if it overruns: `_shared/agent-design` alone, then the TypeScript la
   evals → `qa-dotnet` (D7); on-screen AI behaviour → `design:ai-experience`.
 - Every SDK fact cites the vendor's page and the date read. No text from Anvil (§6).
 - **Not in A1:** `ai-python` (A2); README, catalog and `CLAUDE.md` (M1).
+- **As built (2026-12-15):** created `ai-development/_shared/agent-design/SKILL.md` (ten rules plus fences);
+  `ai-development/typescript/` with `agents/ai-typescript.md`, `commands/ai-typescript.md`, and skills `rules`
+  (`SKILL.md`, `ai-typescript.md`, `ai-typescript-tests.md`, `ai-typescript-config.md`), `agent-runtime`,
+  `unit-testing`, `conventions-review`. `.claude-plugin/marketplace.json` registers `ai-typescript` after
+  `be-python` (+38 lines, dependencies `engineering`, `tooling`, category `development`). The agent's `Load`
+  table names `claude-api`, `opentelemetry-node` and `structured-logging-node` by path, unregistered (D4). SDK
+  sources read 2026-12-15: `platform.claude.com/docs/en/cli-sdks-libraries/sdks/typescript` (`@anthropic-ai/sdk`
+  1.21.0), `code.claude.com/docs/en/agent-sdk/typescript` (`@anthropic-ai/claude-agent-sdk` 0.3.348; only the
+  first 200k of 345k characters read), `ai-sdk.dev/docs/agents/building-agents` and
+  `/docs/ai-sdk-core/testing` (`ai` 7.1.6, `ToolLoopAgent`, `isStepCount`, `MockLanguageModelV4`),
+  `vitest.dev/api/vi`, `/config/coverage`, `/config/setupfiles` (vitest 5.1.2); versions from
+  `registry.npmjs.org`. Built but unverified: no sample was run; how an `createSdkMcpServer` tool is named in
+  `allowedTools`, `@ai-sdk/anthropic` construction and `vi.stubEnv` were not on the pages read (the skills say
+  so). Skill descriptions shortened to 200 characters after the first audit. No divergence, no new D. Gate:
+  `plugin-surface-check` `OK`; `skill-lint ai-development` `0 findings` (whole repo `0 findings`);
+  `token-audit --violations-only` `1 total`, `be-java` only; `pytest tools/test_skill_lint.py` `95 passed`;
+  `qa-version-check` `OK`. A2 mirrors these files; the Python server class is `MCPServer` (D13).
 
 ### A2 — `ai-python` loads
 
