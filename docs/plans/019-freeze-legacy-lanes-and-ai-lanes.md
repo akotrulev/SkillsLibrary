@@ -10,7 +10,12 @@ TypeScript and Python for AI work.
 - **New:** two AI plugins, `ai-typescript` and `ai-python`, in `ai-development/`. `tooling` gains a
   Python lane.
 
-**Status:** F1 and R1 landed (six plugins frozen in the manifest, `ai` category in the surface check, skill-lint baseline `0 findings`; kept plugins route to peers by role, `.NET` by default; `be-dotnet` is the reference agent). T1 landed (Python lane in both builders, D13). A1 landed (`ai-typescript` and `agent-design`). A2 landed (`ai-python`, the 26th plugin). M1 landed (`README.md`, catalog, `CONTRIBUTING.md` and `CLAUDE.md` describe 26 plugins and the frozen lanes; §8's routing greps print nothing). Next: G1. Unverified: no session has loaded a frozen plugin from the edited manifest or either new plugin.
+**Status:** Landed 2026-12-15. Six plugins frozen in the manifest (`be-java`, `qa-java`, `be-node`, `qa-typescript`,
+`be-rust`, `fe-blazor`); kept plugins route to peers by role, `.NET` by default; `tooling` has a Python lane (D13);
+`ai-typescript` and `ai-python` exist (26 plugins); README, catalog, `CONTRIBUTING.md` and `CLAUDE.md` describe them
+and the frozen lanes. G1 ran §8 twice, all green. Unverified: no session has loaded `ai-typescript` or `ai-python`,
+and none has confirmed a frozen plugin still loads. The user restarts, types `/ai-typescript` and `/ai-python`, and
+opens one project per frozen lane, then migrates them one at a time (§3).
 
 **Test design:** none. The plan serves no stories. It changes skill text, the manifest and one check
 script. The checks are `tools/plugin-surface-check.py`, `tools/skill-lint.py`, `tools/token-audit.py`,
@@ -629,6 +634,16 @@ order):** the commands in §8.
   `ai-python`, and none has confirmed a frozen plugin still loads. The user restarts, types
   `/ai-typescript` and `/ai-python`, and opens one project per frozen lane.
 - **Not in G1:** new restructuring. A finding outside §8 goes into Status as a follow-up.
+- **As built (2026-12-15):** ran §8 twice on the unchanged tree; both runs printed identically (pytest time aside):
+  `plugin-surface-check` `OK`; `skill-lint | tail -1` `0 findings` (F1's baseline `0 findings`); `token-audit
+  --violations-only | tail -2` `== Violations by plugin (1 total) ==` / `1  be-java` (D11); `pytest
+  tools/test_skill_lint.py -q` `95 passed`; `qa-version-check` `OK`; both routing greps (run with `/usr/bin/grep`)
+  printed nothing; the manifest script printed `OK` (26 plugins, six frozen, the two AI plugins depend on
+  `engineering` and `tooling`). Nothing needed fixing. Close-out step 6 is a no-op: the plan ran directly on
+  `master`, so there was no plan branch to merge into. `git log 1476ef9e..HEAD -- docs/plans/` lists only 019's own
+  commits, so no other plan filed since F1 and none routes new work to a frozen lane. No divergence, no new D.
+  Built but unverified: no session has loaded `ai-typescript` or `ai-python`, and none has confirmed a frozen
+  plugin still loads.
 
 ## Close-out — every task
 
