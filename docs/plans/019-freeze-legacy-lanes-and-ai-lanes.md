@@ -583,51 +583,9 @@ session that runs the task.
 | G1 | `docs` | `general-purpose` | M1 | — | ~90k |
 | — | restart, try `/ai-typescript` and `/ai-python`, then migrate projects one at a time (§3) | **the user** | G1 | — | — |
 
-No task has landed.
+F1 has landed.
 
 ---
-
-### F1 — Freeze six plugins in the manifest, and add the ai category (general-purpose, docs)
-
-````
-Depends on: none
-Agent: general-purpose · Stack: docs
-
-Task F1 of docs/plans/019-freeze-legacy-lanes-and-ai-lanes.md: mark six plugins frozen in the
-manifest and teach the surface check the new `ai` category.
-
-Deliverable: the descriptions of be-java, qa-java, be-node, qa-typescript, be-rust and fe-blazor in
-.claude-plugin/marketplace.json start with
-"Frozen (2026-12-15): no new projects. Kept until no project enables it; see README \"Frozen lanes\". "
-followed by the old description; no other plugin's description starts with "Frozen"; and
-STACK_CATEGORIES in tools/plugin-surface-check.py includes "ai". python3 tools/plugin-surface-check.py
-prints OK.
-
-Read, in this order:
-1. CLAUDE.md, the "Planning" and "Repository map" sections.
-2. The plan: §2, §3, §8, D1, D9, task F1, and "Close-out — every task".
-3. tools/plugin-surface-check.py, lines 1-70 (the checks, STACK_CATEGORIES, BANNED_SUFFIXES).
-
-Do:
-- Before any change, run `python3 tools/skill-lint.py | tail -1` and record the result in As built.
-  G1 compares against it.
-- Edit the manifest with a Python script in your session's scratchpad that loads the JSON, prepends
-  the marker to the six descriptions and dumps it with the file's own indentation and key order. The
-  script never goes in the repo. Run `git diff --stat` and `git diff` to prove only six description
-  lines changed.
-- Add "ai" to STACK_CATEGORIES (tools/plugin-surface-check.py:42). Change nothing else in the script.
-
-Traps:
-- Do not touch any file inside a frozen plugin's folder (D9).
-- Do not edit README.md or CLAUDE.md; M1 owns them.
-
-Gate:
-  python3 tools/plugin-surface-check.py
-  python3 -m pytest tools/test_skill_lint.py -q
-
-Commit: `chore: freeze be-java, qa-java, be-node, qa-typescript, be-rust, fe-blazor; ai category (019 F1)`.
-Close out per the plan's "Close-out — every task" before you stop.
-````
 
 ### R1 — Every routing reference in a kept plugin names the peer by role (general-purpose, docs)
 
