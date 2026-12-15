@@ -10,7 +10,7 @@ TypeScript and Python for AI work.
 - **New:** two AI plugins, `ai-typescript` and `ai-python`, in `ai-development/`. `tooling` gains a
   Python lane.
 
-**Status:** F1 and R1 landed (six plugins frozen in the manifest, `ai` category in the surface check, skill-lint baseline `0 findings`; kept plugins route to peers by role, `.NET` by default; `be-dotnet` is the reference agent). T1 landed (Python lane in both builders, D13). A1 landed (`ai-typescript` and `agent-design`, 26th plugin pending A2). Next: A2. M1 still clears the routing hits in `README.md` and `docs/skills-catalog.md`. Unverified: no session has loaded a frozen plugin from the edited manifest.
+**Status:** F1 and R1 landed (six plugins frozen in the manifest, `ai` category in the surface check, skill-lint baseline `0 findings`; kept plugins route to peers by role, `.NET` by default; `be-dotnet` is the reference agent). T1 landed (Python lane in both builders, D13). A1 landed (`ai-typescript` and `agent-design`). A2 landed (`ai-python`, the 26th plugin). Next: M1. M1 still clears the routing hits in `README.md` and `docs/skills-catalog.md`. Unverified: no session has loaded a frozen plugin from the edited manifest.
 
 **Test design:** none. The plan serves no stories. It changes skill text, the manifest and one check
 script. The checks are `tools/plugin-surface-check.py`, `tools/skill-lint.py`, `tools/token-audit.py`,
@@ -537,6 +537,22 @@ it exists. `python3 tools/plugin-surface-check.py` prints `OK`.
   skill exists yet (O6).
 - MCP servers in Python go through `tooling:mcp-builder`'s Python lane (T1).
 - **Not in A2:** README, catalog and `CLAUDE.md` (M1).
+- **As built (2026-12-15):** created `ai-development/python/` with `agents/ai-python.md`, `commands/ai-python.md`
+  and skills `rules` (`SKILL.md`, `ai-python.md`, `ai-python-tests.md`, `ai-python-config.md`), `agent-runtime`,
+  `unit-testing`, `conventions-review`, mirroring A1's TypeScript lane. `.claude-plugin/marketplace.json` registers
+  `ai-python` after `ai-typescript` (+37 lines, dependencies `engineering`, `tooling`, category `development`
+  as A1). The agent loads `claude-api` by path, says no Python observability skill exists (O6) and points
+  logs to `observability/logs-traces-setup`; MCP work goes to `tooling:mcp-builder`'s Python lane, the server
+  class named `MCPServer` (D13). Sources read 2026-12-15: `platform.claude.com/docs/en/cli-sdks-libraries/sdks/python`
+  (`anthropic` 2.21.0), `code.claude.com/docs/en/agent-sdk/python` (`claude-agent-sdk` 0.2.195; first 100k of
+  167k characters read), `docs.pytest.org/en/stable/how-to/monkeypatch.html`,
+  `pytest-asyncio.readthedocs.io` configuration page, `pytest-cov.readthedocs.io/en/latest/config.html`
+  (pytest-cov 7.1.0); versions from `pypi.org/pypi/<package>/json`. Built but unverified: no sample was run;
+  the async `@beta_tool` runner form, `ClaudeSDKClient` construction, the SDK-class form of the no-spend guard,
+  `pytest-socket`, and the `pyproject.toml` form of `asyncio_mode` were not on the pages read (the skills say
+  so). No divergence, no new D. Gate: `plugin-surface-check` `OK`; `skill-lint ai-development` `0 findings`;
+  `token-audit --violations-only` `1 total`, `be-java` only; `pytest tools/test_skill_lint.py` `95 passed`.
+  M1 describes both lanes in the README, catalog and `CLAUDE.md`.
 
 ### M1 — The catalog, README, CONTRIBUTING, CLAUDE.md and the "Frozen lanes" section
 
@@ -652,7 +668,7 @@ session that runs the task.
 | G1 | `docs` | `general-purpose` | M1 | — | ~90k |
 | — | restart, try `/ai-typescript` and `/ai-python`, then migrate projects one at a time (§3) | **the user** | G1 | — | — |
 
-F1, R1, T1 and A1 have landed.
+F1, R1, T1, A1 and A2 have landed.
 
 ---
 
