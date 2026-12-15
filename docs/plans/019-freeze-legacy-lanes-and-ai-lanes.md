@@ -10,7 +10,7 @@ TypeScript and Python for AI work.
 - **New:** two AI plugins, `ai-typescript` and `ai-python`, in `ai-development/`. `tooling` gains a
   Python lane.
 
-**Status:** Not started. Next: F1.
+**Status:** F1 landed (six plugins frozen in the manifest, `ai` category in the surface check, skill-lint baseline `0 findings`). Next: R1. Unverified: no session has loaded a frozen plugin from the edited manifest.
 
 **Test design:** none. The plan serves no stories. It changes skill text, the manifest and one check
 script. The checks are `tools/plugin-surface-check.py`, `tools/skill-lint.py`, `tools/token-audit.py`,
@@ -333,6 +333,13 @@ tools/plugin-surface-check.py` prints `OK`.
 - **Check script.** Add `"ai"` to `STACK_CATEGORIES` at `tools/plugin-surface-check.py:42`. Change
   nothing else: `BANNED_SUFFIXES` already bans the lane suffixes the AI skills must avoid.
 - **Not in F1:** routing text (R1), the README and `CLAUDE.md` (M1), the new plugins (A1, A2).
+- **As built (2026-12-15):** baseline `python3 tools/skill-lint.py | tail -1` printed `0 findings`
+  (G1 compares against it). `.claude-plugin/marketplace.json`: six `description` lines changed (be-java,
+  qa-java, be-node, qa-typescript, be-rust, fe-blazor), `git diff --stat` 6 insertions, 6 deletions, no
+  other line. `tools/plugin-surface-check.py:42` `STACK_CATEGORIES` now ends with `"ai"`. Gate:
+  `python3 tools/plugin-surface-check.py` printed `OK`; `python3 -m pytest tools/test_skill_lint.py -q`
+  printed `95 passed`. No divergence from the plan. Built but unverified: no session has loaded a frozen
+  plugin from the edited manifest.
 
 ### R1 — Every routing reference in a kept plugin names the peer by role
 
