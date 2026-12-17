@@ -30,8 +30,12 @@ and the build; both modules passed under `-race -shuffle=on` on Go 1.27 and, in 
 tests passed on `postgres:18`, and the benchmark went from 802 to 1 allocation (D22). B6 has landed: `money` holds
 §5's table and thirteen rules, with the `Money` type and its tests (`internal/money`: 100.0% of statements, 26
 hand-made mutants each killed, a fuzz target, `-race -shuffle=on`) and the `NUMERIC`/`BIGINT` round trip through
-pgx and sqlc on `postgres:18`; three points of §5 differ from what ran (D23). Next: B7. Built but
-unverified: `numeric[]`, `CopyFrom` and `pgx.Batch` with a decimal, the lease-row SQL, the Green Tea and PGO gains, no session has loaded `be-go`, no project has run `/be-go:rules`, no Auth0 tenant has issued a token to the skeleton,
+pgx and sqlc on `postgres:18`; three points of §5 differ from what ran (D23). B7 has landed: `rules` and its nine rule files (`go.md` to
+`go-tests.md`, each with `paths:`) and the reviewer `conventions-review` are registered; the `.golangci.yml` in
+`go-lint.md` passes `golangci-lint config verify` on v2.16.0 and reports 19 `forbidigo` bans in a scratch
+module (all but `http.PostForm`, which shares `Post`'s pattern), `rowserrcheck` is in and `sqlclosecheck` out (D24). Run over B2–B6's code it reports 37 findings, which G1
+fixes or marks with a reasoned `//nolint`. Next: B8. Built but
+unverified: `numeric[]`, `CopyFrom` and `pgx.Batch` with a decimal, the lease-row SQL, the Green Tea and PGO gains, no session has loaded `be-go`, no project has run `/be-go:rules`, no Auth0 tenant has issued a token to the skeleton, the lint config has run on no real project, `tparallel`, `copyloopvar` and `gocritic` were not provoked,
 `PrepareConn`'s rejecting branch and the `40P01` retry have not run, and Gremlins' command is from its
 documentation, not run. The Go code the skills show is compiled
 and tested in Docker by the task that writes it (§7), but no service has been built from the skills. The first
@@ -823,6 +827,29 @@ module, and the Docker template carries one more environment variable.
    past `int64` (run: `9223372036854775808` gives `-9223372036854775808`) and `Decimal.Float64()` is a float too, so B7's
    prompt adds both to the row. Cost: a conversion from a decimal goes through `money.FromDecimal`, which checks the range.
 
+**D24 — Four lines of §4.8 differ from what ran, and one rule of B4 is decided (2026-12-17, B7).**
+1. §4.8 says `reassign` "also catches an assignment to `decimal.DivisionPrecision`". Its default patterns are `EOF` and
+   `Err.*` (the v2.16.0 reference), which match neither that name nor the other package variables of shopspring. Built:
+   the config lists `DivisionPrecision`, `ExpMaxIterations`, `MarshalJSONWithoutQuotes`, `MaxDecodeExponent` and
+   `PowPrecisionNegativeExponent` by name, and the run reported `reassigning variable DivisionPrecision in other
+   package decimal`. The reading "the default catches it" was rejected on the reference; it was not run with the
+   default patterns.
+2. The "vet analyzers `copylocks`, `lostcancel` and `waitgroup` on" of B5's list: golangci-lint's `govet` default set
+   holds the first two and not `waitgroup` (the reference's list), so the config names all three under `govet.enable`.
+3. `sqlclosecheck` and `rowserrcheck` "only if their docs say they see pgx v5 rows". The docs say `database/sql`, with a
+   `packages` list for others, and `sqlclosecheck`'s description names `pgx.Query`. Run: `rowserrcheck` with
+   `packages: [github.com/jackc/pgx/v5]` reports a pgx v5 loop that skips `rows.Err()` and nothing on one that checks
+   it; `sqlclosecheck` reports nothing on a pgx v5 `Rows` that is never closed. So `rowserrcheck` is in the table and
+   `sqlclosecheck` is not.
+4. §4.8 bans `log.Fatal*` outside `main` and `depguard` bans `log`, which would ban it inside `main` too. Built: the
+   `depguard` rule that denies `log` skips `cmd/**/main.go`, so a `main` may `log.Fatal` before the logger exists, and
+   `forbidigo` keeps `log.Fatal*` and `os.Exit` out of every other file, a test's `TestMain` excepted. Cost: one
+   `log` import is allowed in each `main`.
+5. B4 left open whether a test `harness` is a fixture or a banned helper. Decided: a type named for its role is a
+   fixture, whose methods are infrastructure and may branch; a free function that drives the app or builds data is a
+   *minor* finding. The reading that bans every private test function was rejected: it would move B2's `harness` into
+   a support package for no gain.
+
 ## Open questions
 
 None.
@@ -1406,6 +1433,72 @@ lint config verified and run in Docker.
   error handling, goroutine ownership and `context`, authorization and row ownership, money, persistence,
   the rest.
 - **Not in B7:** telemetry rules. They stay in the observability skills, as in `.NET`.
+- **As built (2026-12-17):**
+  - Files: `backend/go/skills/rules/SKILL.md` (`name: rules`, front door, no `disable-model-invocation`; step for
+    step `be-dotnet`'s, with D12's paragraph and the plan's `git ls-files` and `git grep` lists in step 5, and step 8
+    reading `.golangci.yml`), the nine rule files `go.md` (11.4k), `go-api.md`, `go-config.md`, `go-contracts.md`,
+    `go-jobs.md`, `go-lint.md` (11.5k), `go-money.md`, `go-persistence.md`, `go-tests.md`, and
+    `backend/go/skills/code-review/SKILL.md` (`name: conventions-review`, hidden, description 190 of 200, walk order
+    error handling, goroutine ownership and `context`, authorization and row ownership, money, persistence, the
+    rest). The manifest diff is two lines: `./backend/go/skills/rules` and `./backend/go/skills/code-review` after
+    `money` in `be-go`'s `skills` (`git diff --stat .claude-plugin/marketplace.json`: 2 insertions).
+  - Gate: `plugin-surface-check` `OK`; `skill-lint | tail -1` `0 findings`; `token-audit --violations-only | tail -2`
+    `1  be-java` (the baseline; the reviewer's first description was 204 of 200 and was cut to 190);
+    `pytest tools/test_skill_lint.py -q` `95 passed`; `qa-version-check` `OK`;
+    `for f in backend/go/skills/rules/go*.md; do head -12 "$f"; done | grep -c '^paths:'` prints `9`.
+  - **The lint config** (`go-lint.md`, extracted from the markdown and byte-identical to the file that was run):
+    `docker run --rm -v "$S":/w -w /w golangci/golangci-lint:v2.16.0 sh -c 'golangci-lint config verify && golangci-lint run ./...'`
+    in `/tmp/b7scratch` (outside the repo; `example.com/lintcheck`, `go 1.27`, shopspring v1.6.0, pgx v5.13.0, otel
+    v1.48.0, testify v1.12.1): `config verify` printed nothing and exited 0; the run reported 21 issues over
+    `internal/hostile`, one per ban, each on its own line: `fmt.Println`, `fmt.Printf`, `os.Getenv`, `os.LookupEnv`,
+    `log.Fatal`, `log.Fatalf`, `os.Exit`, `http.DefaultClient`, `http.Get`, `http.Head`, `http.Post`,
+    `decimal.NewFromFloat`, `NewFromFloat32`, `NewFromFloatWithExponent`, `InexactFloat64`, `Float64`, `IntPart`, `Div`,
+    `time.Sleep` in a test, plus `depguard` on `log` and `reassign` on `decimal.DivisionPrecision` (`http.PostForm` shares
+    `Post`'s pattern and was not provoked on its own). `cmd/app` (print,
+    `os.Getenv`, `log.Fatal`, `os.Exit`) and `internal/config` (`os.Getenv`, `os.LookupEnv`) came back clean, a
+    non-test `time.Sleep` and a test's `decimal.NewFromFloat` are not reported, and `golangci-lint fmt --diff` printed
+    nothing on the clean files. A second package fired `depguard` (`io/ioutil`, `math/rand`), `errorlint`, `exhaustive`,
+    `gochecknoglobals`, `gochecknoinits`, `gosec`, `govet` (`copylocks`, `waitgroup`), `ireturn`, `musttag`, `noctx`,
+    `nolintlint`, `recvcheck`, `sloglint`, `spancheck`, `testifylint`, `testpackage` (on an `export_test.go`),
+    `thelper`, `unused`, `usetesting`, `containedctx`, `contextcheck`, `durationcheck`, `fatcontext`, `nilerr` and
+    `nilnil`. In the table and not provoked (each is in `golangci-lint linters` on v2.16.0): `bodyclose` (it fired on
+    an unclosed `http.Get` body), `tparallel`, `copyloopvar`, `unparam` (it fired on B2's test helper), `gocritic`,
+    `errcheck` (it fired on B2).
+  - **`rowserrcheck` goes in, `sqlclosecheck` stays out (checked by running).** With `packages:
+    [github.com/jackc/pgx/v5]`, `rowserrcheck` reported `rows.Err must be checked` on two pgx v5 loops and nothing on
+    the loop that checks it or on `pgx.CollectRows`; with no `packages` it reported nothing. `sqlclosecheck` reported
+    nothing on a function that never closed a pgx v5 `Rows`, with `uniq-by-line` off, so it does not see them
+    whatever its description says. `forbidigo`'s `analyze-types` matched the method form `decimal.Decimal.Div` with a
+    `pkg:` pin, as the plan expected.
+  - **Run over B2–B6's scratch code** (`/tmp/b2scratch` … `/tmp/b6scratch`, copied config, `golangci-lint run -c`):
+    37 findings, none a lint-config fault, and the skills' code is not changed here. B2 11: `errcheck` on
+    `response.Body.Close` (`inventory/client.go:53`), `errorlint` twice (`httpapi/problem.go:113`, `router.go:78`),
+    `noctx` on `net.Listen` and `Client.Get`, `http.Get` in `main_test.go`, `testifylint`, `thelper` three times (the token closures in the
+    table rows of `router_test.go`, which take a `*testing.T` and never call `t.Helper()`). B3 2: `FirstPage` as a package `var`, `empty`. B4 5: the `-update` flag as a package `var`,
+    `gosec` G301, G304 and G306 in `goldentest`, `require-error`. B5 8: `time.Sleep` three times in tests,
+    `os.Getenv` in `pgfixture`, `G404` on the jitter, `noctx` on `net.Listen` twice, a `thelper` miss. B6 11: `exhaustive`
+    on `rounding.go:23` (a switch with a default that does not name `TowardZero`), `G115` six times (each a
+    range-checked conversion in `allocate.go`, `decimal.go`, `money.go`), `testifylint` four times (the float pins in
+    `wire_test.go` and `store_integration_test.go`, which assert a float on purpose). **For G1, not changed here:**
+    each needs a fix or a `//nolint:<linter> // <reason>`; B4's `-update` flag is the sanctioned package `var` of a
+    test binary, which the config excludes only in `_test.go` files, so `goldentest` (a non-test file) needs the
+    directive.
+  - **Tuned after the first run on that code, and in `go-lint.md`'s wiring bullets:** `thelper.tb.name: false`
+    (`t testing.TB` is how the skills name it); `os.Exit` allowed in `_test.go` files (`TestMain`); `gochecknoglobals`,
+    `gosec` and `unparam` off in `_test.go` files; `ireturn` ignores `…ResponseObject)`, because the generated
+    `StrictServerInterface` demands the interface (D14). `golangci-lint` reports one issue per line by default, so the
+    run that proved each ban put each violation on its own line; the bullet says so.
+  - **Decided here, for B4's open question:** a harness is a fixture, not a banned helper. `go-tests.md` says a
+    fixture is an object named for its role (`harness`, `stockServer`, `scriptedTransport`, `fakeLocker`) whose methods
+    are infrastructure and may branch, and a free function that drives the app or builds data is not one (*minor*).
+    B2's `newHarness` and `h.do` pass; `decodeProblem` and the three table-row closures `thelper` flags are G1's to
+    reshape or justify. D24 records the four plan lines that did not hold and the harness decision.
+  - Built but unverified: `golangci-lint` was not run over a real project with the config (only the scratch module and
+    B2–B6's code); `tparallel`, `copyloopvar` and `gocritic` were not provoked; `go-money.md`, `go-tests.md` and the
+    others restate B1–B6's skills and were not run against code; `govulncheck` v1.11.0 ran on the scratch module and
+    printed `No vulnerabilities found.`, but not on a service; the `gopls` `buildFlags` mention is from the
+    persistence skill, not run; no session has loaded `rules` or `conventions-review`, and `/be-go:rules` has not
+    been run on a project.
 
 ### B8 — `/be-go:audit` sweeps a Go service against the rules
 
@@ -1659,105 +1752,9 @@ session that runs the task; the Docker runs are local containers.
 | G1 | `docs` | `general-purpose` | M1 | — | ~95k |
 | — | restart, type `/be-go`, then install it in the first Go project | **the user** | G1 | — | — |
 
-B1, B2, B3, B4, B5 and B6 have landed; every other prompt below is live.
+B1, B2, B3, B4, B5, B6 and B7 have landed; every other prompt below is live.
 
 ---
-
-### B7 — `/be-go:rules` installs nine rule files, and the reviewer reads them (general-purpose, docs)
-
-````
-Depends on: B6
-Agent: general-purpose · Stack: docs
-
-Task B7 of docs/plans/020-be-go-lane.md: write be-go's rules skill, its nine rule files and its reviewer.
-
-Deliverable: backend/go/skills/rules/SKILL.md and §3's nine rule files exist;
-backend/go/skills/code-review/SKILL.md (name: conventions-review) reads them as its checklist; both skills are
-registered in be-go. The .golangci.yml in go-lint.md passes `golangci-lint config verify` and runs in Docker.
-
-Read, in this order:
-1. CLAUDE.md, whole.
-2. The plan: §3 (the rule-file table), §4.8, §5, D3, D5, D9, D10, D12, task B7, the As built notes of B1–B6,
-   and "Close-out — every task".
-3. backend/dotnet/skills/rules/ (SKILL.md and all eight rule files) and
-   backend/dotnet/skills/code-review/SKILL.md: the shape (frontmatter, the version comment, one rule per
-   bullet with its severity, the procedure steps).
-4. The "Rules" section of each backend/go/skills/*/SKILL.md (B1–B6): the rule files restate them, as rules. For
-   money read backend/go/skills/money/SKILL.md whole (its thirteen-rule table and its Validation list) and D23.
-5. golangci-lint v2's configuration reference and the settings of every linter §4.8 names, for the pinned
-   version. Cite it.
-
-Build:
-- rules/SKILL.md: backend/dotnet/skills/rules/SKILL.md step for step. Its second paragraph says why go.md
-  matches every .go file (D12). Step 5 finds the Go code with: `git ls-files -- '*go.mod'`;
-  `git grep -l 'func main()' -- '*.go'`; `git grep -l -e 'chi\.' -e 'http.Handler' -- '*.go'`;
-  `git ls-files -- '*sqlc.yaml' '*/migrations/*.sql'` and `git grep -l 'pgxpool' -- '*.go'`;
-  `git grep -l -e 'errgroup' -e 'time.NewTicker' -- '*.go'`;
-  `git grep -l -e 'shopspring/decimal' -e '/internal/money' -- '*.go'`; `git ls-files -- '*.golangci.y*ml'`.
-  Step 8 reads the project's .golangci.yml against go-lint.md's table.
-- The nine rule files of §3, each with paths: frontmatter, its default globs, and what the table says it
-  holds, one rule per bullet with a severity.
-- go-lint.md: §4.8 as "Enforced by the build", then a fenced .golangci.yml (version: "2", linters and the
-  separate formatters section, run.build-tags: [integration]). Verify it:
-  docker run --rm -v "$S":/w -w /w golangci/golangci-lint:v2.16.0 sh -c 'golangci-lint config verify && golangci-lint run ./...'
-  over a scratch module that holds one violation per forbidigo ban, and see each one reported. B3 already
-  checked on v2.16.0 that `run: build-tags: [integration]` makes a tagged file lint, and that the default
-  linters pass on the persistence module once a deferred `db.Close()` is joined into the returned error.
-- go-persistence.md carries the rules of backend/go/skills/database-code/SKILL.md: one pool built in one
-  package, `PrepareConn` not `BeforeAcquire`, `RuntimeParams` for `statement_timeout`, no `emit_interface`,
-  zero-padded versions, named constraints mapped at the store, `InTx` and transaction-local `set_config`,
-  `COPY FROM` never on a row-secured table, the integration tag. Money columns (B6, D23): `BIGINT` minor units
-  beside `CHAR(3)` with a `CHECK`, `NUMERIC(p,s)` with both numbers stated, never `money`, `real` or `double
-  precision`; the two sqlc overrides are on `pg_catalog.numeric` (a bare `numeric` matches nothing); every `SUM(` in
-  a `.sql` file is `COALESCE(SUM(x), 0)` and cast, `::bigint` or `::numeric(p,s)`, because sqlc types a `SUM` as
-  `int64` and the failure is at run time (major; a total over a `numeric` column cast to `bigint` or left bare is a
-  blocker); no scan target is a float.
-- go-contracts.md carries the contract rules of money: an amount is `type: integer, format: int64` or the `Money`
-  object mapped with `x-go-type: money.Money`; a decimal is a `string` with a `pattern`; a **required** decimal is
-  `x-go-type: '*decimal.Decimal'` (the plain form decodes a missing or `null` field to `0`); a `type: number` money
-  field is a blocker, raised with the contract's owner (oapi-codegen maps it to `float32`).
-- go-tests.md: D3, D5, D9 and D10 as rules, word for word with the decisions, plus what B4 built
-  (backend/go/skills/unit-testing/SKILL.md and its As built): tests in `package foo_test`; support packages
-  named for their role (`orderstest`, `goldentest`); `-update` after the package; no `-coverpkg=./...`; the
-  seam table and D21's `go 1.26` form; `t.Setenv` never with `t.Parallel`; Gremlins as the mutation tool. Money
-  tests (B6): the expected value is a literal from the worked example, never a second formula; table rows per tier,
-  branch, boundary and sign; a `rapid` property for "a split sums to the whole" and for parse and JSON round trips; a
-  fuzz target on `Parse`; 90% of statements over the money files; a `moneytest` package builds `Money` from literals;
-  a `Money` compares with `==`, a `decimal.Decimal` with `Equal` or `Cmp`.
-  go-money.md: §5's thirteen rules with severities (float money, a hard-coded `100`, an unchecked total and a
-  rounding that is not named are the findings), as the money skill states them, plus D23's three points and the
-  skill's Validation list. The lint rows for money: `forbidigo` bans `decimal.NewFromFloat`, `NewFromFloat32`,
-  `NewFromFloatWithExponent`, `InexactFloat64`, `Float64` and `IntPart` (it wraps silently) outside tests, and
-  `Div(` in favour of `DivRound` or `QuoRem` (it reads `DivisionPrecision`); `reassign` already catches an
-  assignment to `decimal.DivisionPrecision`; `depguard` allows one decimal library.
-- code-review/SKILL.md: "the checklist is the rule file", the project's copies first; the walk order for Go:
-  error handling, goroutine ownership and context, authorization and row ownership, money, persistence, the
-  rest; the house findings table.
-- go.md, go-jobs.md, go-api.md, go-lint.md and go-tests.md also carry the rules B5's skills state
-  (backend/go/skills/concurrency/SKILL.md and performance/SKILL.md; the list is in B5's As built): `ctx`
-  first and never a field, `WithoutCancel` only with a named owner, no bare `go f()` in a handler, a `recover`
-  at the top of each goroutine, the clamped and jittered loop with a lock and idempotent items,
-  `net/http/pprof` never on the public server, the vet analyzers `copylocks`, `lostcancel` and `waitgroup` on.
-- Register both skills through a scratchpad script; diff the manifest.
-
-Traps:
-- In golangci-lint v2, gofumpt and goimports are formatters, enabled under formatters: and run by
-  `golangci-lint fmt`. They are not linter rows.
-- A linter goes into the table only if the pinned version has it. sqlclosecheck and rowserrcheck go in only
-  if their docs say they see pgx v5 rows.
-- No rule narrows go.md away from generated code: the rule a generated file meets is "never edited by hand".
-- conventions-review adds no check of its own. A check that is missing is a missing rule: add it to the rule
-  file.
-
-Not in B7: telemetry rules (they stay in the observability skills, O1), the audit (B8).
-
-Gate (local): B1's four scripts, plus
-  for f in backend/go/skills/rules/go*.md; do head -12 "$f"; done | grep -c '^paths:'    (prints 9)
-  the golangci-lint Docker command above                                                  (config valid; each ban fires)
-
-Commit: `feat(be-go): nine rule files, /be-go:rules and the reviewer (020 B7)`.
-Close out per the plan's "Close-out — every task" before you stop.
-````
 
 ### B8 — `/be-go:audit` sweeps a Go service against the rules (general-purpose, docs)
 
@@ -1773,7 +1770,7 @@ row with a "find it with" command.
 
 Read, in this order:
 1. CLAUDE.md ("Review behavior", "Backend code rules").
-2. The plan: §3, §5, task B8, B7's As built, and "Close-out — every task".
+2. The plan: §3, §5, task B8, B7's As built, D23, D24, and "Close-out — every task".
 3. backend/dotnet/skills/standards-audit/SKILL.md, its references/conformance-checklist.md (the row format:
    check, violation looks like, find it with, severity) and backend/dotnet/commands/audit.md.
 4. engineering/standards-audit-engine/SKILL.md: the engine the audit runs on.
@@ -1806,6 +1803,13 @@ Traps:
   `x-go-type: '*decimal.Decimal'`; a column typed `money`, `real` or `double precision`.
 - The observability rows cite observability/opentelemetry-go and structured-logging-go by path; O1 writes
   those files after you.
+- The lint section's rows read the project's `.golangci.yml` against `go-lint.md`'s "Enforced by the build" table
+  (`golangci-lint config verify` for a v2 file; `version: "2"` missing is a v1 file, every row unenforced). Its
+  "find it with" for `sqlclosecheck` is none: B7 left that linter out (D24 point 3), and `rowserrcheck` needs
+  `packages: [github.com/jackc/pgx/v5]`. `reassign` needs the `decimal` package variables listed (D24 point 1).
+- A test fixture is an object named for its role; a free function that drives the app or builds data is a finding
+  (D24 point 5), so the tests row greps `^func [a-z][A-Za-z]*\(` in `*_test.go` files that take a `*testing.T` and
+  call a router or build data, not every private function.
 
 Not in B8: fixing anything a checklist row finds, and the observability skills themselves (O1).
 

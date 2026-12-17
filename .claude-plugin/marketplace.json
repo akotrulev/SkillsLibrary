@@ -1170,6 +1170,8 @@
         "./backend/go/skills/concurrency",
         "./backend/go/skills/performance",
         "./backend/go/skills/money",
+        "./backend/go/skills/rules",
+        "./backend/go/skills/code-review",
         "./backend/_shared/pattern-guide",
         "./backend/_shared/code-review"
       ],
