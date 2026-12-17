@@ -1141,6 +1141,40 @@
       ]
     },
     {
+      "name": "be-go",
+      "description": "Self-contained senior Go backend developer plugin (Go 1.27 primary, 1.26 supported) for chi + pgx + sqlc services. Covers the design decisions Go needs (interfaces declared by the consumer, error values, zero-value safety, domain types, pitfalls) and the step-by-step be-go orchestrator that applies them.",
+      "source": "./",
+      "strict": false,
+      "author": {
+        "name": "Aleksandar Kotrulev",
+        "email": "alexandur.kotrulev@gmail.com"
+      },
+      "license": "MIT",
+      "keywords": [
+        "go",
+        "golang",
+        "backend",
+        "chi",
+        "pgx",
+        "sqlc"
+      ],
+      "category": "development",
+      "dependencies": [
+        "engineering"
+      ],
+      "skills": [
+        "./backend/go/skills/pattern-guide",
+        "./backend/_shared/pattern-guide",
+        "./backend/_shared/code-review"
+      ],
+      "commands": [
+        "./backend/go/commands/be-go.md"
+      ],
+      "agents": [
+        "./backend/go/agents/be-go.md"
+      ]
+    },
+    {
       "name": "be-java",
       "description": "Frozen (2026-12-15): no new projects. Kept until no project enables it; see README \"Frozen lanes\". Self-contained senior Java backend developer plugin (Java 21 + Spring Boot 3.x) for design-pattern application, JPA/Hibernate persistence, and Auth0/Cognito service-side auth. Covers explaining patterns (Strategy, Decorator, Repository, CQRS/mediator, Factory, Specification, Options/`@ConfigurationProperties`, Pipeline, Saga, Outbox), scaffolding them into a codebase with constructor injection / virtual-threads-async / modern-Java idioms (records, sealed types), JPA/Hibernate + Spring Data persistence (entity design, Flyway migrations, `@Transactional` boundaries, `@Version` optimistic locking, N+1 prevention), dev-side unit testing of that logic (JUnit 5 + Mockito + AssertJ with no Spring context — slice tests belong to the QA peer), Auth0/Cognito Spring Security resource server + method-level RBAC + Client Credentials M2M, and reviewing existing code for pattern misuse, threading/DI violations, and layering bleeds — end-to-end or any single step. Bundles the language-agnostic pattern reference/reviewer, and the full observability toolkit (OpenTelemetry Java agent + SLF4J/Logback structured logging + Loki/Tempo/Prometheus-Mimir backend + LogQL/PromQL + Grafana dashboards), plus the step-by-step be-java orchestrator and observability-engineer-java agents — install just this one plugin for a complete Java backend toolkit. The developer-workflow skills and the read-only code audit (/engineering:audit) arrive through the `engineering` plugin this one depends on. The whole-application solution-planner (/product:plan-system), the documenter and feature-documenter agents that reverse-engineer guides from existing code — the user's tasks for every role (administrators included), the analyst's rules and calculations, the product owner's summary, open questions with answers and a delivery note per plan, with screenshots when an environment is given (/product:document-system, /product:document-feature) are in the `product` plugin, which a project enables itself.",
       "source": "./",
@@ -1234,7 +1268,7 @@
     },
     {
       "name": "be-python",
-      "description": "Self-contained senior Python backend / worker developer plugin (Python 3.13 primary; 3.12 and 3.14 supported) for the one isolated Python worker in an otherwise TypeScript repo: the sandboxed container that processes customer uploads. Covers the pipeline the worker runs — content-sniffed format validation (bytes decide, polyglots and decompression bombs rejected), allowlist SVG sanitising on defusedxml (reject, never strip), total EXIF/GPS/XMP/comment strip with orientation applied first and ICC kept, rembg background removal with the model session built once, VTracer raster-to-SVG tracing whose output passes the same sanitiser, a print-DPI verdict graded from pixels against the print size, dominant-colour extraction excluding transparency, and venue-photo resize ladders (WebP + JPEG, never upscaled) — plus the package skeleton (uv, src layout, ruff, mypy --strict, pydantic-settings, tagged-union Result, Protocol injection, JSON logging to stdout), a multi-stage Dockerfile with model weights baked and checksum-verified at build and no outbound network at runtime (network_mode none or an internal-only network, non-root, read-only rootfs, dropped capabilities, tmpfs scratch) with every job in a spawned child that sets RLIMIT_AS / RLIMIT_CPU / RLIMIT_FSIZE before loading the model, under a wall-clock kill, dev-side pytest unit tests with self-proving hostile fixture builders (GPS JPEG, header-only bomb, polyglot, script SVG, XXE, truncated JPEG) and a marked model lane, and a reviewer whose untrusted-input checklist is applied row by row. Bundles the language-agnostic pattern reference/reviewer and the step-by-step be-python orchestrator — install just this one plugin for a complete Python upload-worker toolkit. The developer-workflow skills and the read-only code audit (/engineering:audit) arrive through the `engineering` plugin this one depends on. The whole-application solution-planner (/product:plan-system), the documenter and feature-documenter agents that reverse-engineer guides from existing code — the user's tasks for every role (administrators included), the analyst's rules and calculations, the product owner's summary, open questions with answers and a delivery note per plan, with screenshots when an environment is given (/product:document-system, /product:document-feature) are in the `product` plugin, which a project enables itself.",
+      "description": "Frozen (2026-12-17): no new projects. Kept until no project enables it; see README \"Frozen lanes\". Self-contained senior Python backend / worker developer plugin (Python 3.13 primary; 3.12 and 3.14 supported) for the one isolated Python worker in an otherwise TypeScript repo: the sandboxed container that processes customer uploads. Covers the pipeline the worker runs — content-sniffed format validation (bytes decide, polyglots and decompression bombs rejected), allowlist SVG sanitising on defusedxml (reject, never strip), total EXIF/GPS/XMP/comment strip with orientation applied first and ICC kept, rembg background removal with the model session built once, VTracer raster-to-SVG tracing whose output passes the same sanitiser, a print-DPI verdict graded from pixels against the print size, dominant-colour extraction excluding transparency, and venue-photo resize ladders (WebP + JPEG, never upscaled) — plus the package skeleton (uv, src layout, ruff, mypy --strict, pydantic-settings, tagged-union Result, Protocol injection, JSON logging to stdout), a multi-stage Dockerfile with model weights baked and checksum-verified at build and no outbound network at runtime (network_mode none or an internal-only network, non-root, read-only rootfs, dropped capabilities, tmpfs scratch) with every job in a spawned child that sets RLIMIT_AS / RLIMIT_CPU / RLIMIT_FSIZE before loading the model, under a wall-clock kill, dev-side pytest unit tests with self-proving hostile fixture builders (GPS JPEG, header-only bomb, polyglot, script SVG, XXE, truncated JPEG) and a marked model lane, and a reviewer whose untrusted-input checklist is applied row by row. Bundles the language-agnostic pattern reference/reviewer and the step-by-step be-python orchestrator — install just this one plugin for a complete Python upload-worker toolkit. The developer-workflow skills and the read-only code audit (/engineering:audit) arrive through the `engineering` plugin this one depends on. The whole-application solution-planner (/product:plan-system), the documenter and feature-documenter agents that reverse-engineer guides from existing code — the user's tasks for every role (administrators included), the analyst's rules and calculations, the product owner's summary, open questions with answers and a delivery note per plan, with screenshots when an environment is given (/product:document-system, /product:document-feature) are in the `product` plugin, which a project enables itself.",
       "source": "./",
       "strict": false,
       "author": {

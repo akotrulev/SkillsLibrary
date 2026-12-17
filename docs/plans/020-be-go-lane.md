@@ -14,10 +14,11 @@ performance, money, rules, a self-audit, telemetry), not `be-dotnet`'s list tran
   and pipes one.
 
 **Status:** Written 2026-12-17 and revised the same day after review (D3–D7 rewritten, D8–D17 added, tasks
-renumbered from 7 to 14, D17); nothing built. Next: B1. Built but unverified when it lands: no session has
-loaded `be-go`, and no project has run `/be-go:rules`. The Go code the skills show is compiled and tested in
-Docker by the task that writes it (§7), but no service has been built from the skills. The first user of the
-lane is the agentic-shop .NET-vs-Go rewrite race. Its plans name the agents `be-go` and
+renumbered from 7 to 14, D17). B1 has landed: `be-go` is registered (agent, command, `patterns`), `be-python`
+is marked frozen, the name check bans `-go`, and the manifest has 27 plugins. Next: B2. Built but unverified:
+no session has loaded `be-go`, and no project has run `/be-go:rules`. The Go code the skills show is compiled
+and tested in Docker by the task that writes it (§7), but no service has been built from the skills. The first
+user of the lane is the agentic-shop .NET-vs-Go rewrite race. Its plans name the agents `be-go` and
 `observability-engineer-go`, and they run only after this plan is filed and the user restarts.
 
 **Test design:** none. The plan serves no stories. It adds skill text and manifest entries, and changes one
@@ -734,6 +735,12 @@ O1, R1, M1, G1) with three skills in B1 and no compile check. This revision has 
 no prompt had run and no other plan cites a task id of this one, so the ids were reassigned in document order.
 They are fixed from here.
 
+**D18 — `int64(19.99 * 100)` is `1999`, and the trap is the variable (2026-12-17, B1).** §5 rule 1 says
+`int64(19.99 * 100)` is `1998`. Go evaluates a constant expression exactly, so the literal form is `1999`;
+`price := 19.99; int64(price * 100)` is `1998` (compiled and run in Docker, `golang:1.27`). The skill and its
+tests use the variable form. §5 rule 1 is left as written and B6 reads this decision (its prompt carries the
+correction). Cost: none; the rule's point stands.
+
 ## Open questions
 
 None.
@@ -797,6 +804,44 @@ with `Frozen (2026-12-17): no new projects. Kept until no project enables it; se
   description; change nothing else. Diff the file to prove it.
 - **Check script:** add `"-go"` to `BANNED_SUFFIXES` at `tools/plugin-surface-check.py:41`. Nothing else.
 - **Not in B1:** every other skill (B2–B8), telemetry (O1), routing (R1), README and `CLAUDE.md` (M1).
+- **As built (2026-12-17):**
+  - Baseline before any change: `python3 tools/skill-lint.py | tail -1` → `0 findings`;
+    `python3 tools/token-audit.py --violations-only | tail -2` → `== Violations by plugin (1 total) ==` /
+    `1  be-java`; `python3 tools/plugin-surface-check.py` → `OK`. After B1 all three print the same.
+  - Files: `backend/go/agents/be-go.md` (Steps table `:21`, Boundaries `:38`, Report `:49`; description 338
+    of 360 chars), `backend/go/commands/be-go.md`, `backend/go/skills/pattern-guide/SKILL.md` (`name:
+    patterns`, hidden, 14.6k chars, description 196 of 200). The manifest holds 27 plugins (`be-go` right
+    after `be-dotnet`, skills `pattern-guide` + `_shared/{pattern-guide,code-review}`; `be-python`'s
+    description starts with D1's marker); the diff is those two hunks only, and the script's dump of the
+    unchanged file is byte-identical to it. `tools/plugin-surface-check.py:41` carries `"-go"`.
+  - Gate: `plugin-surface-check` `OK`; `skill-lint | tail -1` `0 findings`; `token-audit` as the baseline;
+    `pytest tools/test_skill_lint.py -q` `95 passed`; `qa-version-check` `OK`; the scratch module (Docker,
+    `golang:1.27` = go1.27.5, `go vet ./... && go test -race -shuffle=on -count=1 ./...`) `ok`, with the
+    skill's snippets (`OrderStore`, `Shipping`, `MaxBody`, `Option`, the error code, `Status`,
+    `ParseOrderID`) and a test for each pitfall row that can be run: typed nil, nil map write, `append`
+    aliasing and `slices.Clone`, `time.Time ==` against `Equal`, `int64` wrap and `int32` truncation, nil
+    slice as `null`, case-insensitive field match and ignored unknown fields, `omitzero`, `:=` shadowing,
+    `defer` in a loop, per-iteration loop variables, map order, `slices.Sorted(maps.Keys(m))`. The scratch
+    module sits in `/tmp/b1scratch`, outside the repo.
+  - Read and cited in the skill: go.dev/doc/devel/release (1.27.0 on 2026-08-19, 1.27.5 on 2026-12-08, 1.26.0
+    on 2026-02-10; "supported until there are two newer major releases"), go.dev/doc/modules/layout,
+    go.dev/doc/go1.22 to go1.27, Effective Go (interfaces, errors, embedding), pkg.go.dev/errors,
+    encoding/json, slices, sync, time, and go.dev/blog/go1.13-errors.
+  - Built beyond §4.1: Observer and Null Object rows in the GoF table, and the ban on a provider-side
+    interface that lists every method. Effective Go's one exception to "return the concrete type" (an
+    unexported type that exists only to satisfy an interface, `crc32.NewIEEE` returning `hash.Hash32`) is
+    stated in the skill next to `ireturn`, which flags it.
+  - Read for later tasks, not a change to any of them: Go 1.27's `uuid` import path is `uuid`
+    (`uuid.New`, `NewV4`, `NewV7`, `Parse`, `Nil`, `Max`), and `Parse` accepts braced, `urn:uuid:` and
+    unhyphenated forms (B2, B3). `encoding/json/v2` and `jsontext` are ordinary packages in the 1.27 notes,
+    and `GOEXPERIMENT=nojsonv2` is the opt-out of the v2-backed `encoding/json`, so no experiment flag is
+    needed to import v2 (B2 still settles it by compiling). The `goroutineleak` profile was experimental in
+    1.26 (`GOEXPERIMENT=goroutineleakprofile`) and supported in 1.27, where that setting is deleted (B5).
+    `golangci-lint fmt --diff` exists in v2.16.0 and prints nothing on a gofumpt- and goimports-clean file
+    (B7). The agent's "Done when" for step 2 relies on it.
+  - Built but unverified: no session has loaded `be-go`, the agent names skills B2–B8 and O1 write, and
+    `/be-go:rules` does not exist yet (the agent's rule-reading step falls back to the empty folder
+    message).
 
 ### B2 — `patterns-apply`: a Go service skeleton that compiles
 
@@ -1217,80 +1262,9 @@ session that runs the task; the Docker runs are local containers.
 | G1 | `docs` | `general-purpose` | M1 | — | ~95k |
 | — | restart, type `/be-go`, then install it in the first Go project | **the user** | G1 | — | — |
 
-No task has landed; every prompt below is live.
+B1 has landed; every other prompt below is live.
 
 ---
-
-### B1 — `be-go` loads: agent, command, `patterns`; `be-python` frozen (general-purpose, docs)
-
-````
-Depends on: none
-Agent: general-purpose · Stack: docs
-
-Task B1 of docs/plans/020-be-go-lane.md: register the be-go plugin with its orchestrator agent, its command
-and its design skill, freeze be-python, and teach the name check the -go suffix.
-
-Deliverable: the manifest has 27 plugins. be-go is registered with backend/go/agents/be-go.md,
-backend/go/commands/be-go.md and the skills backend/go/skills/pattern-guide (name: patterns) plus
-backend/_shared/{pattern-guide,code-review}, and depends on engineering. be-python's description starts with
-`Frozen (2026-12-17): no new projects. Kept until no project enables it; see README "Frozen lanes". `.
-tools/plugin-surface-check.py bans -go and prints OK.
-
-Read, in this order:
-1. CLAUDE.md ("Simplicity", "Code quality rules", "Backend code rules", "Version policy").
-2. The plan: §2, §3, §4.1, §7, D4, D6, D8, D12, task B1, and "Close-out — every task".
-3. backend/dotnet/agents/be-dotnet.md, backend/rust/agents/be-rust.md, backend/dotnet/commands/be-dotnet.md
-   and .skill-template/agent.md: the agent's skeleton. be-rust.md shows a lane that is not .NET filling it.
-4. backend/rust/skills/pattern-guide/SKILL.md: the shape of a design skill written for its own language.
-   Do not read the .NET pattern-guide as a content source: Go has no MediatR, Specification or DI lifetimes.
-5. engineering/writing-for-agents (SKILL.md): the authoring standard skill-lint enforces.
-6. go.dev/doc/devel/release, go.dev/doc/modules/layout, go.dev/doc/go1.26, go.dev/doc/go1.27, and Effective
-   Go's sections on interfaces, errors and embedding. Cite each page you take a fact from.
-7. The be-dotnet entry in .claude-plugin/marketplace.json, and tools/plugin-surface-check.py lines 30–60 and
-   120–160 (checks 4 and 7).
-
-Build:
-- First, record the baseline: `python3 tools/skill-lint.py | tail -1` and
-  `python3 tools/token-audit.py --violations-only | tail -2`, for As built.
-- backend/go/agents/be-go.md: be-dotnet.md's skeleton with Go in every cell, as task B1's "The agent" bullet
-  lists it: the rules folder, the orientation cache and what invalidates it, the six green-on-arrival
-  commands, the four steps with their conditional loads (patterns-apply; persistence; concurrency; money;
-  unit-testing; conventions-review; performance), the Go failure classes for Fix mode, the boundaries
-  (qa-api-dotnet, be-dotnet, data-architect, observability-engineer-go, devops-engineer) and the report line.
-  model: inherit; the same tools as be-dotnet.
-- backend/go/commands/be-go.md: be-dotnet's command, pointed at be-go.md, disable-model-invocation: true.
-- backend/go/skills/pattern-guide/SKILL.md, name: patterns, disable-model-invocation: true: every bullet of
-  §4.1, each design choice with its earn-it criterion, the pitfalls as a table, the version table last.
-- Compile the pitfall and error-handling snippets you show (§7's Docker command) and keep only what compiles.
-- The manifest, through a scratchpad Python script (never in the repo): be-go after be-dotnet (keywords go,
-  golang, backend, chi, pgx, sqlc; category development; dependencies ["engineering"]; a two-sentence
-  description; the agent, the command and the three skills above); D1's marker prepended to be-python's
-  description; nothing else changed. Diff it.
-- tools/plugin-surface-check.py:41: add "-go" to BANNED_SUFFIXES. Nothing else.
-
-Traps:
-- Write Go, not translated C#. The .NET and Rust files give the shape: sections, tables, done-when lines.
-- Check 4 bans a stack suffix on a skill name, and check 7 wants disable-model-invocation: true on every
-  skill but `rules`. The names are fixed in §3's table.
-- The agent names skills that B2–B8 and O1 write. That is expected (§8, halfway stops); do not create
-  placeholders for them.
-- Every version and API you write is read from its primary page in this session, and cited. §3's table is a
-  starting point, not a source.
-- This Mac's grep is ugrep and misses lines: search with git grep. It has Docker and no Go toolchain.
-- Do not touch backend/python/ or any frozen plugin's folder.
-
-Not in B1: every other skill (B2–B8), telemetry (O1), routing (R1), README and CLAUDE.md (M1).
-
-Gate (local):
-  python3 tools/plugin-surface-check.py
-  python3 tools/skill-lint.py | tail -1
-  python3 tools/token-audit.py --violations-only | tail -2
-  python3 -m pytest tools/test_skill_lint.py -q
-  docker run --rm -v "$S":/w -w /w golang:1.27 sh -c 'go vet ./... && go test -race ./...'   ($S: your scratch module)
-
-Commit: `feat(be-go): the be-go plugin, its agent and design skill; be-python frozen (020 B1)`.
-Close out per the plan's "Close-out — every task" before you stop.
-````
 
 ### B2 — `patterns-apply`: a Go service skeleton that compiles (general-purpose, docs)
 
@@ -1540,6 +1514,8 @@ Traps:
   a mutable global; division by zero panics; == on two Decimals is wrong.
 - sqlc needs two overrides for numeric, nullable and not. oapi-codegen turns `type: number` into float32.
 - The scale comes from x/text/currency, never a hard-coded 100.
+- §5 rule 1's `int64(19.99 * 100)` is `1999`: a constant expression is exact (D18). Show the trap with a
+  `float64` variable (`price := 19.99; int64(price * 100)` is `1998`) and test that form.
 - If pgx cannot read NUMERIC into decimal.Decimal without a codec, that is a D<n> with what does work, and
   you rewrite §5 rule 11 and B7's prompt before you stop. jackc/pgx-shopspring-decimal is not the answer
   unless nothing else works: it has no release since 2022 and accepts floats.
