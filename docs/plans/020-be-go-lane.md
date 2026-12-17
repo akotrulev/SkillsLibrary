@@ -44,7 +44,7 @@ corrected. R1 has landed: routing in kept files outside `qa/` names `be-dotnet` 
 and `plan-format.md` has the Go gate example and the statement-coverage row. R2 has landed: `qa-dotnet` has
 `non-dotnet-service.md` (a Testcontainers fixture that starts a service image with its Postgres, migrates by exit code, waits on
 readiness and exports `API_BASE_URL`; a `Process.Start` variant; what a black-box suite cannot do and who does it, D27), and the
-other R2 rows route the backend agent as `be-dotnet` or `be-go`. R3 has landed: `devops/docker` has a Go template (`golang:1.27-trixie` build, distroless static `:nonroot` runtime, `GOMEMLIMIT`, no `GOMAXPROCS`, the goose one-shot) that built a 9 MB image over the skeleton, ran as uid 65532 and answered `/health/live`, and the three CI skills have a Go job set beside .NET (D28); `aws-deployment` names Go. Next: M1. Built but
+other R2 rows route the backend agent as `be-dotnet` or `be-go`. R3 has landed: `devops/docker` has a Go template (`golang:1.27-trixie` build, distroless static `:nonroot` runtime, `GOMEMLIMIT`, no `GOMAXPROCS`, the goose one-shot) that built a 9 MB image over the skeleton, ran as uid 65532 and answered `/health/live`, and the three CI skills have a Go job set beside .NET (D28); `aws-deployment` names Go. M1 has landed: `be-go`'s manifest description, `README.md`, `docs/skills-catalog.md` and `CLAUDE.md` describe Go as the second current backend stack (27 plugins, seven frozen, `be-python` among them, 82 command files), and `CONTRIBUTING.md` needed no change (D29). Next: G1. Built but
 unverified: no real Go image has been started by the R2 fixture (a fake image stood in), no pipeline block has run on a GitHub, GitLab or Azure runner, no audit has been run on a Go project, the checklist's tool-run leads were not executed, `numeric[]`, `CopyFrom` and `pgx.Batch` with a decimal, the lease-row SQL, the Green Tea and PGO gains, no session has loaded `be-go` or `observability-engineer-go`, `Setup` with export on has reached no real Collector, no project has run `/be-go:rules`, no Auth0 tenant has issued a token to the skeleton, the lint config has run on no real project, `tparallel`, `copyloopvar` and `gocritic` were not provoked,
 `PrepareConn`'s rejecting branch and the `40P01` retry have not run, and Gremlins' command is from its
 documentation, not run. The Go code the skills show is compiled
@@ -921,6 +921,15 @@ because NuGet audit flags the transitive 10.0.2 under `TreatWarningsAsErrors`.
    proof is `docker image inspect --format '{{.Config.User}}'` (`65532:65532`) and `docker top` (uid `65532`). The
    template also dropped a `-ldflags -X main.version` build arg (it is ignored without a `var version`, and the
    skeleton has none) and names `-trixie` on the build image so it matches the runtime's `-debian13`.
+
+**D29 — Three points of M1 differ from the plan's wording (2026-12-17, M1).**
+- The plan's deliverable list gives "Code quality rules" and "Test code rules" each a Go sentence; the prompt, and D10
+  and D5, put both Go statements in Test code rules (D10's bullet, D5's floor in the coverage bullet), so "Code quality
+  rules" is unchanged. Cost: none, no rule in it is Go-specific.
+- "Frozen lanes" first row's move-to read `be-dotnet`; Go is now a current backend, so it reads `be-dotnet` or `be-go`,
+  and `be-python` has the same move-to. The four switch steps are 019's, with `/be-go:rules` added to step 3's list.
+- The command counts come from the manifest (82 files, 94 registrations), not from adding 3 to 79 and 91 by hand, and
+  the Observability catalog's "6 skills" was stale before this plan; it now reads 14.
 
 ## Open questions
 
@@ -1938,6 +1947,39 @@ shell.
 - Every version written into `CLAUDE.md` is one a B or O task cited in its As built, not a new lookup.
 - **Not in M1:** new skill content. A gap found here is a G1 Status follow-up.
 
+- **As built (2026-12-17):**
+  - `.claude-plugin/marketplace.json`: `be-go`'s `description` rewritten through a scratchpad script (`json.load`, one
+    entry changed, `json.dumps(indent=2)`); `git diff --stat`: 1 insertion, 1 deletion, no other entry touched. It names
+    the design decisions, the contract-first skeleton, persistence and the build-tagged Go-internal database tests, unit
+    tests and the 80% statement floor, concurrency, performance, money, the nine rule files and `/be-go:rules`,
+    `/be-go:audit`, the Go telemetry skills with the shared Grafana skills, the two agents, and "no `qa-go`".
+  - `README.md`: 27 plugins; the install block swaps `be-python` for `be-go`; the rules table lists `/be-go:rules` (and
+    drops `/be-python:rules`, as `be-java`, `be-node` and `be-rust` were never listed); the `be-python` plugin bullet is
+    replaced by a `be-go` bullet; "Frozen lanes" reads seven plugins (`be-python` dated 2026-12-17), keeps 019's four
+    switch steps (step 3 gains `/be-go:rules`), and `be-python` has one row; the backend command table has `/be-go`,
+    `/be-go:audit` and `/be-go:observability`; 82 command files and 94 registrations (counted from the manifest: 94
+    registrations, 82 distinct files); the layout and Status rows name `backend/go/` (10 skills + the agent).
+  - `docs/skills-catalog.md`: 27 plugins and seven frozen; `be-go` in the plugin and command tables; a `go` paragraph in
+    the Backend catalog with every skill; the Observability catalog names the Go skills and agent (14 skills, where the
+    old text said 6); `be-python` marked frozen in three places and the lint-enforcement list names `go-lint.md`.
+  - `CLAUDE.md`: the 82-command surface; Backend "Go — 1.27 primary / 1.26 supported"; the Python worker line is now in
+    the Frozen lanes bullet (dated `be-python` 2026-12-17); Test runners `go test` + testify; Version policy has the
+    `go.mod` detection, D6's Go line (1.27.5 and 1.26.12 from B1's As built, 1.25 out of support since 2026-08-19, the
+    `go get` trap) and the house stack's majors (chi v5, pgx v5, sqlc v1.31, goose v3, oapi-codegen v2, OpenTelemetry
+    v1.48, `shopspring/decimal` v1.6, testify v1.12, golangci-lint v2), each one a version a B or O task cited, no new
+    lookup; Test code rules has D10's Go bullet (`for … t.Run`, `t.Cleanup`, the external `_test` package,
+    `-shuffle=on`) and D5's statement floor in the coverage bullet; Backend code rules has a money bullet after R1's
+    fence (R1's bullet is untouched); the Repository map reads 27 plugins (seven frozen), `be-dotnet` · `be-go` with
+    `be-python` frozen, and `observability/` names `be-go`.
+  - `CONTRIBUTING.md` checked and unchanged: it names the `be-*` category and `backend/dotnet/agents/be-dotnet.md` as the
+    reference agent, and lists no backend lanes.
+  - Gate: `plugin-surface-check` `OK`; `skill-lint | tail -1` `0 findings`; `token-audit --violations-only | tail -2`
+    `1  be-java` (the baseline); `pytest tools/test_skill_lint.py -q` `95 passed`; `qa-version-check` `OK`; §8's manifest
+    script prints `OK`. §8's first `git grep` prints one line, non-routing and correct: `README.md:145`, the
+    `be-python` row of "Frozen lanes" (`docs/skills-catalog.md:568`, a fence line, was marked "the frozen `be-python`"
+    and drops out); the next two `git grep` lines print nothing.
+  - Not done: a commit (the queue commits). No follow-up for G1 beyond §3's "not verified" rows.
+
 ### G1 — The whole sweep, and filing the plan
 
 **Stack:** `docs` · **Agent:** `general-purpose`
@@ -2022,57 +2064,9 @@ session that runs the task; the Docker runs are local containers.
 | G1 | `docs` | `general-purpose` | M1 | — | ~95k |
 | — | restart, type `/be-go`, then install it in the first Go project | **the user** | G1 | — | — |
 
-B1, B2, B3, B4, B5, B6, B7, B8, O1, R1, R2 and R3 have landed; every other prompt below is live.
+B1, B2, B3, B4, B5, B6, B7, B8, O1, R1, R2, R3 and M1 have landed; every other prompt below is live.
 
 ---
-
-### M1 — The catalog, README, CONTRIBUTING and `CLAUDE.md` describe Go and the seventh frozen plugin (general-purpose, docs)
-
-````
-Depends on: R3
-Agent: general-purpose · Stack: docs
-
-Task M1 of docs/plans/020-be-go-lane.md: describe the new lineup in the library's own docs and in be-go's
-manifest description.
-
-Deliverable:
-- .claude-plugin/marketplace.json: be-go's description names what the plugin holds, written from the tree.
-- README.md lists be-go in the install block and the backend commands table (/be-go, /be-go:audit,
-  /be-go:observability), and moves be-python into "Frozen lanes" with be-dotnet or be-go as the move-to.
-- docs/skills-catalog.md lists every be-go skill and agent.
-- CLAUDE.md:
-  - "Stack defaults": Backend is .NET or Go; the Python worker line moves into the frozen lanes;
-  - "Version policy": D6's Go line and the house stack's majors;
-  - "Test runners": adds go test + testify;
-  - "Test code rules": the Go sentence of D10 (the table-test loop, t.Cleanup, the external test package) and
-    D5's statement floor beside the Swift and Rust cases;
-  - "Backend code rules": money in Go (int64 minor units, shopspring/decimal, never a float);
-  - the Repository map: the backend/ row reads be-dotnet · be-go with be-python frozen, the count is 27
-    (seven frozen), and the observability/ row names be-go.
-- CONTRIBUTING.md is checked, and changed only where it lists the backend lanes.
-
-Read, in this order:
-1. CLAUDE.md, whole.
-2. The plan: §2, §3, D1, D5, D6, D10, D13, task M1, every As built note so far, and "Close-out — every task".
-3. README.md: the install block, the backend commands table, "Frozen lanes".
-4. docs/skills-catalog.md: the backend and observability sections.
-5. CONTRIBUTING.md.
-6. The frontmatter and first paragraph of each backend/go/skills/*/SKILL.md and of the two Go observability
-   skills: what the description and the catalog say.
-
-Traps:
-- Keep 019's switch steps in "Frozen lanes" as they are; be-python gets one row.
-- Every version written into CLAUDE.md is one a B or O task cited in its As built, not a new lookup.
-- The manifest description is edited through a scratchpad script, and only be-go's entry changes.
-- CLAUDE.md line 304's fence is R1's: leave it.
-
-Not in M1: new skill content. A gap found here goes to G1's Status as a follow-up.
-
-Gate (local): B1's four scripts, plus §8's manifest script (the python3 heredoc; it prints OK).
-
-Commit: `docs: README, catalog, CLAUDE.md and CONTRIBUTING for be-go and the frozen be-python (020 M1)`.
-Close out per the plan's "Close-out — every task" before you stop.
-````
 
 ### G1 — The whole sweep, and filing the plan (general-purpose, docs)
 
