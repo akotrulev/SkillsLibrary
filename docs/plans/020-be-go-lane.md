@@ -20,9 +20,13 @@ holds the contract-first skeleton (strict server, one error mapper, auth, outbou
 boundaries`), compiled and tested in Docker, with its files in a reference (D19). B3 has landed: `persistence`
 holds the pgx pool, sqlc, goose, `InTx`, the transaction-local tenant setting, error mapping, bulk and keyset
 reads, the outbox and the integration lane; its module (31 integration tests on `postgres:18` through
-testcontainers-go) passed, alone and merged into B2's skeleton (D20). Next: B4. Built but unverified: no session
-has loaded `be-go`, no project has run `/be-go:rules`, no Auth0 tenant has issued a token to the skeleton, and
-`PrepareConn`'s rejecting branch and the `40P01` retry have not run. The Go code the skills show is compiled
+testcontainers-go) passed, alone and merged into B2's skeleton (D20). B4 has landed: `unit-testing` holds the
+house test rules in Go's form (the fence, table tests as the only loop, the seams with `synctest`, the statement
+floor and its three commands, CRAP) and its module passed under `-race -shuffle=on` on Go 1.27 and, in part, 1.26
+(D21); a maintained Go mutation tool exists (Gremlins). Next: B5. Built but unverified: no session
+has loaded `be-go`, no project has run `/be-go:rules`, no Auth0 tenant has issued a token to the skeleton,
+`PrepareConn`'s rejecting branch and the `40P01` retry have not run, and Gremlins' command is from its
+documentation, not run. The Go code the skills show is compiled
 and tested in Docker by the task that writes it (§7), but no service has been built from the skills. The first
 user of the lane is the agentic-shop .NET-vs-Go rewrite race. Its plans name the agents `be-go` and
 `observability-engineer-go`, and they run only after this plan is filed and the user restarts.
@@ -766,6 +770,18 @@ free to pick the wrong one. And Postgres refuses `COPY FROM` on a table with row
 no policy. Cost: a store with no tenancy drops the argument and the `SetTenant` call, and the skill says so in
 the transaction section; the reference's code is the multi-tenant form.
 
+**D21 — On a `go 1.26` line the bubble runs over a fake `RoundTripper`, and D5's second command is corrected (2026-12-17, B4).**
+§4.4 says "`synctest` needs `go 1.25`; `synctest.Sleep` and `httptest.NewTestServer` need 1.27; an older `go`
+line injects a `func() time.Time`". Built: both lanes (1.26 and 1.27) have `synctest.Test` and `Wait`, so no
+supported line injects a clock. A `go 1.26` line cannot call `NewTestServer` or `Sleep` (a build error, run), so
+its retry and timeout tests run in the same bubble over a fake `RoundTripper`, which has no network to block
+it; a loopback `httptest.NewServer` hangs a bubble until `-timeout` (run). The `func() time.Time` seam is for a
+`go` line below 1.25, which D6 already flags and never targets. The second reading, "inject a clock on any older
+line", was rejected: it adds a seam to code whose supported lines do not need one. Cost: a 1.26 project's
+retry test exercises the client over a stub transport, and its server-side behaviour (a real handler) is only
+tested in tests that do not sleep. Also: D5's printed second command repeats `<changed-file>.go:` twice (a
+typo); the skill's form is `grep -E '/internal/orders/(quantity|order)\.go:'`, with a git-derived file list.
+
 ## Open questions
 
 None.
@@ -1055,6 +1071,63 @@ print a `total:` line for a file subset.
 - Search for a maintained Go mutation-testing tool (D11). If one is, the skill teaches it with its command; if
   none is, the skill says so in one sentence and As built names what was checked.
 - **Not in B4:** money test examples beyond the matrix row (B6), rule files (B7).
+- **As built (2026-12-17):**
+  - Files: `backend/go/skills/unit-testing/SKILL.md` (`name: unit-testing`, hidden; body 15,969 of 16,000
+    chars; description 194 of 200) with `references/coverage-measure.md` (57 lines), `references/seam-examples.md`
+    (1,238 lines: the scratch module's files verbatim, with a contents list) and `references/risk-hotspots.md`
+    (64 lines). The manifest diff is one line: `./backend/go/skills/unit-testing` after `database-code` in
+    `be-go`'s `skills` (`git diff .claude-plugin/marketplace.json`: 1 insertion). B1's scripts:
+    `plugin-surface-check` `OK`, `skill-lint | tail -1` `0 findings`, `token-audit --violations-only | tail -2`
+    `1  be-java` (the baseline), `pytest tools/test_skill_lint.py -q` `95 passed`, `qa-version-check` `OK`.
+  - **The scratch module and its gate**: `/tmp/b4scratch` (outside the repo; `example.com/shop`, `go 1.27`,
+    testify v1.12.1, rapid v1.3.0, goleak v1.3.0, chi v5.5.0, decimal v1.6.0), one example of each thing the skill
+    teaches: separate success and failure table tests, a handler test through the chi router with a stub service,
+    an outbound client against `httptest.NewTestServer`, a `synctest` bubble over a retry with doubling backoff
+    (and the same over a fake `RoundTripper`), a hand fake of the consumer's `Store`, a builder, a golden file
+    behind `-update`, a `rapid` property, a fuzz target with a committed corpus file, `t.Setenv`, `t.TempDir`,
+    `goleak.VerifyTestMain`, and the equality traps. `docker run … golang:1.27` →
+    `gofmt -l` empty, `go vet ./...`, `go mod tidy -diff` clean, `go test -race -shuffle=on -count=1 ./...` `ok`
+    for `config`, `httpapi`, `inventory` and `orders`; `golangci-lint run` (v2.16.0, default linters) `0 issues`.
+    The 1.26-compatible subset (the `NewTestServer` tests removed, `go 1.26`) passed on `golang:1.26` (go1.26.12,
+    `GOTOOLCHAIN=local`).
+  - **D5's three commands**: over `quantity.go` and `order.go`, `total: (statements) 100.0%`. The plan's printed
+    second command repeats `<changed-file>.go:` twice (a typo); the skill's form is `grep -E
+    '/internal/orders/(quantity|order)\.go:'`, plus a git-derived list (`git diff --relative --name-only
+    --diff-filter=AM <base>...HEAD`, run in a repository: `internal/orders/quantity\.go|internal/orders/sku\.go`,
+    `100.0%`). With the tests of `internal/orders` removed, `sku.go` reads `0.0%` by default and `64.3%` with
+    `-coverpkg=./...` (the `httpapi` tests build a SKU): the reason for D5's "no `-coverpkg`" is now a number.
+  - **Settled by running, now in the skill:** a bubble over `httptest.NewTestServer` runs on the fake
+    clock (`time.Since` is exactly `300ms` over two backoffs, `250ms` at a context deadline); a **loopback**
+    `httptest.NewServer` inside a bubble hangs until `-timeout` on 1.26 and on 1.27; `synctest.Test` forbids
+    `t.Run` inside the bubble, so a table's `t.Run` is outside it; a `go 1.26` line on a 1.27 toolchain fails the
+    build with `httptest.NewTestServer requires go1.27 or later (module is go1.26)`, a 1.26 toolchain says
+    `undefined`, and its `testing/synctest` holds only `Test` and `Wait`; `go 1.27` under
+    `GOTOOLCHAIN=local` 1.26 is refused (`go.mod requires go >= 1.27`); `cmd/cover` "does not probe inside `&&`
+    and `||`"; `-race` selects `atomic`; a package with no test file is in the profile at count `0`; `-update`
+    must follow the package (`go test -run X -update ./pkg` fails); a leaked goroutine fails
+    `goleak.VerifyTestMain` with its stack; rapid writes `testdata/rapid/<Test>/….fail` and replays it first;
+    `-fuzz` with several packages is refused; fuzz ran 231,761 executions in 11 s on `ParseSKU`, no finding;
+    `ſ` (U+017F) uppercases to `S`, so the fuzz property is a fixed point, not a round trip; seeded
+    `rand.New(rand.NewPCG(1, 2))` repeats. Three mutants made by hand (a boundary, a negated window, a doubled
+    delay made constant) each turned a named test red.
+  - **The mutation tool (D11): there is one, Gremlins, and the skill teaches it.** Checked with `gh api` on
+    2026-12-17: `go-gremlins/gremlins` v0.9.2 released 2026-12-17 (v0.7.0 12-01, v0.8.0 12-06, v0.9.0 12-14,
+    v0.9.1 12-16; v0.6.0 was 2025-12-06), `go 1.27.0` in its `go.mod`, Apache-2.0, not archived, 58 open issues,
+    most of them 0.9/1.0 roadmap items; `avito-tech/go-mutesting` v2.3.1 (2025-12-26, last push 2026-10-02, 27
+    open); `zimmski/go-mutesting` v1.2 (2021-06-10, last push 2024-07-04); `gtramontina/ooze` (no release, last push
+    2026-11-10, 15 open). **Not run:** auto mode refused `go install …gremlins@v0.9.2` in the container, so the
+    skill's command (`gremlins unleash --diff origin/main --threshold-efficacy 80 ./internal/orders`) is from the
+    v0.9.2 `unleash` documentation, and the skill says so. D11's "otherwise G1's Status carries it" does not apply.
+  - **CRAP for Go** (`risk-hotspots.md`) is `golangci-lint`'s `gocyclo` with `min-complexity: 1`, `go tool cover
+    -func` and an `awk` join, run end to end (`isSKU`: complexity 9, 0% → 90.0); no extra binary.
+  - Built beyond §4.4: the CRAP pipeline, the goldentest assertion object, D21. `go-tests.md` (B7) names
+    `orderstest` and `goldentest` as the role-named support packages.
+  - Found, for B7 and G1, not changed here: B2's `references/service-skeleton.md` tests drive the app through
+    `newHarness`, `h.do` and `decodeProblem`, private functions of the test file; `go-tests.md` bans a private
+    method that drives the app, so B7 decides whether a `harness` counts as a fixture or G1 reshapes them.
+  - Built but unverified: Gremlins (see above); nothing under `-tags integration` was touched; the seam table's
+    `func() time.Time` line for `go` below 1.25 was not compiled (those lines are flagged, never targeted); no
+    session has loaded `unit-testing` and no service has been tested from it.
 
 ### B5 — `concurrency` and `performance`
 
@@ -1400,65 +1473,9 @@ session that runs the task; the Docker runs are local containers.
 | G1 | `docs` | `general-purpose` | M1 | — | ~95k |
 | — | restart, type `/be-go`, then install it in the first Go project | **the user** | G1 | — | — |
 
-B1, B2 and B3 have landed; every other prompt below is live.
+B1, B2, B3 and B4 have landed; every other prompt below is live.
 
 ---
-
-### B4 — `unit-testing`: the house test rules in Go's form (general-purpose, docs)
-
-````
-Depends on: B3
-Agent: general-purpose · Stack: docs
-
-Task B4 of docs/plans/020-be-go-lane.md: write be-go's unit-testing skill and its three references.
-
-Deliverable: backend/go/skills/unit-testing/SKILL.md with references/{coverage-measure,seam-examples,
-risk-hotspots}.md holds §4.4, D5, D9 and D10 and is registered in be-go. Every example test compiles and
-passes with -race -shuffle=on in Docker, and D5's three commands print a `total:` line for a file subset.
-
-Read, in this order:
-1. CLAUDE.md ("Test code rules", whole; "Backend code rules").
-2. The plan: §4.4, §7, D3, D5, D9, D10, D11, task B4, the As built notes so far, and "Close-out — every
-   task".
-3. backend/dotnet/skills/unit-testing/SKILL.md with references/{coverage-measure,seam-examples,
-   risk-hotspots}.md, and backend/rust/skills/unit-testing/SKILL.md: the shape, including the
-   `## Coverage floor` heading plan-format.md expects.
-4. backend/go/skills/database-code/SKILL.md (B3): the integration lane the fence refers to, and its
-   references/persistence-module.md: 31 integration tests in the house form (a fault is a fixture object, so no
-   body branches; `Restore` is the teardown), and the `time.Time` zone trap (pgx returns the local zone).
-5. The testing, testing/synctest and net/http/httptest package docs, go.dev/doc/build-cover, testify, rapid
-   and goleak. Cite each.
-
-Build:
-- A scratch module with one example of each thing the skill teaches: a table test with separate success and
-  failure tables, a handler test through the router, an outbound client against httptest, a synctest bubble
-  over a retry with backoff, a hand fake, a builder, a golden file, a rapid property, a fuzz target. Run it
-  with -race -shuffle=on, then run D5's three commands over two of its files.
-- The skill and its references: every bullet of §4.4, D5 and D9 as tables, with the code from the scratch
-  module after it is green.
-- Look for a maintained Go mutation-testing tool (last release, open issues, Go versions). Teach it with its
-  command if one is; say in one sentence that none is if not. As built names what you checked.
-- Register the skill in be-go through a scratchpad script; diff the manifest.
-
-Traps:
-- The `for … t.Run` loop over a table is the only loop in a test, and the function inside has no `if` and no
-  wantErr flag: that is why the stack has testify (D10).
-- Tests live in package foo_test. No export_test.go, no testutil or helpers package.
-- D5 is statement coverage, without -coverpkg=./... and without the integration tag. Say so where the floor
-  is stated.
-- A mutex, network I/O and a syscall do not block durably in a synctest bubble. State the go line each
-  synctest and httptest feature needs, and what an older line does instead.
-- assert.Equal on time.Time or decimal.Decimal compares representation.
-
-Not in B4: money examples beyond the matrix row (B6), the rule files (B7).
-
-Gate (local): B1's four scripts, plus the scratch module's
-  go test -race -shuffle=on -count=1 ./...
-  D5's three commands, printing a `total:` line
-
-Commit: `feat(be-go): unit-testing, the house test rules in Go's form (020 B4)`.
-Close out per the plan's "Close-out — every task" before you stop.
-````
 
 ### B5 — `concurrency` and `performance` (general-purpose, docs)
 
@@ -1619,8 +1636,11 @@ Build:
   package, `PrepareConn` not `BeforeAcquire`, `RuntimeParams` for `statement_timeout`, no `emit_interface`,
   zero-padded versions, named constraints mapped at the store, `InTx` and transaction-local `set_config`,
   `COPY FROM` never on a row-secured table, the integration tag.
-- go-tests.md: D3, D5, D9 and D10 as rules, word for word with the decisions. go-money.md: §5's thirteen
-  rules with severities; float money is a blocker.
+- go-tests.md: D3, D5, D9 and D10 as rules, word for word with the decisions, plus what B4 built
+  (backend/go/skills/unit-testing/SKILL.md and its As built): tests in `package foo_test`; support packages
+  named for their role (`orderstest`, `goldentest`); `-update` after the package; no `-coverpkg=./...`; the
+  seam table and D21's `go 1.26` form; `t.Setenv` never with `t.Parallel`; Gremlins as the mutation tool.
+  go-money.md: §5's thirteen rules with severities; float money is a blocker.
 - code-review/SKILL.md: "the checklist is the rule file", the project's copies first; the walk order for Go:
   error handling, goroutine ownership and context, authorization and row ownership, money, persistence, the
   rest; the house findings table.
@@ -1775,7 +1795,9 @@ Build:
 - Each R1 row of §6, edited by hand. Every grep hit outside qa/, not only the rows.
 - plan-format.md: `be-go` in the agent list at :138; a Go example in the filtered-command list
   (`go build ./internal/orders/...`, `go test -race ./internal/orders/...`); a Go row in the coverage table
-  with D5's three commands and "statements"; Go named beside Swift and Rust where the line-floor cases are.
+  with D5's three commands and "statements" (as backend/go/skills/unit-testing/references/coverage-measure.md
+  prints them: D5's second command as printed repeats `<changed-file>.go:`, a typo, D21); Go named beside Swift
+  and Rust where the line-floor cases are.
 - CLAUDE.md line 304, the unit-test fence: the Go clause as D9's table states it, and D3's exception. This
   one line is yours; the rest of CLAUDE.md is M1's.
 - backend/dotnet/agents/be-dotnet.md: be-go as the peer backend, one clause in its boundaries.
