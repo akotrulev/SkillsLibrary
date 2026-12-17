@@ -36,8 +36,12 @@ pgx and sqlc on `postgres:18`; three points of §5 differ from what ran (D23). B
 module (all but `http.PostForm`, which shares `Post`'s pattern), `rowserrcheck` is in and `sqlclosecheck` out (D24). Run over B2–B6's code it reports 37 findings, which G1
 fixes or marks with a reasoned `//nolint`. B8 has landed: `standards-audit` holds a 268-row checklist in fifteen
 sections (A–O), one row per rule of the nine rule files, each with a `git grep`, tool or file-to-read lead (all 341 `git`
-leads ran without error; D25), and `/be-go:audit` is registered. Next: O1. Built but
-unverified: no audit has been run on a Go project, the checklist's tool-run leads were not executed, `numeric[]`, `CopyFrom` and `pgx.Batch` with a decimal, the lease-row SQL, the Green Tea and PGO gains, no session has loaded `be-go`, no project has run `/be-go:rules`, no Auth0 tenant has issued a token to the skeleton, the lint config has run on no real project, `tparallel`, `copyloopvar` and `gocritic` were not provoked,
+leads ran without error; D25), and `/be-go:audit` is registered. O1 has landed: `observability-engineer-go`, `opentelemetry`, `structured-logging` and
+`/be-go:observability` are registered in `be-go` with the four shared observability skills (27 plugins); the SDK setup,
+the slog handler with `trace_id`, the chi route bridge (chi v5.5.0 sets no `Request.Pattern`, so bare `otelhttp` names every
+span `GET`, D26) and 24 tests passed in Docker on go1.27.5 under `-race -shuffle=on`; the checklist's N8, N9 and N11 are
+corrected. Next: R1. Built but
+unverified: no audit has been run on a Go project, the checklist's tool-run leads were not executed, `numeric[]`, `CopyFrom` and `pgx.Batch` with a decimal, the lease-row SQL, the Green Tea and PGO gains, no session has loaded `be-go` or `observability-engineer-go`, `Setup` with export on has reached no real Collector, no project has run `/be-go:rules`, no Auth0 tenant has issued a token to the skeleton, the lint config has run on no real project, `tparallel`, `copyloopvar` and `gocritic` were not provoked,
 `PrepareConn`'s rejecting branch and the `40P01` retry have not run, and Gremlins' command is from its
 documentation, not run. The Go code the skills show is compiled
 and tested in Docker by the task that writes it (§7), but no service has been built from the skills. The first
@@ -871,6 +875,21 @@ module, and the Docker template carries one more environment variable.
    rules than be-dotnet's eight. The audit reads it end to end once per round, so the cost is one read; the reading that
    merges rows to fit be-dotnet's size was rejected, because "one row per rule" is the deliverable.
 
+**D26 — Under chi, `otelhttp` needs a route bridge, and `Setup` installs the SDK's error handler (2026-12-17, O1).**
+1. §4.7 says a span name and `http.route` are the route pattern, and §3's "not verified" row left open whether chi v5.5
+   sets `Request.Pattern`. It does not, so the bare reading gives every server span the name `GET` and no `http.route`
+   (see O1's As built). Built: `telemetry.RouteMiddlewares()` returns `otelhttp.RouteMiddleware` and a 6-line
+   `chiPattern` that copies chi's route pattern into `Request.Pattern` after the router returns, with
+   `WithRouteTracking()` on the handler. Rejected: a hand-written chi middleware that calls `span.SetName` and adds the
+   route to an `otelhttp.Labeler` (it duplicates otelhttp's method normalisation, `_OTHER` and `HTTP`, and its metric
+   path), and a community `otelchi` module (a dependency the project does not otherwise need). Cost: the bridge rests on
+   otelhttp reading `Request.Pattern` in `RouteMiddleware`'s `defer`, so the six router tests are the contract and run
+   again on every contrib upgrade; the two middlewares must stay in that order.
+2. §4.7 lists no error handler. Built: `telemetry.Setup(ctx, Config{Export, Logger})` calls `otel.SetErrorHandler` to log
+   an SDK error as one JSON `ERROR` line. The default handler prints a text line through the `log` package, which breaks
+   "JSON on stdout only" for the one line that says telemetry is failing. Cost: `Setup` takes the logger, so it is built
+   before telemetry in `main`.
+
 ## Open questions
 
 None.
@@ -1613,6 +1632,71 @@ handler and one test reading a span and a metric compile and pass in Docker.
 - The agent mirrors `observability-engineer-dotnet.md`: it owns the telemetry base (SDK, exporters, the local
   Grafana stack in `deploy/local/`), and `be-go` adds signals onto it.
 - **Not in O1:** routing (R1).
+- **As built (2026-12-17):**
+  - Files: `observability/agents/observability-engineer-go.md` (8.6k chars, description 330 of 360, Steps and Report as
+    the lint wants them), `observability/opentelemetry-go/SKILL.md` (`name: opentelemetry`, hidden, body 15,864 of 16,000,
+    description 197 of 200), its `references/telemetry-module.md` (13 files of the scratch module, each checked equal to
+    the module that ran; not in the deliverable list, added because the skill's body is already at its 16,000-char budget),
+    `observability/structured-logging-go/SKILL.md` (`name: structured-logging`, hidden, body 11.9k, description 193) and
+    `observability/commands/go/observability.md`. `logs-traces-setup/SKILL.md`: `:283` "four" is "five", and the Go row is
+    `:291` (`trace_id`, with the nested-under-`WithGroup` case said in the cell). The manifest diff is `be-go` only
+    (`git diff --shortstat`: 11 insertions, 3 deletions for commas): the six observability skills after
+    `./backend/_shared/code-review`, the command and the agent; 27 plugins; §8's manifest script prints `OK`. `be-go`'s
+    description is untouched (M1 writes it).
+  - Gate: `plugin-surface-check` `OK`; `skill-lint | tail -1` `0 findings`; `token-audit --violations-only | tail -2`
+    `1  be-java` (the baseline); `pytest tools/test_skill_lint.py -q` `95 passed`; `qa-version-check` `OK`. The scratch
+    module (`/tmp/o1scratch`, `example.com/shop`, `golang:1.27` = go1.27.5, `go vet ./... && go test -race
+    -shuffle=on -count=1 ./...`): `ok` in `httpapi`, `orders`, `outbound`, `telemetry` (24 tests); `-count=3` also `ok`;
+    `go mod tidy -diff` clean; 90.8% of statements over those four packages (the misses are the SDK constructors'
+    error returns: an instrument or exporter that fails on invalid input). `golangci-lint` v2.16.0 with `go-lint.md`'s
+    `.golangci.yml`: `0 issues` over the shipped files (its first run found two: `contextcheck` on a closure that called
+    `r.Context()`, and `sloglint` wanting `slog.DiscardHandler`; both fixed). The built binary, `SIGTERM`ed, exits `0`.
+  - **Settled: what `otelhttp` names a span under chi v5.5.0, and how the route gets there.** chi v5.5.0 never sets
+    `http.Request.Pattern` (no assignment in `mux.go`; only `Context.RoutePattern()` on the route context), and otelhttp
+    v0.73.0 reads the route from `Request.Pattern`. Run bare, `GET /orders/42` is the span `GET` (the method alone), with
+    only `url.path=/orders/42` as an attribute and **no `http.route` on the span or on `http.server.request.duration`**;
+    an unknown method is `HTTP` with `http.request.method=_OTHER`. contrib v1.48.0 added `otelhttp.RouteMiddleware` and
+    `WithRouteTracking()` for a router that copies the request. With `otelhttp.RouteMiddleware` first in chi's `Use`, a
+    6-line `chiPattern` after it that sets `r.Pattern = chi.RouteContext(r.Context()).RoutePattern()` in a `defer` after
+    `next`, and `WithRouteTracking()` on the handler, the span is `GET /orders/{id}` with `http.route=/orders/{id}`, the
+    same `http.route` is on the duration metric, a subrouter gives `GET /v1/customers/{customerID}/orders`, and a 404 is
+    `GET` with no route (six `httpapi` tests). `Request.Pattern` is set after the router returns, so the two middlewares
+    must be in that order (D26).
+  - Read for the later tasks: **versions for M1's `CLAUDE.md`** (all `proxy.golang.org`, 2026-12-17): `go.opentelemetry.io/otel`
+    and its `sdk`, `sdk/metric`, OTLP gRPC exporters v1.48.0 (2026-12-03); contrib release **v1.48.0** (2026-12-05, its title
+    `v1.48.0/v2.7.0/v0.73.0/v0.39.0/v0.28.0/v0.21.1/v0.17.1/v0.20.0`): `otelhttp` and `instrumentation/runtime` v0.73.0,
+    `bridges/otelslog` v0.21.1, `exporters/autoexport` v0.73.0; `exaring/otelpgx` v0.14.0 (2026-12-03). All need `go 1.26`
+    (`otelpgx` 1.25, `chi` 1.24), so a project on an older line pins the last release that fits instead of letting `go get`
+    raise it. **§4.7's "traces, metrics and logs are all stable" holds** (the `opentelemetry.io/docs/languages/go` status
+    table; `otel/log` and `otel/sdk/log` are v1.48.0), but the OTLP log exporters are still v0.24.0.
+  - Found by running it, now in the skills: the global propagator is a no-op until `SetTextMapPropagator` (the doc says so;
+    the `Setup` test reads the three fields); the SDK default sampler is `parentbased_always_on` (`sdk/trace/doc.go`);
+    `resource.Default()` is computed once per process and falls back to `unknown_service:<binary>`; the SDK's error
+    handler prints text through `log` until replaced (D26); with no span in the context `otelpgx` creates no span, against
+    `postgres:18`, and with one it emits `connect`, `pool.acquire` and a `SELECT` child of the caller's span, with
+    `db.query.text` and no parameters; its pool metrics are `pgxpool.acquires`, `acquire_duration`, `acquired_connections`,
+    `idle_connections`, `max_connections` and eight more, and the tracer adds `db.client.operation.duration`; runtime
+    metrics are `go.memory.used`, `go.memory.allocated`, `go.memory.allocations`, `go.memory.gc.goal`,
+    `go.goroutine.count`, `go.processor.limit`, `go.config.gogc`; a metric recorded under a sampled span carries an
+    exemplar (`trace_based` is the default filter), so `metricdatatest.AssertEqual` needs `IgnoreExemplars()`;
+    `WithGroup` nests `trace_id` under the group while the Loki regex still matches the raw line; `slog.NewLogLogger`
+    on `http.Server.ErrorLog` turns a recovered handler panic into one JSON `ERROR` line.
+  - **B8's checklist, section N:** the two skills are cited by path already; rows N8, N9 and N11 differ from the skills
+    and are corrected. N8 adds "with a constant description" and a lead for `SetStatus(codes.Error, err.Error())`; N9
+    becomes "span name and `http.route` are the route pattern ... never the raw path", with the `otelhttp.NewHandler`
+    against `RouteMiddleware`/`WithRouteTracking` lead; N11 adds "the endpoint comes from `OTEL_EXPORTER_OTLP_ENDPOINT`,
+    never code". N10 and N11 stay the two invariants. `python3 -I /tmp/b8scratch/run_spans.py` over the checklist:
+    344 commands, 0 errors (B8's 341 plus these three); `check_rows.py`: 268 rows, 0 bad. The N8 lead hit a planted
+    `err.Error()` status; the N9 pair lists `router.go` for `NewHandler` and `route.go` for the middleware, so a project with
+    only the first is the finding.
+  - Built but unverified: `Setup` with export on has reached no real Collector (only the failure path ran, with a
+    500 ms flush); `deploy/local/` and the Collector config are written by the project's telemetry-base task, not here;
+    no session has loaded `observability-engineer-go` or run `/be-go:observability`; the `otelslog` plus
+    `slog.NewMultiHandler` pairing, `OTEL_GO_X_RUNTIME_METRICS_OPTIN`'s metric names and the Alloy-added `level` label are
+    from release notes and docs, not run; the module ran on go1.27.5 only, not 1.26; the three `otelpgx` tests need a
+    database and are not shipped (`go-lint.md` bans `os.Getenv` in tests; `persistence` owns the integration lane).
+    `observability/dashboards/SKILL.md:78` still says "The three stacks emit different field names (dotnet `TraceId` ·
+    java/node `trace_id`)": it predates this plan and was not asked for, so it is a follow-up for G1's Status.
 
 ### R1 — Every routing reference names `be-go` beside `be-dotnet`, and `be-python` as frozen
 
@@ -1809,70 +1893,9 @@ session that runs the task; the Docker runs are local containers.
 | G1 | `docs` | `general-purpose` | M1 | — | ~95k |
 | — | restart, type `/be-go`, then install it in the first Go project | **the user** | G1 | — | — |
 
-B1, B2, B3, B4, B5, B6, B7 and B8 have landed; every other prompt below is live.
+B1, B2, B3, B4, B5, B6, B7, B8 and O1 have landed; every other prompt below is live.
 
 ---
-
-### O1 — Go telemetry: `observability-engineer-go`, `opentelemetry`, `structured-logging` (general-purpose, docs)
-
-````
-Depends on: B8
-Agent: general-purpose · Stack: docs
-
-Task O1 of docs/plans/020-be-go-lane.md: Go's observability agent, its two skills and its command.
-
-Deliverable: these files exist and are registered in be-go:
-- observability/agents/observability-engineer-go.md
-- observability/opentelemetry-go/SKILL.md (name: opentelemetry)
-- observability/structured-logging-go/SKILL.md (name: structured-logging)
-- observability/commands/go/observability.md
-The shared observability/{logs-traces-setup,metrics-setup,queries,dashboards} skills are registered in be-go
-as in be-dotnet, and logs-traces-setup's derived-field table has a Go row. The SDK setup, the log handler and
-one test reading a span and a metric compile and pass in Docker.
-
-Read, in this order:
-1. CLAUDE.md ("Backend code rules": instrument as you build; "Stack defaults": Observability).
-2. The plan: §3, §4.7, §5 rule 13, §7, D15, task O1, the As built notes so far, and "Close-out — every task".
-3. observability/agents/observability-engineer-dotnet.md, observability/opentelemetry-dotnet/SKILL.md,
-   observability/structured-logging-dotnet/SKILL.md, observability/commands/dotnet/observability.md: the
-   shape. observability/structured-logging-rust/SKILL.md: a lane that logs JSON to stdout, as Go does.
-4. observability/logs-traces-setup/SKILL.md lines 275–295: the trace-correlation contract and its table.
-5. The docs for go.opentelemetry.io/otel (SDK, OTLP exporters, sdk/metric, sdk/trace/tracetest,
-   metricdatatest), otelhttp, github.com/exaring/otelpgx, the contrib runtime package, and log/slog (Handler,
-   LogValuer, the *Context methods). Cite each, with the contrib release the versions come from.
-
-Build:
-- A scratch module: telemetry set up in main from the OTLP environment, a JSON slog handler wrapped to add
-  trace_id and span_id, otelhttp around a chi router and on an outbound client, and a test that reads one
-  span from tracetest.NewSpanRecorder and one metric from a ManualReader. Run it with §7's Docker command.
-- opentelemetry-go and structured-logging-go: every bullet of §4.7, code from the scratch module.
-- observability-engineer-go.md: mirrors the .NET agent. It owns the telemetry base and deploy/local/, and
-  be-go adds signals onto it.
-- B8's checklist (backend/go/skills/standards-audit/references/conformance-checklist.md) section N cites your two
-  skills by path (`observability/opentelemetry-go`, `observability/structured-logging-go`) and restates §4.7 in rows
-  N1–N12 (N10 and N11 are the two invariants). Correct a row where a name or a rule differs from what you wrote.
-- The command, pointed at the agent. The Go row in logs-traces-setup's table, and its lead sentence's count
-  of stacks. Register everything through a scratchpad script; diff the manifest.
-- Record in As built what otelhttp names a span under chi v5.5 and how the route pattern gets there.
-
-Traps:
-- The otelslog bridge exports log records through the OTel Logs SDK. It puts nothing on stdout, so it is not
-  how a stdout log line gets its trace id (D15).
-- The contrib modules are v0.x and versioned one by one: pin them from one contrib release, and say so.
-- Telemetry shutdown runs on a fresh timeout context, never the cancelled one: backend/go/skills/concurrency
-  shows it (`Service.Run` flushes last, on its own 5 s budget, so a slow drain cannot starve it).
-- A span name and http.route are the route pattern, never the raw path. A per-record id or an amount is never
-  a metric attribute.
-- The skill names are opentelemetry and structured-logging: check 4 bans the -go suffix.
-
-Not in O1: routing text (R1), the internal pprof listener and the flight recorder (`performance`, B5).
-
-Gate (local): B1's four scripts, plus the scratch module's
-  go vet ./... && go test -race -shuffle=on ./...
-
-Commit: `feat(be-go): observability-engineer-go, opentelemetry and structured-logging (020 O1)`.
-Close out per the plan's "Close-out — every task" before you stop.
-````
 
 ### R1 — Every routing reference names `be-go` beside `be-dotnet`, and `be-python` as frozen (general-purpose, docs)
 

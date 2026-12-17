@@ -1174,14 +1174,22 @@
         "./backend/go/skills/code-review",
         "./backend/go/skills/standards-audit",
         "./backend/_shared/pattern-guide",
-        "./backend/_shared/code-review"
+        "./backend/_shared/code-review",
+        "./observability/opentelemetry-go",
+        "./observability/structured-logging-go",
+        "./observability/logs-traces-setup",
+        "./observability/metrics-setup",
+        "./observability/queries",
+        "./observability/dashboards"
       ],
       "commands": [
         "./backend/go/commands/be-go.md",
-        "./backend/go/commands/audit.md"
+        "./backend/go/commands/audit.md",
+        "./observability/commands/go/observability.md"
       ],
       "agents": [
-        "./backend/go/agents/be-go.md"
+        "./backend/go/agents/be-go.md",
+        "./observability/agents/observability-engineer-go.md"
       ]
     },
     {

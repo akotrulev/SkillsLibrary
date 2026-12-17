@@ -280,7 +280,7 @@ Prometheus stores exemplars (a `trace_id` per histogram sample). Grafana renders
 
 ### Loki derived fields (logs → traces)
 
-**The trace-correlation contract.** The four stacks emit the trace id under different JSON field names — the derived-field regex must match all of them, or "jump to trace" silently breaks for the stacks it misses:
+**The trace-correlation contract.** The five stacks emit the trace id under different JSON field names — the derived-field regex must match all of them, or "jump to trace" silently breaks for the stacks it misses:
 
 | Stack | Emitting library | JSON field |
 |---|---|---|
@@ -288,6 +288,7 @@ Prometheus stores exemplars (a `trace_id` per histogram sample). Grafana renders
 | java | OTel `logback-mdc-1.0` (default MDC keys) | `trace_id` |
 | node | pino + `@opentelemetry/instrumentation-pino` | `trace_id` |
 | rust | `tracing-subscriber` JSON with `with_span_list(true)`, root span from `opentelemetry-rust` | `trace_id` (a span field) |
+| go | `log/slog` `JSONHandler` wrapped by the house `TraceHandler`, from `trace.SpanContextFromContext(ctx)` | `trace_id` (a top-level field; nested under the group after `WithGroup`, which the regex still matches) |
 
 The **canonical cross-stack regex** (use exactly this in the Loki data source's derived field — one config serves all stacks):
 
