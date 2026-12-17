@@ -1,24 +1,29 @@
 # 020 — Go joins .NET as a backend stack, and `be-python` is frozen — plan (2026-12-17)
 
-**Goal:** Make Go the library's second current backend stack, beside .NET, with a `be-go` plugin that is as
-complete as `be-dotnet`. It covers patterns, persistence, unit tests, rules, a self-audit and observability.
-After this plan:
+**Goal:** Make Go the library's second current backend stack, beside .NET, with a `be-go` plugin written for
+Go. Its skills are the ones Go work needs (design, service scaffolding, persistence, unit tests, concurrency,
+performance, money, rules, a self-audit, telemetry), not `be-dotnet`'s list translated. After this plan:
 - **The current backend stacks are `be-dotnet` and `be-go`.** `be-python` is frozen, on the same terms as
   plan 019's six frozen plugins.
-- **Front ends stay `fe-react` only.** `fe-blazor` is already frozen.
+- **Front ends stay `fe-react` only.** `fe-blazor` is already frozen. The three mobile stacks, the desktop
+  plugins and the `ai-*` lanes are unchanged.
 - **There is no `qa-go`.** Tests that cross a Go service's process boundary (API, end-to-end, contract) are
-  written in C#, by the `qa-*-dotnet` agents, against the running Go service. Go unit tests, and Go-internal
-  tests against a real database, are `be-go`'s.
+  written in C#, by the `qa-*-dotnet` agents, against the running Go service. Go unit tests, Go-internal
+  tests against a real database, Go benchmarks and Go fuzz tests are `be-go`'s (D3, D11).
+- **The kept plugins work with a Go service**: `qa-dotnet` starts and drives one, `devops` builds, images
+  and pipes one.
 
-**Status:** Written 2026-12-17; nothing built. Next: B1. Built but unverified when it lands: no session has
-loaded `be-go`, and no project has run `/be-go:rules`. The first user of the lane is the agentic-shop .NET-vs-Go
-rewrite race. Its plans name the agents `be-go` and `observability-engineer-go`, and they run only after this plan
-is filed and the user restarts.
+**Status:** Written 2026-12-17 and revised the same day after review (D3–D7 rewritten, D8–D17 added, tasks
+renumbered from 7 to 14, D17); nothing built. Next: B1. Built but unverified when it lands: no session has
+loaded `be-go`, and no project has run `/be-go:rules`. The Go code the skills show is compiled and tested in
+Docker by the task that writes it (§7), but no service has been built from the skills. The first user of the
+lane is the agentic-shop .NET-vs-Go rewrite race. Its plans name the agents `be-go` and
+`observability-engineer-go`, and they run only after this plan is filed and the user restarts.
 
 **Test design:** none. The plan serves no stories. It adds skill text and manifest entries, and changes one
-check script. The checks are the scripts that already exist: `tools/plugin-surface-check.py`,
-`tools/skill-lint.py`, `tools/token-audit.py`, `tools/test_skill_lint.py` and `tools/qa-version-check.py`. The
-greps and the manifest script in §6 come on top.
+check script. The checks are the scripts that already exist (`tools/plugin-surface-check.py`,
+`tools/skill-lint.py`, `tools/token-audit.py`, `tools/test_skill_lint.py`, `tools/qa-version-check.py`), the
+Docker compile of each skill's Go code (§7), and the sweep in §8.
 
 **Documentation task:** none. This is the skills library, and the skill text is the documentation. M1 updates
 the catalog, `README.md`, `CONTRIBUTING.md` and `CLAUDE.md` from the changed tree.
@@ -31,14 +36,22 @@ the catalog, `README.md`, `CONTRIBUTING.md` and `CLAUDE.md` from the changed tre
 
 | Need | Today | Gap |
 |---|---|---|
-| A Go backend plugin with an orchestrator agent, patterns, persistence, unit tests and a reviewer | No Go anywhere. `backend/` holds `dotnet`, `java`, `node`, `python`, `rust` and `_shared` | B1 (agent, command, pattern skills, reviewer, manifest entry), B2 (persistence, unit tests) |
-| Path-scoped Go rule files a project installs with `/be-go:rules`, and a self-audit | `backend/dotnet/skills/rules/` (8 rule files + `SKILL.md`), `backend/dotnet/skills/standards-audit/` with `references/conformance-checklist.md`, `backend/dotnet/commands/audit.md` | B3 |
+| A Go backend plugin with an orchestrator agent and Go design guidance | No Go anywhere. `backend/` holds `dotnet`, `java`, `node`, `python`, `rust` and `_shared` | B1 (agent, command, `patterns`, manifest entry) |
+| A Go service skeleton: composition root, contract-first handlers, the `501` stubs `qa/_shared/test-first` asserts on, one error mapper, auth, outbound calls, module boundaries | `backend/dotnet/skills/pattern-writer` for .NET; `product/skills/solution-blueprint/references/architecture-style.md:20` cites `be-<stack>:patterns-apply`, "Module boundaries" | B2 |
+| Go persistence on Postgres, and the Go-internal real-database tests no C# suite can write | `backend/dotnet/skills/database-code` (EF Core) | B3 |
+| Go unit tests that follow the house test rules in Go's own form | `backend/dotnet/skills/unit-testing` (NUnit, NSubstitute, `FakeTimeProvider`) | B4 |
+| Goroutine, channel, context and shutdown guidance | Nothing for Go. `backend/rust/skills/async-concurrency` is the precedent of a lane carrying its own concurrency skill | B5 |
+| Go benchmarks and profiling. `qa/dotnet/skills/benchmarks` is BenchmarkDotNet and cannot reach Go code | `backend/rust/skills/performance` is the precedent | B5 |
+| Money handling in Go, which has no decimal type and whose integers overflow silently | One rule line in `backend/dotnet/skills/rules/dotnet.md:44` (C# has `decimal`) | B6 (the `money` skill), B7 (`go-money.md`) |
+| Path-scoped Go rule files a project installs with `/be-go:rules`, a reviewer that reads them, and a self-audit | `backend/dotnet/skills/rules/` (8 rule files + `SKILL.md`), `backend/dotnet/skills/code-review`, `backend/dotnet/skills/standards-audit/`, `backend/dotnet/commands/audit.md` | B7 (rules, reviewer), B8 (audit) |
 | Go telemetry: an observability agent, OTel and structured-logging skills | `observability/agents/observability-engineer-dotnet.md`, `observability/opentelemetry-dotnet/`, `observability/structured-logging-dotnet/`, `observability/commands/dotnet/observability.md`; shared `dashboards`, `logs-traces-setup`, `metrics-setup`, `queries` | O1 |
 | The name check knows the Go suffix | `tools/plugin-surface-check.py:41` `BANNED_SUFFIXES = ("-java", "-dotnet", "-typescript", "-node", "-python", "-shared")` | B1 adds `"-go"` |
-| `be-python` frozen | `.claude-plugin/marketplace.json` `be-python` is current. `CLAUDE.md:15` lists "Python worker" as a stack default. `product/skills/solution-blueprint/SKILL.md:112` offers `be-python` | B1 (manifest marker), R1 (routing), M1 (docs) |
-| Kept plugins offer Go for new backend work | `product/skills/solution-blueprint/SKILL.md:112` (Backend: `be-dotnet` · `be-python`), `product/skills/writing-plans/SKILL.md:137` and `references/plan-format.md:138` (agent lists) | R1 |
-| QA can drive a Go service | `qa/dotnet/skills/api-project-setup/SKILL.md:165-169` already targets `API_BASE_URL`. No skill says how a C# suite starts a non-.NET service, and `qa/dotnet/agents/qa-api-dotnet.md` assumes the SUT may be hosted in-process | R1 (a `references/non-dotnet-service.md` and one line in the agent) |
-| The library's docs describe Go and the new frozen plugin | `CLAUDE.md` "Stack defaults" (`:11-25`), "Version policy" (`:140-163`), "Backend code rules" (`:297-305`), "Repository map" (`:306-330`); `README.md` "Frozen lanes" (`:132-155`); `docs/skills-catalog.md` | M1 |
+| `be-python` frozen | `.claude-plugin/marketplace.json` `be-python` is current. `CLAUDE.md:16` lists "Python worker" as a stack default. `product/skills/solution-blueprint/SKILL.md:112` offers `be-python` | B1 (manifest marker), R1 (routing), M1 (docs) |
+| Kept plugins offer Go for new backend work and name its agents | §6's table: `product`, `data`, `devops`, `desktop` and `ai-development` files that name `be-dotnet`, `be-python` or `observability-engineer-{dotnet,java,node}` | R1 |
+| A plan for a Go project can gate on coverage | `product/skills/writing-plans/references/plan-format.md:340-349` has a coverage row per stack and none for Go; `CLAUDE.md:113` names Swift and Rust as the line-floor cases | R1 (plan-format row), M1 (`CLAUDE.md` clause) |
+| QA can drive a Go service | `qa/dotnet/skills/api-project-setup/SKILL.md:165-169` already targets `API_BASE_URL`. `qa/dotnet/skills/db-testing/testcontainers/SKILL.md` and `time-and-concurrency-testing/SKILL.md:22-24` reach the service through `WebApplicationFactory`; `qa/dotnet/agents/qa-api-dotnet.md:37,45` name `be-dotnet` as the product-code peer | R2 |
+| DevOps can build, image and pipe a Go service | `devops/docker/SKILL.md:21` "Stack templates" and "Per-stack build/test jobs" in `devops/github-actions/SKILL.md:62`, `devops/gitlab-ci/SKILL.md:45`, `devops/azure-pipelines/SKILL.md:76` hold .NET, Java and Node only | R3 |
+| The library's docs describe Go and the new frozen plugin | `CLAUDE.md` "Stack defaults", "Version policy", "Test code rules", "Backend code rules", "Repository map"; `README.md` "Frozen lanes"; `docs/skills-catalog.md` | M1 |
 
 ## 2. The target lineup
 
@@ -47,8 +60,9 @@ the catalog, `README.md`, `CONTRIBUTING.md` and `CLAUDE.md` from the changed tre
 | `be-dotnet` | current | `backend/dotnet/` |
 | **`be-go`** | **new, current** | `backend/go/` + `observability/{opentelemetry,structured-logging}-go/` + `observability/agents/observability-engineer-go.md` |
 | `be-python` | **frozen** (2026-12-17) | unchanged |
-| `qa-dotnet` | current, the QA stack for every backend, Go included | `qa/` |
+| `qa-dotnet` | current, the QA stack for every backend, Go included (R2) | `qa/` |
 | `fe-react` | current, the only front end | `frontend/react/` |
+| `devops` | current, gains Go build and image content (R3) | `devops/` |
 | `be-java`, `be-node`, `be-rust`, `qa-java`, `qa-typescript`, `fe-blazor` | frozen (019), unchanged | unchanged |
 | Every other plugin | unchanged, except routing text (R1) | — |
 
@@ -56,82 +70,466 @@ The marketplace goes from 26 plugins to 27, seven of them frozen.
 
 ## 3. What `be-go` holds
 
-Modelled on `be-dotnet`'s registration. The skill and agent shapes come from `backend/dotnet/` and
-`backend/rust/`, the most recent backend lanes.
+The registration is `be-dotnet`'s (one manifest entry, the shared skills registered again, three commands,
+two agents). The skill set is Go's (D8).
 
-| Kind | Path | Registered from |
-|---|---|---|
-| Agent | `backend/go/agents/be-go.md` | B1 |
-| Agent | `observability/agents/observability-engineer-go.md` | O1 |
-| Command | `backend/go/commands/be-go.md` (`/be-go`) | B1 |
-| Command | `backend/go/commands/audit.md` (`/be-go:audit`) | B3 |
-| Command | `observability/commands/go/observability.md` (`/be-go:observability`) | O1 |
-| Skill | `backend/go/skills/pattern-guide`, `pattern-writer`, `code-review` | B1 |
-| Skill | `backend/go/skills/database-code`, `unit-testing` (+ `references/`) | B2 |
-| Skill | `backend/go/skills/rules` (+ 8 rule files), `standards-audit` (+ `references/conformance-checklist.md`) | B3 |
-| Skill | `observability/opentelemetry-go`, `observability/structured-logging-go` | O1 |
-| Skill (shared, registered again as `be-dotnet` does) | `backend/_shared/pattern-guide`, `backend/_shared/code-review`, `observability/{logs-traces-setup,metrics-setup,queries,dashboards}` | B1 (backend), O1 (observability) |
+| Kind | Path | `name:` | Holds | Task |
+|---|---|---|---|---|
+| Agent | `backend/go/agents/be-go.md` | `be-go` | order of work and boundaries | B1 |
+| Agent | `observability/agents/observability-engineer-go.md` | `observability-engineer-go` | the telemetry base | O1 |
+| Command | `backend/go/commands/be-go.md` | `/be-go` | — | B1 |
+| Command | `backend/go/commands/audit.md` | `/be-go:audit` | — | B8 |
+| Command | `observability/commands/go/observability.md` | `/be-go:observability` | — | O1 |
+| Skill | `backend/go/skills/pattern-guide` | `patterns` | §4.1 | B1 |
+| Skill | `backend/go/skills/pattern-writer` | `patterns-apply` | §4.2 | B2 |
+| Skill | `backend/go/skills/database-code` | `persistence` | §4.3 | B3 |
+| Skill | `backend/go/skills/unit-testing` + `references/{coverage-measure,seam-examples,risk-hotspots}.md` | `unit-testing` | §4.4 | B4 |
+| Skill | `backend/go/skills/concurrency` | `concurrency` | §4.5 | B5 |
+| Skill | `backend/go/skills/performance` | `performance` | §4.6 | B5 |
+| Skill | `backend/go/skills/money` + `references/{money-type,decimal-postgres}.md` | `money` | §5 | B6 |
+| Skill | `backend/go/skills/rules` + 9 rule files | `rules` | below | B7 |
+| Skill | `backend/go/skills/code-review` | `conventions-review` | reads the rule files, as `be-dotnet`'s does | B7 |
+| Skill | `backend/go/skills/standards-audit` + `references/conformance-checklist.md` | `standards-audit` | one row per rule | B8 |
+| Skill | `observability/opentelemetry-go`, `observability/structured-logging-go` | `opentelemetry`, `structured-logging` | §4.7 | O1 |
+| Skill (shared, registered again as `be-dotnet` does) | `backend/_shared/pattern-guide`, `backend/_shared/code-review`, `observability/{logs-traces-setup,metrics-setup,queries,dashboards}` | unchanged | — | B1 (backend), O1 (observability) |
 
-**The rule files** (`backend/go/skills/rules/`). Each takes its counterpart in `backend/dotnet/skills/rules/` as
-its shape and carries `paths:` frontmatter:
+- **The `name:` values are `be-dotnet`'s and `be-rust`'s**, because kept files cite them across stacks
+  (`be-<stack>:patterns-apply`, `be-dotnet:standards-audit`) and check 4 of `tools/plugin-surface-check.py`
+  bans a `-go` suffix the namespace already says.
+- **Every skill except `rules` sets `disable-model-invocation: true`** (check 7: only a front door is listed
+  to the model).
+
+**The rule files** (`backend/go/skills/rules/`), each with `paths:` frontmatter:
 
 | File | Default `paths:` | Holds |
 |---|---|---|
-| `go.md` | `"**/cmd/**/*.go"`, `"**/internal/**/*.go"`, `"**/pkg/**/*.go"` | The core rules: errors (wrap with `%w`, sentinel and typed errors, never `panic` across a package boundary), `context.Context` as the first parameter and never stored, no package-level mutable state, constructor wiring in one composition root, interfaces declared by the consumer, goroutine ownership (`errgroup`, cancellation, no leaked goroutine) |
-| `go-lint.md` | `"**/.golangci.yml"`, `"**/.golangci.yaml"`, `"**/go.mod"` | golangci-lint v2 as the gate, with its "Enforced by the build" table. Each row is a linter and its settings: `govet`, `staticcheck`, `errcheck`, `errorlint`, `gosec`, `revive`, `bodyclose`, `noctx`, `sqlclosecheck`, `contextcheck`, `exhaustive`, `testifylint`, `gofumpt`. `forbidigo` bans `fmt.Print*` outside `cmd/`, `os.Getenv`/`os.LookupEnv` outside the config package and `log.Fatal*` outside `main`. `depguard` keeps the module boundaries |
-| `go-api.md` | `"**/internal/**/http/**/*.go"`, `"**/internal/**/*handler*.go"` | chi v5 routing, RFC 9457 problem+json from one error mapper, `http.Server` timeouts, request size limits, graceful shutdown |
-| `go-config.md` | `"**/internal/config/**/*.go"`, `"**/.env.example"` | `caarlos0/env` v11 struct tags: a required secret has `required,notEmpty` and no `envDefault`, and is validated at start |
-| `go-contracts.md` | `"**/api/**/*.yaml"`, `"**/*.gen.go"`, `"**/oapi-codegen*.yaml"` | oapi-codegen v2 for contract types, generated files never hand-edited, a freshness test |
-| `go-jobs.md` | `"**/internal/**/jobs/**/*.go"`, `"**/internal/**/*worker*.go"` | Background work under one owner: `errgroup` plus context cancellation, ticker loops with jitter, shutdown order |
-| `go-persistence.md` | `"**/internal/**/db/**/*.go"`, `"**/sqlc.yaml"`, `"**/queries/**/*.sql"`, `"**/migrations/**/*.sql"` | pgx v5 (`pgxpool`), sqlc for typed queries, goose v3 for migrations, transactions through one helper, no ORM |
-| `go-tests.md` | `"**/*_test.go"` | `testing` + testify (`require` for preconditions, `assert` otherwise), table tests, `t.Parallel()`, `testing/synctest` for time, hand fakes first and `go.uber.org/mock` second, the ≥ 80% block-coverage floor (D5), and the `integration` build tag (D3) |
+| `go.md` | `"**/*.go"` (D12) | The core rules: errors, `context`, nil and zero values, interfaces, package-level state, goroutine ownership, the one money line, layering, comments |
+| `go-lint.md` | `"**/.golangci.yml"`, `"**/.golangci.yaml"`, `"**/go.mod"` | The "Enforced by the build" table (§4.8) and the `.golangci.yml` a project copies; module hygiene (`go` line never raised, `go mod tidy -diff` clean, `tool` directives, no committed `replace`, `govulncheck`) |
+| `go-api.md` | `"**/*handler*.go"`, `"**/httpapi/**/*.go"`, `"**/*middleware*.go"` | Handlers are transport only, input parsed at the boundary, RFC 9457 from one mapper, honest status codes, deny by default, row ownership in the query, paging limits, idempotent retried writes, `http.Server` timeouts, `http.MaxBytesReader`, health endpoints |
+| `go-config.md` | `"**/config/**/*.go"`, `"**/*config*.go"`, `"**/.env.example"` | `caarlos0/env` v11: a required secret has `required,notEmpty` and no `envDefault` (a default masks both), read once in `main`, validated for shape at start, limits clamped |
+| `go-contracts.md` | `"**/api/**/*.yaml"`, `"**/*.gen.go"`, `"**/oapi-codegen*.yaml"` | Contract evolution in three releases, generated files never hand-edited, a freshness check, enums as strings, a nil slice never serialised as `null` where the contract says array, money on the wire (§5) |
+| `go-jobs.md` | `"**/*worker*.go"`, `"**/*job*.go"`, `"**/jobs/**/*.go"` | One owner per loop, the stopping context honoured, a failed run never stops the loop, once per cluster through a lease, idempotent items, bounded retries, clamped intervals |
+| `go-persistence.md` | `"**/sqlc.yaml"`, `"**/queries/**/*.sql"`, `"**/migrations/**/*.sql"`, `"**/*store*.go"`, `"**/*.sql.go"` | pgx v5, sqlc, goose, transactions through one helper, transaction-local session settings, errors mapped at the store, no ORM |
+| `go-money.md` | `"**/money/**/*.go"`, `"**/*money*.go"` (step 5 of the rules skill adds where this project computes amounts) | §5 as rules |
+| `go-tests.md` | `"**/*_test.go"` | D9, D10, D3 and D5 as rules |
 
-**The house stack (D4).** The skills teach it, the rule files enforce it, and B2/B3 pin every version from the
-module's page on pkg.go.dev, never from memory:
+**The house stack (D4).** Versions were read on 2026-12-17 from `proxy.golang.org/<module>/@latest`,
+`go.dev/doc/devel/release` and each project's releases page. Every task re-reads the ones it writes down
+(`engineering/source-grounding`) and cites the page.
 
-| Concern | Choice |
+| Concern | Choice | Latest read | Needs Go |
+|---|---|---|---|
+| Language | Go 1.27 primary / 1.26 supported (D6) | 1.27.5, 1.26.12 (2026-12-08) | — |
+| HTTP | `net/http` + `github.com/go-chi/chi/v5` | v5.5.0 (2026-10-14) | 1.24 |
+| Contract | `github.com/oapi-codegen/oapi-codegen/v2`: `models` + `chi-server` + `strict-server` (D14), run as `go tool oapi-codegen` | v2.9.0 (2026-11-21), runtime ≥ v1.9.1 | 1.26 |
+| Database | `github.com/jackc/pgx/v5` (`pgxpool`) + `sqlc` | pgx v5.13.0 (2026-11-11), sqlc v1.31.1 (2026-04-22) | 1.25 |
+| Migrations | `github.com/pressly/goose/v3`, SQL files, run by an operator verb or a one-shot container, never at app start | v3.30.2 (2026-11-25) | 1.26 |
+| Config | `github.com/caarlos0/env/v11` | v11.4.2 (2026-11-02) | two latest |
+| Validation | Constructors of domain types that return an error, joined with `errors.Join`. No struct-tag validator | standard library | — |
+| Dependency injection | None: plain constructors wired in `cmd/<app>/main.go`. No `wire`, `fx` or `dig` | — | — |
+| Logging | `log/slog`, JSON to stdout, through one house handler that adds `trace_id` and `span_id` (D15) | standard library | 1.21 |
+| Telemetry | `go.opentelemetry.io/otel` SDK and OTLP exporters, `otelhttp`, `github.com/exaring/otelpgx`, runtime metrics | otel v1.48.0 (2026-12-03), otelhttp v0.73.0, otelpgx v0.14.0 | 1.26 |
+| Auth | `github.com/auth0/go-jwt-middleware/v3` for inbound tokens (what Auth0's Go quickstart uses), `golang.org/x/oauth2/clientcredentials` for service-to-service (D7) | v3.4.1 (2026-12-08) | — |
+| Money | A `Money` type the project owns (`int64` minor units + currency) and `github.com/shopspring/decimal` for rates, prices and quantities (D13) | shopspring v1.6.0 (2026-10-18), `golang.org/x/text` v0.45.0 | — |
+| Tests | `testing`, `github.com/stretchr/testify`, `testing/synctest`, `pgregory.net/rapid`, `go test -fuzz`, hand-written fakes, `github.com/testcontainers/testcontainers-go` (integration tag only, D3) | testify v1.12.1, rapid v1.3.0, testcontainers-go v0.45.0 | synctest 1.25 |
+| Lint and format | `golangci-lint` v2 (linters and the separate `formatters:` section), `govulncheck`, `go mod tidy -diff` | v2.16.0 (2026-12-09) | — |
+| Ids | The standard library's `uuid` package (`uuid.NewV7`) on a `go 1.27` line; `github.com/google/uuid` on a `go 1.26` line | `uuid` is new in 1.27 | 1.27 |
+| Dev tools | The `tool` directive in `go.mod` (`go get -tool`, `go tool <name>`), not `tools.go` and not global installs | Go 1.24 | 1.24 |
+
+Dropped from the first draft: `go.uber.org/mock` (no release since 2025-08; hand-written fakes over the
+consumer's small interface are the Go default), the `otelslog` bridge as the log path (D15), `google/uuid`
+for new work (the standard library has `uuid` now), sqlc's `emit_interface` (D16).
+
+**The house layout (D12).** From `go.dev/doc/modules/layout`, which never mentions `pkg/`:
+
+```
+cmd/<app>/main.go              the composition root: the only file that reads the environment and wires constructors
+internal/<module>/             one package per module: its types, service, handlers and store, flat until size earns a subpackage
+internal/<module>/internal/…   what other modules may not import: the compiler refuses it
+api/                           the OpenAPI document and the oapi-codegen config
+migrations/                    goose SQL files, zero-padded so sqlc reads them in order
+```
+
+No `pkg/`, and no package named `http`, `util`, `common`, `helpers` or `models`.
+
+**Not verified at plan time.** The named task settles each one from the primary page or by running it, and
+records the answer in As built. None is written into a skill as fact before that:
+
+| Claim | Settled by |
 |---|---|
-| Language | Go, the two releases the Go project supports (D6) |
-| HTTP | `net/http` + `github.com/go-chi/chi/v5` |
-| Database | `github.com/jackc/pgx/v5` (`pgxpool`) + `sqlc` (generated, typed queries) |
-| Migrations | `github.com/pressly/goose/v3`, SQL files, run by an operator verb or a one-shot container, never at app start |
-| Contract types | `github.com/oapi-codegen/oapi-codegen/v2`, types only by default |
-| Config | `github.com/caarlos0/env/v11` |
-| Logging | `log/slog`, JSON handler |
-| Telemetry | `go.opentelemetry.io/otel` SDK, OTLP exporters, `otelhttp`, `github.com/exaring/otelpgx`, the `otelslog` bridge, runtime metrics |
-| Tests | `testing`, `github.com/stretchr/testify`, `testing/synctest`, `github.com/testcontainers/testcontainers-go` (integration tag only, D3) |
-| Lint | `golangci-lint` v2 |
-| Ids | `github.com/google/uuid` (`NewV7`) |
+| How a strict-server handler's returned error reaches one mapper (`StrictHTTPServerOptions`), and the smallest stub that answers `501 application/problem+json` | B2 |
+| Whether `encoding/json/v2` is importable without `GOEXPERIMENT` on Go 1.27 (v1's API already runs on the v2 engine there, and rejects duplicate names and invalid UTF-8) | B2 |
+| The retry library for outbound calls (`cenkalti/backoff/v5` v5.0.3 or `failsafe-go` v0.9.8), or a hand-written bounded loop | B2 |
+| How `statement_timeout` is set on a pgx pool (`RuntimeParams`, or `SET` in `AfterConnect`) | B3 |
+| A maintained Go mutation-testing tool (D11) | B4 |
+| That pgx v5 reads `NUMERIC` into `decimal.Decimal` through its `Scan` and `Value` methods, with no codec module, and the Go type sqlc generates for `SUM(bigint)` | B6, by running it against Postgres in Docker |
+| `big.Int.Divide` and its rounding modes on Go 1.27 | B6 |
+| Whether `sqlclosecheck` and `rowserrcheck` see pgx v5 rows (their docs name `database/sql` only) | B7; left out of the table unless confirmed |
+| The `forbidigo` method pattern for `decimal.Decimal.InexactFloat64`, and `golangci-lint fmt --diff` | B7, by running the linter image |
+| Whether chi v5.5 sets `Request.Pattern`, and so what `otelhttp` names a span | O1 |
 
-## 4. Routing references in kept plugins
+## 4. What the Go skills teach
+
+Each list is the content its skill must hold. Where a `.NET` skill has a section with no Go counterpart, it is
+left out, not translated: no MediatR, no Specification, no DI lifetimes, no Repository over the data access,
+no `Options<T>`, no architecture-test library.
+
+### 4.1 `patterns` (B1): the design decisions
+
+- **Interfaces.** Declared by the package that consumes them, one to three methods, and introduced for the
+  second implementation or for a fake at a process boundary. Functions return concrete types. A `func` type
+  replaces a single-method interface that carries no state.
+- **The GoF names, in Go.** Strategy is a `func` value or a map keyed by the discriminator. Decorator is a
+  `func(http.Handler) http.Handler` or a wrapper struct over the consumer's interface. Factory is a `New…`
+  constructor returning `(T, error)`. Options is a config struct; functional options only for a constructor
+  with three or more optional settings. Builder is for test data only. Each carries its earn-it criterion.
+- **Not used:** a DI container, a mediator, a generic repository, a base struct for reuse. sqlc's `*Queries`
+  is the data access; a store type wraps it only to map errors and own transactions.
+- **Errors are values.** A sentinel (`var ErrNotFound = errors.New(…)`) for a condition callers branch on, a
+  typed error where the caller needs fields. Wrap with `%w` and say what was being attempted. Test with
+  `errors.Is` and `errors.As` (`errors.AsType` from 1.26), never `==` on a wrapped error and never the
+  message. Handle an error or return it, never both: it is logged once, where it is handled. `panic` only for
+  a programmer error at start-up; one `recover` at the HTTP edge and at the top of each goroutine the service
+  owns.
+- **Zero values, and "unknown is not zero".** A missing JSON field decodes to zero silently. So an optional
+  value is a pointer (or `omitzero`, 1.24+), a required one is validated, and an enum's zero value is
+  invalid (`iota + 1`) with `exhaustive` on every switch and an explicit error default.
+- **Domain types.** Defined types for ids, money and quantities (`type OrderID string`), built through
+  `New…` or `Parse…` that return an error. Parse at the edge; the domain takes valid values.
+- **Embedding** only for a real is-a of behaviour. Never a mutex or a type whose methods must not become
+  exported API.
+- **Generics** when the same body is written for a second type. Generic methods exist from 1.27; interface
+  methods can never be generic, so a generic repository interface does not carry over.
+- **Receivers:** all pointer or all value per type; a type holding a mutex is never copied.
+- **Packages:** short lower-case names, no stutter, dependencies point inwards, an import cycle is design
+  feedback, `internal/` is the boundary (§3 layout).
+- **Language pitfalls, as a table:** a write to a nil map; a typed nil in an interface is not `nil`; slice
+  aliasing after `append` and returning an internal slice (`slices.Clone`); map iteration order; `:=`
+  shadowing `err`; `defer` in a loop; `time.Time` compared with `==` (use `Equal`); integer overflow wraps
+  silently and a conversion truncates; the loop variable before `go 1.22`; a nil slice marshals as `null`;
+  `encoding/json` matches field names case-insensitively and ignores unknown fields.
+- **Version table:** each feature the skills use, and the `go` line that has it (per-iteration loop variables
+  and `ServeMux` patterns 1.22, range-over-func and `go mod tidy -diff` 1.23, `tool` directives, `t.Context`,
+  `b.Loop`, `omitzero`, `os.Root` 1.24, `testing/synctest`, `sync.WaitGroup.Go`, `http.CrossOriginProtection`,
+  cgroup-aware `GOMAXPROCS` 1.25, `errors.AsType`, `slog.NewMultiHandler` 1.26, `uuid`, generic methods,
+  `httptest.NewTestServer`, `synctest.Sleep`, the `goroutineleak` profile 1.27).
+
+### 4.2 `patterns-apply` (B2): the service skeleton
+
+- **`cmd/<app>/main.go`** calls `run(ctx, getenv, stdout) error`, so start-up is testable. Order: config,
+  logger, telemetry, pool, stores, services, router, server. `signal.NotifyContext` cancels; shutdown runs in
+  reverse order on a fresh timeout context, never the cancelled one.
+- **Contract first (D14).** oapi-codegen generates the types and the `StrictServerInterface` from
+  `api/openapi.yaml`. Handlers implement it, so a handler that drifts from the contract does not compile. The
+  stub every `Q` task tests against: each method returns `ErrNotImplemented`, and the error mapper answers
+  `501 application/problem+json` with the `not-implemented` slug (`qa/_shared/test-first/SKILL.md:53`).
+- **One error mapper.** Domain errors map to RFC 9457 problems with a stable code and the trace id, from a
+  hand-written struct (Go has no de-facto library). An unmapped error is a `500` with no detail.
+- **Input.** `http.MaxBytesReader` on every body. The request type converts to domain types through their
+  constructors; the errors are joined into one problem. Whether unknown fields are refused is stated per
+  contract.
+- **`http.Server`** with `ReadHeaderTimeout`, `ReadTimeout`, `WriteTimeout` and `IdleTimeout` set. chi
+  middleware order: recover, trace, log, auth, limits.
+- **Auth (D7).** `go-jwt-middleware` v3's validator: issuer, audience, an RS256 allow-list, cached JWKS.
+  Deny by default on the route group; permission names are constants. Outbound service-to-service tokens
+  through `clientcredentials.Config`, whose client caches and refreshes.
+- **Outbound HTTP.** One `*http.Client` per dependency, built in `main` with a `Timeout` and
+  `otelhttp.NewTransport`. Never `http.DefaultClient` or `http.Get`: they have no timeout. A context on every
+  request, the body always closed. Retries only on idempotent calls, bounded, with backoff and jitter.
+- **Module boundaries** (the section name `architecture-style.md` cites). A module's public surface is what
+  its package exports. Its internals sit under `internal/<module>/internal/`, which the compiler refuses to
+  any other module. `depguard` states what the compiler cannot (the domain package imports no pgx, chi or
+  OTel SDK). There is no architecture test to write.
+- **Seams:** `now time.Time` and new ids are parameters of the logic that needs them.
+- **Health:** liveness checks the process only; readiness checks the pool.
+
+### 4.3 `persistence` (B3)
+
+- **The pool.** One `pgxpool.Pool`, built in `main` from `pgxpool.ParseConfig`, closed on shutdown.
+  `AfterConnect` registers types, `PrepareConn` checks a connection out (`BeforeAcquire` is deprecated), the
+  `otelpgx` tracer goes on `ConnConfig.Tracer`. Every query takes the request's context.
+- **sqlc.** `sqlc.yaml` version 2, `sql_package: pgx/v5`, the goose migrations directory as the schema (sqlc
+  reads `-- +goose Up` and ignores `Down`), one output package per module,
+  `emit_pointers_for_null_types: true` so `pgtype` stays out of the domain. No `emit_interface`: the consumer
+  declares the two or three methods it calls (D16). `sqlc diff` proves the generated code is current, and it
+  is never edited.
+- **Errors are mapped at the store.** `pgx.ErrNoRows` becomes the module's `ErrNotFound`. A
+  `*pgconn.PgError` is read with `errors.As` by `Code` and `ConstraintName` (`23505` on a named constraint is
+  a conflict). Nothing above the store imports pgx.
+- **Transactions.** `pgx.BeginTxFunc` already commits on nil and rolls back on an error; the module wraps it
+  once as `InTx(ctx, func(q *Queries) error)`. Never around an outbound call. A cancelled context does not
+  roll back by itself. A retry on `40001` or `40P01` only when the function has no effect outside the
+  database.
+- **Per-request session settings (D16).** A tenant or user id for row-level security is set inside the
+  transaction with `select set_config('app.tenant_id', $1, true)`: transaction-local, and Postgres resets it
+  at commit or rollback. Never a session-level `SET` on acquire with a reset on release: one missed reset
+  hands a tenant's setting to the next request, and it breaks under transaction pooling.
+- **Writes:** optimistic concurrency with a version column and `:execrows` (zero rows is a conflict error);
+  `CopyFrom` and `UNNEST` for bulk; `pgx.Batch` against N+1. **Reads:** keyset pagination ending in a unique
+  key; `pgx.CollectRows` and `pgx.RowToStructByName` for a hand-written query, so no `rows.Close` or
+  `rows.Err` is forgotten.
+- **Migrations.** goose SQL files, forward-only in production, expand then contract. `goose.NewProvider` over
+  an `embed.FS`, run by an operator verb (`<app> migrate`) or the goose image as a one-shot container.
+- **Money columns** are the `money` skill's (§5). **The outbox**: the event row is inserted in the same
+  transaction; the relay is a job (`concurrency`).
+- **The integration lane (D3).** `//go:build integration` in `*_integration_test.go`, on the
+  testcontainers-go postgres module (`WithSQLDriver("pgx")`, a database that is not `postgres`, `Snapshot` and
+  `Restore` between tests, `testcontainers.CleanupContainer`), one container per package in `TestMain`. What
+  belongs there: the transaction helper, the session setting, each query with logic in it, the constraint
+  mapping, the version conflict.
+
+### 4.4 `unit-testing` (B4)
+
+- **Stack and why.** `testing` and testify (`require` stops the test, `assert` continues). testify is the
+  choice because the house rule "a test body is linear" rules out the standard library's
+  `if got != want { t.Errorf(…) }` form.
+- **The selection matrix:** what deserves a unit test, with a money row.
+- **Layout and names.** `foo_test.go` beside the code, in `package foo_test`: the test goes through the
+  exported API, which is Go's form of "no `InternalsVisibleTo`", and there is no `export_test.go`.
+  `Test<Unit>_<Behaviour>`; a subtest's name is a sentence. Test support lives in a `<module>test` package
+  named for its role (builders, fakes), never `testutil` or `helpers`.
+- **Table tests (D10).** `for _, tc := range cases { t.Run(tc.name, func(t *testing.T) { … }) }` is Go's
+  parameterized test, and the only loop in a test. The function inside is linear: no `if`, and no
+  `wantErr bool` column that branches it. Success cases and failure cases are separate tests. An error is
+  asserted with `require.ErrorIs` or `require.ErrorAs`, never by its message.
+- **The fence (D9).**
+- **The seams.** Time: logic that decides takes `now time.Time`; code that waits (a timer, a ticker, a
+  timeout, a retry) is tested in a `synctest.Test` bubble, whose clock starts at 2000-01-01 UTC and moves only
+  when every goroutine is durably blocked. A mutex, network I/O and a syscall do not count as blocked.
+  `synctest` needs `go 1.25`; `synctest.Sleep` and `httptest.NewTestServer` need 1.27; an older `go` line
+  injects a `func() time.Time`. Ids and randomness are parameters or a seeded source. Outbound HTTP is a
+  `httptest` server or a `RoundTripper` func. The store is a hand-written fake of the consumer's interface.
+- **Handlers:** `httptest.NewRecorder` through the real router with fake services; assert the status, the
+  problem code and the fields the test is about.
+- **Teardown** is `t.Cleanup`. `t.Context()`, `t.TempDir()`, `t.Setenv` (never with `t.Parallel`).
+- **Independence, proved by the runner:** `go test -race -shuffle=on -count=1`. `goleak.VerifyTestMain` in a
+  package that starts goroutines.
+- **Beyond examples:** golden files in `testdata/` behind an `-update` flag; `rapid` for a property;
+  `go test -fuzz` for a parser, with its corpus committed.
+- **Equality traps:** `assert.Equal` compares representation, so `time.Time` and `decimal.Decimal` use their
+  own `Equal`.
+- **`## Coverage floor`** (D5), with `references/coverage-measure.md`.
+- **Test quality:** the mutation tool, or the statement that Go has none maintained (D11).
+
+### 4.5 `concurrency` (B5)
+
+- **Every goroutine has an owner** that waits for it and can stop it: `errgroup.WithContext` with `SetLimit`,
+  or `sync.WaitGroup.Go` (1.25). Never a bare `go f()` in a handler. A `recover` at the top of each one.
+- **`context`.** The first parameter, never stored in a struct. `context.WithTimeout` around each outbound
+  call, its `cancel` always called. `context.WithoutCancel` for work that must outlive the request and has
+  another owner. Values carry request-scoped ids only.
+- **Channels.** The sender closes. Unbuffered by default; a buffer size is a stated capacity decision. Every
+  send and receive that can block sits in a `select` with `ctx.Done()`. A worker pool is an `errgroup` with a
+  limit, not a hand-rolled one.
+- **Shared state.** A `sync.Mutex` beside the fields it guards, held briefly and never across I/O; typed
+  `sync/atomic` values; `sync.OnceValue`. A data race is a blocker, and `go test -race` is the gate.
+- **Timers:** a `Ticker` is stopped; a polling loop has jitter and a clamped interval.
+- **Graceful shutdown, in order:** stop accepting, `server.Shutdown` on a fresh timeout context, stop the
+  workers, flush telemetry, close the pool.
+- **Background jobs:** one loop owner, the failure of one run never ends the loop, once per cluster through a
+  Postgres advisory lock or a lease row, items idempotent, the outbox relay as the worked example.
+- **Finding the defect:** the race detector, a goroutine dump, the `goroutineleak` profile (1.27), `go vet`'s
+  `copylocks` and `waitgroup` analyzers.
+- **Testing it:** `synctest` (§4.4).
+
+### 4.6 `performance` (B5)
+
+- **The loop:** measure, profile, change one thing, measure again. The exit is a before and after number.
+- **Benchmarks:** `testing.B` with `b.Loop()` (1.24+), `-benchmem`, `-count`, compared with `benchstat`.
+- **Profiles:** CPU, heap, allocations, mutex, block and goroutine through `pprof`; `net/http/pprof` only on
+  an internal listener, never the public one; `go tool trace` and the flight recorder for latency.
+- **Fixes, in the order they usually matter:** the query and the N+1 first, then allocations (preallocate,
+  `strings.Builder`, no reflection on a hot path), then pool and limit sizes.
+- **The runtime in a container:** `GOMAXPROCS` follows the cgroup CPU limit from 1.25; `GOMEMLIMIT` is set
+  from the memory limit; the Green Tea collector is the default from 1.26.
+- **The build:** `-trimpath`, version through `-ldflags`, profile-guided optimisation from `default.pgo`.
+
+### 4.7 Telemetry (O1)
+
+- **The SDK** is set up once in `main` from the OTLP environment variables, exports only when
+  `OTEL_EXPORTER_OTLP_ENDPOINT` is set, and is shut down on a fresh timeout context. Traces, metrics and logs
+  are all stable in Go (v1.47+). The contrib modules are `v0.x` and each has its own version number, so they
+  are pinned from one contrib release, not by one number.
+- **`otelhttp`** around the router and as the `Transport` of every outbound client. A span name and
+  `http.route` are the route pattern, never the raw path.
+- **`otelpgx`** as the pool's tracer, with `RecordStats` for the pool metrics. Runtime metrics on.
+- **One tracer and one meter per module**, named `<app>.<module>`. Attribute values are bounded; a per-record
+  id is a span attribute and never a metric attribute; an error span records the error and sets the status.
+- **Money in telemetry (§5):** `int64` minor units plus the currency on a span; an `Int64Counter` of minor
+  units per currency for a total; never a float, never a metric attribute.
+- **Logging (D15).** `slog.NewJSONHandler(os.Stdout)` wrapped by one small handler that adds `trace_id` and
+  `span_id` from `trace.SpanContextFromContext(ctx)`. So every call is a `*Context` method (`InfoContext`),
+  with a constant message and typed attributes. `slog.LogValuer` redacts a type once. Never a secret or a
+  request body.
+- **Unit tests** read spans from `tracetest.NewSpanRecorder` and metrics from `sdkmetric.NewManualReader`
+  with `metricdatatest`.
+
+### 4.8 The lint table (B7)
+
+Each row is a house rule and the tool that catches it, so the table is derived from the rule files and never
+from a list of popular linters. All of these exist in golangci-lint v2.16.0:
+
+| House rule | Linter or setting |
+|---|---|
+| An error is never ignored; wrapped errors are compared with `errors.Is` / `errors.As` | `errcheck`, `errorlint`, `nilerr`, `nilnil` |
+| `context` is passed on, never stored, never dropped | `contextcheck`, `containedctx`, `noctx`, `fatcontext` |
+| No package-level mutable state, no `init` | `gochecknoglobals`, `gochecknoinits`, `reassign` (also catches an assignment to `decimal.DivisionPrecision`) |
+| Structured logging: constant message, attributes, `*Context` methods | `sloglint` |
+| A span is ended, and an error span records the error | `spancheck` |
+| Functions return concrete types | `ireturn` |
+| An enum switch covers every member | `exhaustive` |
+| An outbound response body is closed | `bodyclose` |
+| A marshalled struct names its fields | `musttag` |
+| A suppression carries its reason | `nolintlint` with `require-explanation` and `require-specific` |
+| Bans: `fmt.Print*` outside `cmd/`, `os.Getenv` and `os.LookupEnv` outside the config package, `log.Fatal*` and `os.Exit` outside `main`, `http.DefaultClient`, `http.Get`, `decimal.NewFromFloat*`, `Decimal.InexactFloat64`, `Decimal.Div`, `time.Sleep` in tests | `forbidigo` with `analyze-types: true` |
+| Module boundaries the compiler cannot state; one decimal library; no `log`, `io/ioutil`, `math/rand` v1 or `github.com/pkg/errors` | `depguard` |
+| Tests: testify used correctly, `t.Parallel` and `t.Helper` correct, `t.Context` and `t.TempDir` over hand-rolled ones, the external test package | `testifylint`, `tparallel`, `thelper`, `usetesting`, `testpackage` |
+| Correctness and security baseline | `govet`, `staticcheck`, `gosec`, `gocritic`, `unparam`, `recvcheck`, `durationcheck`, `copyloopvar` |
+| Formatting | `formatters.enable: [gofumpt, goimports]`, run by `golangci-lint fmt`. In v2 a formatter is not a linter |
+| The integration lane is linted too | `run.build-tags: [integration]` (and gopls `buildFlags`) |
+| Known vulnerabilities; a tidy module | `govulncheck ./...`; `go mod tidy -diff` |
+
+## 5. Money in Go
+
+Go has no decimal type and no accepted proposal for one (golang/go#19787 is open). Its signed integers wrap
+on overflow without a panic, integer division truncates toward zero, and `encoding/json` turns a number into
+`float64` wherever the target is `any`. C# hides all three behind `decimal`. So the plugin carries a `money`
+skill, a `go-money.md` rule file, and rows in `go.md`, `go-persistence.md`, `go-contracts.md`, `go-tests.md`,
+the lint table and the audit checklist.
+
+**The representation (D13):**
+
+| What | Go | Postgres | JSON |
+|---|---|---|---|
+| An amount of money | `Money`: `int64` minor units plus a `Currency`, a small type the project owns in `internal/money`, fields unexported, built by `money.New(minor, cur)` or `money.Parse("19.99", cur)` | `BIGINT` minor units beside a `CHAR(3)` currency column with a `CHECK` | `{"amountMinor": 1999, "currency": "EUR"}`, the shape `be-dotnet`'s `TotalMinor` already uses |
+| A rate, a percentage, an FX rate, a unit price finer than a minor unit, a fractional quantity | `decimal.Decimal` (`shopspring/decimal`) | `NUMERIC(p,s)` with both numbers stated | a string (`"0.0125"`), never a JSON number |
+| Never | `float32`, `float64`, `big.Float` | `money`, `real`, `double precision` | a number decoded into `any` |
+
+Where a contract and a schema already exist, they decide; the skill covers both shapes.
+
+**What the skill teaches, each rule with its trap:**
+
+1. **No float touches money**, not as an intermediate and not in a test. `int64(19.99 * 100)` is `1998`.
+2. **The currency carries the scale.** `currency.Standard.Rounding(unit)` from `golang.org/x/text/currency`
+   returns the scale and the increment (JPY 0, EUR 2, KWD 3; `currency.Cash` for cash rounding). Never a
+   hard-coded `100`. Arithmetic on two currencies returns an error.
+3. **Arithmetic is checked.** `Add`, `Sub` and `MulInt` return `(Money, error)`, because Go wraps silently
+   and the standard library has no checked operation. A wide intermediate goes through `math/bits.Mul64` or
+   `math/big`.
+4. **Every division names its rounding.** `-5 / 3` is `-1` and `-5 % 3` is `-2`, so a refund rounds
+   differently from a charge unless the mode is explicit.
+5. **Rounded once, in one named function per business rule**, with the mode in its signature. In
+   `shopspring/decimal`, `Round` is half away from zero and `RoundBank` is half to even; `RoundHalfUp` does
+   not exist. Never rounded again downstream, and never in SQL and in Go for the same figure (Postgres
+   `round(numeric)` is half away from zero).
+6. **A split sums to the whole.** `Allocate(ratios ...int)` and `Split(n)` hand the leftover minor units out
+   one at a time.
+7. **A rate is applied in decimal, then rounded once** to the currency's scale. `Money` to `Decimal` is
+   exact; `Decimal` to `Money` always names a rounding mode.
+8. **`shopspring/decimal`, used safely.** Built from a string or an integer (`NewFromString`, `NewFromInt`,
+   `New`). `NewFromFloat*` and `InexactFloat64` are banned by lint. `Div` reads the mutable package global
+   `DivisionPrecision` (16), so division is `DivRound(d, places)` or `QuoRem`, and a zero divisor is checked
+   first because it panics. The package globals (`DivisionPrecision`, `MarshalJSONWithoutQuotes` and the
+   rest) are never assigned. Compared with `Equal` or `Cmp`, never `==`, `reflect.DeepEqual` or
+   `assert.Equal`: `1.0` and `1.00` are equal and not identical. `RequireFromString` panics, so it is for
+   tests and package-level constants only.
+9. **The zero value is invalid, and unknown is not zero.** `Money{}` has no currency. An optional amount is a
+   `*Money`; a required one missing from the request fails the decode and never becomes `0`.
+10. **JSON and the contract.** Typed fields only; `Money` and `Currency` implement their marshalling once. In
+    OpenAPI an amount is `type: integer, format: int64`, and a decimal is `type: string` with a `pattern` and
+    `x-go-type: decimal.Decimal`. oapi-codegen maps a bare `type: number` to `float32`: a `number` money
+    field in a contract is a blocker, raised with the contract's owner.
+11. **Postgres.** `SUM(bigint)` returns `numeric`, and `SUM` over no rows is `NULL`, so a total is
+    `COALESCE(SUM(amount_minor), 0)::bigint`. sqlc generates `pgtype.Numeric` for every `numeric` column, so
+    `sqlc.yaml` carries two overrides (nullable and not) to `decimal.NullDecimal` and `decimal.Decimal`. pgx
+    will read `numeric` into a `float64` if the target asks, so no scan target is a float.
+    `jackc/pgx-shopspring-decimal` has no release since 2022 and its codec accepts floats; it is not used.
+12. **Tests.** Every calculation is table-tested against the literal figures of the test case's worked
+    example: one row per tier, branch, boundary and sign, never a second copy of the formula. A `rapid`
+    property for "any split sums to the whole" and for parse and format round-trips; a fuzz target on
+    `Parse`. The floor is 90% of statements.
+13. **Telemetry** as §4.7. **Idempotency:** a write that moves money carries an idempotency key
+    (`go-api.md`, `go-jobs.md`).
+
+## 6. Other plugins: routing, QA and DevOps
 
 The rule is 019's: a kept file that hands work to a peer names the peer by its role, then the default. With
-Go current, a backend list names both current stacks:
+Go current, a backend list names both current stacks.
+
+**R1: routing text.**
 
 | File | Today | After R1 |
 |---|---|---|
 | `product/skills/solution-blueprint/SKILL.md:112` | Backend: `be-dotnet` · `be-python` (the isolated upload-processing worker only) | Backend: `be-dotnet` · `be-go` |
+| `product/skills/solution-blueprint/SKILL.md:118` | Observability: `observability-engineer-dotnet` · `-java` · `-node` · `-rust` | adds `observability-engineer-go`; the frozen three move to the frozen-lane line |
 | `product/skills/solution-blueprint/SKILL.md:125` | the frozen-lane line | adds `be-python` |
 | `product/skills/writing-plans/SKILL.md:137`, `references/plan-format.md:138` | agent list `be-dotnet`, `be-python`, … | `be-dotnet`, `be-go`, … with `be-python` among the frozen lanes "on a project that still uses one" |
-| `backend/dotnet/agents/be-dotnet.md` and `backend/go/agents/be-go.md` | — | each names the other as the peer backend in its boundaries, and `qa-api-dotnet` as the API-test peer |
-| `qa/dotnet/agents/qa-api-dotnet.md` | assumes a .NET SUT where it says how the suite reaches it | one line: the SUT may be any HTTP service (.NET or Go); for a non-.NET one, load `api-project-setup/references/non-dotnet-service.md` |
-| `qa/dotnet/skills/api-project-setup/references/non-dotnet-service.md` | — | new: start the service from the suite. Testcontainers for .NET (`ContainerBuilder` over the service's image, a wait strategy on its health endpoint), or a prebuilt binary started as a process. Pass `API_BASE_URL`, and stop the service in the one-time teardown |
-| `CLAUDE.md:303-304` (Backend code rules, the unit-test fence) | names `WebApplicationFactory` / `@SpringBootTest` / supertest | adds Go: `httptest.NewRecorder` on a handler is a unit test. `httptest.NewServer` against a running service, or any container, is the `qa-api-dotnet` lane, except D3's `integration`-tagged persistence tests |
+| `product/skills/writing-plans/references/plan-format.md:300-303` and `:340-349` | gate command examples and one coverage row per stack, none for Go | a Go example (`go build ./internal/orders/...`, `go test -race ./internal/orders/...`) and a Go coverage row: statements, from D5's commands |
+| `data/redis/references/operations.md:97`, `data/mongodb/references/performance.md:94`, `devops/cloud-posture/SKILL.md:199`, `devops/container-runtime-security/references/falco.md:175`, `devops/infra-controls-validation/SKILL.md:34,149,209`, `devops/infra-controls-validation/references/monitoring-and-pipeline.md:140` | `observability-engineer-{dotnet,java,node}` | `observability-engineer-<stack>` (`dotnet` or `go`) |
+| `desktop/_shared/observability/references/windows.md:91` | `observability-engineer-dotnet` (and the others) | names `go` beside `dotnet` |
+| `devops/rules/docker.md:13`, `ai-development/python/agents/ai-python.md:44` | name `be-python`'s worker as a live peer | say "on a project that still uses the frozen `be-python`" |
+| `backend/dotnet/agents/be-dotnet.md` | no peer backend | names `be-go` as the peer backend in its boundaries |
+| `CLAUDE.md:304` (Backend code rules, the unit-test fence) | names `WebApplicationFactory` / `@SpringBootTest` / supertest | adds Go, as D9 states it, and D3's exception |
 
-R1 re-runs the greps in §6 and fixes every hit, not only these rows. **Never rewritten:** the frozen plugins'
-own folders (019 §4's list plus `backend/python/`), `docs/plans/implemented/`, `docs/audits/`, `tools/fixtures/`,
-this plan.
+**R2: `qa-dotnet` drives a Go service.**
 
-## 5. How the work is done
+| File | Today | After R2 |
+|---|---|---|
+| `qa/dotnet/skills/api-project-setup/references/non-dotnet-service.md` | — | new, below |
+| `qa/dotnet/skills/api-project-setup/SKILL.md` | — | links the reference where it sets `API_BASE_URL` |
+| `qa/dotnet/agents/qa-api-dotnet.md:37,45` | the hook request and the product code go to `be-dotnet` | "the backend agent (`be-dotnet` or `be-go`)", and one line: for a service that is not .NET, load `non-dotnet-service.md` |
+| `qa/dotnet/skills/time-and-concurrency-testing/SKILL.md:22-24,50,53,165,169` | seam order starts at the in-process host; hooks go to `be-dotnet` | a service that is not .NET has no in-process host: the order starts at the deployed hook, and a case with no hook is deferred to `be-go`, whose `synctest` tests cover the timing |
+| `qa/dotnet/skills/db-testing/testcontainers/SKILL.md` | the connection string reaches the service through `WebApplicationFactory.UseSetting` | one paragraph: for a service that is not .NET, per `non-dotnet-service.md` |
+| `qa/dotnet/skills/standards-audit/SKILL.md:17,60`, `references/conformance-checklist.md:23`, `qa/dotnet/commands/audit.md:15` | the application is `be-dotnet`'s | `be-dotnet`'s or `be-go`'s, and `be-go:standards-audit` beside `be-dotnet:standards-audit` |
 
-Each B/O task reads the `.NET` counterpart of every file it writes and writes the Go file from its knowledge of
-Go, never by search-and-replace. The `.NET` file gives the shape (sections, done-when lines, the rule-file
-frontmatter); the content is Go's. Every library version a skill names is read from its pkg.go.dev page or its
-release notes in that session and cited (`engineering/source-grounding`). `.claude-plugin/marketplace.json` is
-edited with a scratchpad Python script that loads and dumps the JSON (019 §7), and the script never sits in the
-repo.
+`non-dotnet-service.md` holds: the service image started with Testcontainers for .NET's `ContainerBuilder`
+on one Docker network with its Postgres; configuration passed as environment variables (`WithEnvironment`);
+migrations applied by the service's own one-shot verb or image before it starts; a wait strategy on the
+readiness endpoint; the mapped port as `API_BASE_URL`; the database reached for verification queries through
+the Postgres container's own mapped port; a downstream dependency stubbed out of process (a WireMock.Net
+server whose URL is one of those environment variables); the service's logs attached to the report on a
+failure; the stop in `[OneTimeTearDown]`. On a CI host without Docker, a prebuilt binary started with
+`Process.Start` and polled for readiness. It says what a black-box suite cannot do and who does it: replace
+the clock (a test-clock hook, or `be-go`'s own tests), reach a private function (`be-go`), measure Go code
+(`be-go`'s `performance`). It says nothing Go-specific beyond the image or binary.
 
-## 6. What G1 sweeps
+**R3: `devops` builds a Go service.** A Go block beside the .NET one in:
+
+| File | The Go block |
+|---|---|
+| `devops/docker/SKILL.md:21` "Stack templates" | multi-stage: `golang:<go line>` build with `CGO_ENABLED=0`, `-trimpath`, the module and build caches mounted, `go mod download` as its own layer; a distroless static runtime image, non-root, no shell; `GOMEMLIMIT` from the memory limit; the goose one-shot for migrations |
+| `devops/github-actions/SKILL.md:62`, `devops/gitlab-ci/SKILL.md:45`, `devops/azure-pipelines/SKILL.md:76` "Per-stack build/test jobs" | the Go version read from `go.mod`; `go mod tidy -diff`, `go vet`, `golangci-lint` pinned to its version, `go test -race -shuffle=on`, the integration tag as its own job with Docker, `govulncheck`, the generated-code checks (`sqlc diff`, `go generate` then `git diff --exit-code`) |
+| `devops/aws-deployment/SKILL.md:16` "Stack", the Backends line | names Go beside .NET |
+
+**The greps** in §8 find the hits; R1 fixes every one, not only these rows. **Never rewritten:** the frozen
+plugins' own folders (019 §4's list plus `backend/python/`), `docs/plans/implemented/`, `docs/audits/`,
+`tools/fixtures/`, `product/skills/business-documentation/evals/`, this plan. Worked examples that happen to
+use `be-dotnet` (`product/skills/session-budget/references/prompts-section-template.md`,
+`engineering/agent-orientation-cache/references/file-template.md`) stay as they are: an example is not a
+route.
+
+## 7. How the work is done
+
+- **Go from Go's sources.** Each task reads the `.NET` (or Rust) counterpart of a file for its shape only:
+  the sections a skill of that kind has, the done-when lines, the rule-file frontmatter. The content is §4 and
+  §5, written from the Go project's own pages, never by search-and-replace on the `.NET` text.
+- **Every library version and API a skill names is read in that session** from its pkg.go.dev page, its
+  releases page or `go.dev`, and cited (`engineering/source-grounding`). §3's table is where to start, not a
+  substitute.
+- **Go code a skill shows is compiled and tested before it lands.** This Mac has Docker and no Go toolchain.
+  The task writes the code into a module under its scratchpad and runs
+  `docker run --rm -v "$S":/w -w /w golang:1.27 sh -c 'go vet ./... && go test -race -shuffle=on ./...'`.
+  A test that needs Postgres starts `postgres:18` on a Docker network beside it. The lint config is checked
+  with `docker run --rm -v "$S":/w -w /w golangci/golangci-lint:v2.16.0 golangci-lint run`. As built records
+  the commands and their last lines. The scratch module never sits in the repo.
+- **`.claude-plugin/marketplace.json`** is edited with a scratchpad Python script that loads and dumps the
+  JSON (019 §7), and the script never sits in the repo.
+- **Searches use `git grep`.** This Mac's `grep` is ugrep and silently misses lines in this repo. The shell
+  is zsh, which does not split an unquoted variable: pathspec lists are arrays.
+
+## 8. What G1 sweeps
+
+Saved to a scratchpad file and run with `bash`:
 
 ```bash
 python3 tools/plugin-surface-check.py                     # OK
@@ -139,12 +537,25 @@ python3 tools/skill-lint.py | tail -1                     # findings ≤ B1's ba
 python3 tools/token-audit.py --violations-only | tail -2  # equal to B1's baseline
 python3 -m pytest tools/test_skill_lint.py -q             # green
 python3 tools/qa-version-check.py                         # OK
-K='--exclude-dir=.git --exclude-dir=implemented --exclude-dir=audits --exclude-dir=fixtures'
-F='^\./(backend/(java|node|rust|python)|qa/(java|typescript)|qa/(cicd|reporting)/(java|typescript)|frontend/blazor|auth/(auth0|cognito)-blazor|observability/(opentelemetry|structured-logging)-(java|node|rust))/|^\./\.claude-plugin/marketplace\.json|^\./docs/(plans|research)/'
-grep -rnE $K '`be-python`' . | grep -vE "$F" | grep -vE 'frozen|Frozen|still uses'   # every line printed is in R1's As built list of non-routing mentions
-grep -rnE $K 'be-dotnet` · `be-python|be-dotnet`, `be-python' . | grep -vE "$F"         # prints nothing
+X=( ':!backend/java' ':!backend/node' ':!backend/rust' ':!backend/python' ':!qa/java' ':!qa/typescript'
+    ':!qa/cicd/java' ':!qa/cicd/typescript' ':!qa/reporting/java' ':!qa/reporting/typescript'
+    ':!frontend/blazor' ':!auth'
+    ':!observability/'{opentelemetry,structured-logging}-{java,node,rust}
+    ':!observability/agents/observability-engineer-'{java,node,rust}.md
+    ':!observability/commands/'{java,node,rust}
+    ':!.claude-plugin' ':!docs/plans' ':!docs/research' ':!docs/audits' ':!tools/fixtures'
+    ':!product/skills/business-documentation/evals' )
+git grep -nE '`be-python`' -- . "${X[@]}" | grep -vE 'frozen|Frozen|still uses'            # every line is in R1's As built list of non-routing mentions
+git grep -nE 'be-dotnet` · `be-python|be-dotnet`, `be-python' -- . "${X[@]}"               # prints nothing
+git grep -nE 'observability-engineer-\{dotnet,java,node\}' -- . "${X[@]}"                  # prints nothing
+git grep -nwE 'MediatR|DbContext|IOptions|WebApplicationFactory|FakeTimeProvider|NSubstitute|NUnit' -- \
+  backend/go observability/opentelemetry-go observability/structured-logging-go \
+  observability/agents/observability-engineer-go.md observability/commands/go                 # prints nothing: no translated .NET
+git grep -nE 'emit_interface: true|BeforeAcquire|RoundHalfUp|pgx-shopspring-decimal' -- backend/go \
+  | grep -vE 'deprecated|not used|never|does not exist|No `emit_interface`'                    # prints nothing
+for f in backend/go/skills/rules/go*.md; do head -12 "$f"; done | grep -c '^paths:'            # 9
 python3 - <<'PY'
-import json
+import json, re
 d = json.load(open('.claude-plugin/marketplace.json'))
 p = {x['name']: x for x in d['plugins']}
 frozen = ['be-java', 'qa-java', 'be-node', 'qa-typescript', 'be-rust', 'fe-blazor', 'be-python']
@@ -154,25 +565,35 @@ assert all(not x['description'].startswith('Frozen') for n, x in p.items() if n 
 g = p['be-go']
 assert g['dependencies'] == ['engineering']
 assert './backend/go/agents/be-go.md' in g['agents'] and './observability/agents/observability-engineer-go.md' in g['agents']
-for s in ('pattern-guide', 'pattern-writer', 'code-review', 'database-code', 'unit-testing', 'standards-audit', 'rules'):
-    assert f'./backend/go/skills/{s}' in g['skills'], s
-for s in ('opentelemetry-go', 'structured-logging-go'):
+names = {'pattern-guide': 'patterns', 'pattern-writer': 'patterns-apply', 'database-code': 'persistence',
+         'unit-testing': 'unit-testing', 'concurrency': 'concurrency', 'performance': 'performance',
+         'money': 'money', 'rules': 'rules', 'code-review': 'conventions-review',
+         'standards-audit': 'standards-audit'}
+for folder, name in names.items():
+    assert f'./backend/go/skills/{folder}' in g['skills'], folder
+    head = open(f'backend/go/skills/{folder}/SKILL.md').read().split('---')[1]
+    assert re.search(rf'^name:\s*{name}\s*$', head, re.M), (folder, name)
+for s in ('opentelemetry-go', 'structured-logging-go', 'logs-traces-setup', 'metrics-setup', 'queries', 'dashboards'):
     assert f'./observability/{s}' in g['skills'], s
+for c in ('./backend/go/commands/be-go.md', './backend/go/commands/audit.md', './observability/commands/go/observability.md'):
+    assert c in g['commands'], c
 assert len(p) == 27
 print('OK')
 PY
 ```
 
-What none of these can show is whether Claude Code loads `be-go`. The user checks that after a restart (Status).
+What none of these can show is whether Claude Code loads `be-go`, or whether a service built from the skills
+is a good one. The user checks the first after a restart; the agentic-shop race is the second (Status).
 
 **What a halfway stop leaves:**
-- After B1: `be-go` loads with its agent, command and pattern skills, but has no persistence, rules or
-  telemetry, and `be-python` is marked frozen while kept text still offers it.
-- After B2 or B3: `be-go` is usable for code and tests, but no kept file offers it yet.
+- After B1: `be-go` loads with its agent, command and `patterns`. The agent names skills that later tasks
+  write, and `be-python` is marked frozen while kept text still offers it.
+- After B2–B6: each landed skill is usable on its own; there are no rule files, so the agent reads none.
+- After B7 or B8: `be-go` is usable for code, tests and review, with no telemetry.
 - After O1: `be-go` is complete. Routing still names `be-python` and not `be-go`.
-- After R1: routing is current, but README, catalog and `CLAUDE.md` describe the old lineup.
+- After R1–R3: routing, QA and DevOps are current, but README, catalog and `CLAUDE.md` describe the old lineup.
 
-## 7. Decisions
+## 9. Decisions
 
 **D1 — Go and .NET are the only current backend stacks; `be-python` is frozen (user, 2026-12-17).** Frozen
 means 019 §3: still installable, marked, not maintained, not offered, removed when no project enables it. Cost:
@@ -181,66 +602,163 @@ agentic-shop's `workers/asset-py` keeps a frozen plugin until its owner moves it
 
 **D2 — There is no `qa-go` (user, 2026-12-17).** API, contract and end-to-end tests of a Go service are written
 in C# by `qa-api-dotnet` (and its peers) against the running service. Cost: a Go service's suite needs the .NET
-SDK on the machine and in CI. A C# test cannot reach Go internals; D3 covers the one case where that matters.
+SDK on the machine and in CI. A C# test cannot reach Go internals; D3 and D11 say who does.
 
 **D3 — `be-go` owns Go-internal tests against a real database.** Some tests need both a real Postgres and the
-service's internals: the connection's company setting, the transaction helper, a query's RLS behaviour. C#
-cannot call those, and D2 leaves no Go QA lane to own them. So `database-code` teaches them as Go tests behind
-`//go:build integration`, on `testcontainers-go`, run by `go test -tags integration`. The unit-test fence
-(`CLAUDE.md` Backend code rules) gains this one exception, and nothing else crosses it: HTTP and end-to-end
-tests stay with `qa-api-dotnet`.
+service's internals: the transaction helper, the transaction-local session setting, a query's row-level
+security, the constraint mapping. C# cannot call those, and D2 leaves no Go QA lane to own them. So
+`persistence` teaches them as Go tests behind `//go:build integration`, on `testcontainers-go`, run by
+`go test -tags integration`. The unit-test fence gains this one exception; HTTP and end-to-end tests stay with
+`qa-api-dotnet`. Cost: a tagged file is invisible to `go vet`, gopls and the linter until the tag is set in
+each (`run.build-tags`, gopls `buildFlags`, `go vet -tags integration`), so the rule file and the lint config
+set it; and the lane needs Docker in CI.
 
 | Option | Verdict | Why |
 |---|---|---|
 | No Go-internal DB tests | rejected | The isolation and transaction code would only be proven through HTTP, after the fact |
 | A `qa-go` plugin for them | rejected (user, D2) | — |
+| `testing.Short()` instead of a tag | rejected | The default `go test ./...` would start containers unless every caller remembers `-short` |
 | `be-go`, behind a build tag | **chosen** | The default `go test ./...` stays in-process and fast, and the tag makes the lane explicit |
 
-**D4 — The house stack is §3's table.** chi over the standard-library mux: `http.ServeMux` (Go 1.22+) panics at
-registration on overlapping patterns that neither outranks, and a large contract (the tcms one has 226 paths)
-hits that. sqlc over an ORM: it keeps hand-written SQL, which ports from Java, TypeScript and .NET without
-translation, and it type-checks queries against the migrated schema. goose over golang-migrate: plain SQL files
-with an embedded runner, and no down-file pairing required.
+**D4 — The house stack is §3's table.**
+- chi over the standard-library mux: `http.ServeMux` (Go 1.22+) panics at registration on two patterns where
+  neither is more specific, and a large contract (the tcms one has 226 paths) hits that. A project already on
+  `ServeMux` keeps it.
+- sqlc over an ORM: it keeps hand-written SQL, which ports from Java, TypeScript and .NET without translation,
+  and it checks queries against the schema the migrations build.
+- goose over golang-migrate: plain SQL files with an embedded runner, and no down-file pairing required.
+- testify over the standard library alone: the house rule that a test body holds no `if` (§4.4).
+- No DI container, no mock generator, no struct-tag validator: constructors, hand fakes and domain
+  constructors do the same work with nothing to learn or generate.
+- Cost: sqlc's last release is 2026-04-22; it is pinned, and a project regenerates on every upgrade.
 
-**D5 — Go's coverage floor is ≥ 80% block coverage (`go test -coverprofile`, `go tool cover -func`) (user,
-2026-12-17).** Go's tool counts statement blocks, not branches, so the bar is slightly looser than the
-branch floor in `CLAUDE.md` Test code rules. That file gains a Go clause naming the difference, so a project
-comparing stacks knows the two numbers measure different things.
+**D5 — Go's coverage floor is ≥ 80% of statements (user, 2026-12-17), 90% for money, authorization and
+deletion.** `go test -cover` measures statements, not branches, and Go 1.27 has no branch option, so the bar is
+slightly looser than the branch floor in `CLAUDE.md` Test code rules. That file gains a Go clause naming the
+difference (M1), and `plan-format.md` gains the Go row (R1). Measured over the change, not the module:
 
-**D6 — Version policy: the two Go releases the Go project supports.** Go supports each major release until two
-newer ones exist. B1 reads them from `go.dev/doc/devel/release` and writes "Go 1.N primary / 1.N-1 supported"
-into `CLAUDE.md` Version policy (M1). As with every lane, `go.mod`'s `go` line and `toolchain` directive are
-read, never raised as a side effect.
+```bash
+go test -race -covermode=atomic -coverprofile=cover.out ./...
+{ head -1 cover.out; grep -E '<changed-file>.go:|<changed-file>.go:' cover.out; } > changed.out
+go tool cover -func=changed.out | tail -1          # total: (statements) NN.N%
+```
+
+No `-coverpkg=./...`: a package's tests then count toward another package's statements, and a handler test
+would cover the domain. No `-tags integration`: the integration lane never counts toward the unit floor.
+Generated files (`*.gen.go`, sqlc output), `cmd/<app>/main.go` and the config struct are left out by name.
+
+**D6 — Version policy: Go 1.27 primary / 1.26 supported.** Go supports each major release until two newer ones
+exist (`go.dev/doc/devel/release`, read 2026-12-17: 1.27 released 2026-08-19, 1.26 released 2026-02-10, 1.25
+out of support since 2026-08-19). A `go` line below 1.26 is flagged, never targeted. `go.mod`'s `go` line and
+`toolchain` directive are read, and never raised as a side effect. Go-specific trap: `go get` of a dependency
+that needs a newer Go raises the `go` line by itself, so `go.mod` is diffed after every `go get`. The library
+minimums in §3 mean a project on `go 1.26` pins older releases of nothing; a project below it does.
 
 **D7 — No Auth0 or Cognito skill in `be-go` in this plan.** `be-dotnet`'s `auth0` and `cognito` skills follow
-`auth/_shared/` concept files. Service-side JWT validation in Go (`golang-jwt/jwt` v5, `go-oidc` v3) is taught
-inside `pattern-writer`'s middleware section. The per-vendor skills are a follow-up plan when a Go project needs
-one.
+`auth/_shared/` concept files. Service-side token validation in Go is taught inside `patterns-apply` with
+`auth0/go-jwt-middleware` v3 (Auth0's own quickstart; v2 is the stale one), and service-to-service tokens with
+`golang.org/x/oauth2/clientcredentials`. The per-vendor skills are a follow-up plan when a Go project needs
+one. Cost: against the goal "written for Go", auth is the one area thinner than `be-dotnet`'s.
+
+**D8 — The skill set is Go's (review, 2026-12-17).** The first draft gave `be-go` `be-dotnet`'s seven skills
+with each rule file "taking its `.NET` counterpart as its shape". Three things Go work turns on had no skill:
+concurrency, money, and measuring Go code. `be-go` adds `concurrency`, `performance` and `money`, as
+`be-rust` added `async-concurrency` and `performance`. §4 and §5 state each skill's content, so no session
+derives it from the `.NET` text. Cost: three more skills and the sessions that write them.
+
+**D9 — The unit-test fence is drawn by what is under test, not by which API is called (review).** The first
+draft said "no listener in a unit test", which is `WebApplicationFactory`'s fence. In Go:
+
+| Test | Lane |
+|---|---|
+| A handler through the real router with `httptest.NewRecorder` and fake services | unit (`be-go`) |
+| An outbound client against `httptest.NewServer` or `NewTestServer` standing in for the dependency (the documented idiom), or a `RoundTripper` func | unit (`be-go`) |
+| Anything on a real Postgres | integration tag (`be-go`, D3) |
+| The service itself started and driven over HTTP | `qa-api-dotnet` |
+
+**D10 — House test rules, in Go's form (review).** `CLAUDE.md` says a test body has no loop and no `if`. In Go
+the `for … t.Run` loop over a case table is the runner's parameterized test, and is the only loop allowed; the
+function inside is linear, which is why the stack has testify. "Cleanup in the teardown hook" is `t.Cleanup`.
+"Through the public entry point" is the external `_test` package. "Any order" is proved with `-shuffle=on`.
+Time: a decision takes `now time.Time` as a parameter, and waiting code runs in a `synctest` bubble; a clock
+interface is not injected by default. `CLAUDE.md` Test code rules gains one Go sentence saying so (M1).
+
+**D11 — What D2 leaves without an owner, and who takes it (review).**
+
+| Need | `qa-dotnet` skill that cannot do it for Go | Owner |
+|---|---|---|
+| Real-database tests of Go internals | `db-testing/*` (black-box only) | `be-go` `persistence` (D3) |
+| Micro-benchmarks and profiles | `benchmarks` (BenchmarkDotNet) | `be-go` `performance` |
+| Fuzzing a parser | — | `be-go` `unit-testing` |
+| Clock, scheduler and race control | `time-and-concurrency-testing` (in-process host) | a test hook the service exposes, else `be-go`'s `synctest` tests (R2) |
+| Mutation score, which `CLAUDE.md` names as what catches a test written to move the coverage number | `test-quality-check` (Stryker.NET) | `be-go` `unit-testing`, if B4 finds a maintained Go tool; otherwise the skill says none exists and G1's Status carries it |
+
+**D12 — `go.md` applies to every `.go` file, and the layout is `cmd/` plus `internal/` (review).** `be-dotnet`
+scopes its rules to project folders because `*.cs` is also written by `fe-blazor` and `qa-dotnet`. No other
+plugin writes Go, so `go.md`'s default is `"**/*.go"`. A generated file is matched too, and the rule it meets
+is "never edited by hand". `pkg/` is not in the official layout and is not offered.
+
+**D13 — Money is `int64` minor units in a project-owned type, and `shopspring/decimal` for what is not a whole
+number of minor units (review; user asked for money handling, 2026-12-17).** §5.
+
+| Option | Verdict | Why |
+|---|---|---|
+| `float64` | rejected | Binary fractions; a blocker in every lane |
+| `int64` minor units in a small owned type, for amounts | **chosen** | Exact, comparable with `==`, one column, the same wire shape as `be-dotnet`. Cost: checked arithmetic and allocation are ~120 lines the project owns, which the skill ships with their tests |
+| `Rhymond/go-money` v1.0.15 for that type | rejected | Overflow behaviour is undocumented, its last release is 2025-04, and the type is small enough to own |
+| `shopspring/decimal` v1.6.0, for rates, prices and quantities | **chosen** | Maintained (2026-10), immutable values, the Go default. Cost: operations return no error, `Div` reads a mutable global, division by zero panics; §5 rule 8 and the lint table fence each one |
+| `cockroachdb/apd` v3.2.3 | rejected as the default | Explicit precision and rounding per context and trapped conditions, which is the stricter design, but results are written through pointers and the API is far from what Go code usually reads. Named in the skill as the choice where a project already uses it |
+| `bojanz/currency` v1.5.1 | rejected | A complete decimal money type on `apd`; the house keeps amounts as integers for one representation across .NET and Go |
+| `govalues/decimal`, `ericlagergren/decimal` | rejected | No release since 2025-01 and 2024-04 |
+
+**D14 — Handlers are generated against the contract (review).** The first draft generated types only.
+oapi-codegen's `strict-server` makes a handler that drifts from the contract a compile error, registers every
+route from the document, and gives the test-first flow its `501` stubs as one small struct. Cost: handlers
+take and return generated request and response types, and the generated file is large.
+
+**D15 — Logs are JSON on stdout with the trace id added by a house handler (review).** The first draft used
+the `otelslog` bridge "so every record carries the trace and span ids". The bridge is an `slog.Handler` that
+exports records through the OTel Logs SDK; it writes nothing to stdout. The house log path is stdout to Alloy
+to Loki (`observability/logs-traces-setup/SKILL.md:9`), so the handler is ~20 lines of the project's own, and
+the trace-id field name gets a Go row in that skill's derived-field table (`:283-289`). A project that ships
+logs by OTLP adds the bridge beside it with `slog.NewMultiHandler` (1.26).
+
+**D16 — Three persistence corrections (review).** Session settings are transaction-local, not set on acquire
+and reset on release (§4.3; the first draft's form can leak one tenant's setting to the next request).
+`pgx.BeginTxFunc` is the transaction closure, not a hand-rolled one. sqlc's `emit_interface` is off: it
+generates one provider-side interface with every query, against `go.md`'s "interfaces are declared by the
+consumer".
+
+**D17 — Tasks were renumbered, once, before anything ran (review).** The first draft had seven tasks (B1–B3,
+O1, R1, M1, G1) with three skills in B1 and no compile check. This revision has fourteen. No task had landed,
+no prompt had run and no other plan cites a task id of this one, so the ids were reassigned in document order.
+They are fixed from here.
 
 ## Open questions
 
 None.
 
-## 8. Tasks
+## 10. Tasks
 
-### B1 — `be-go` loads: agent, command, pattern skills, reviewer; `be-python` frozen
+### B1 — `be-go` loads: agent, command, `patterns`; `be-python` frozen
 
 **Stack:** `docs` · **Agent:** `general-purpose`
 **Deliverable:** The manifest has 27 plugins. `be-go` is registered with `backend/go/agents/be-go.md`,
-`backend/go/commands/be-go.md` and the skills `backend/go/skills/{pattern-guide,pattern-writer,code-review}`
-plus `backend/_shared/{pattern-guide,code-review}`, and depends on `engineering`. `be-python`'s description
-starts with `Frozen (2026-12-17): no new projects. Kept until no project enables it; see README "Frozen lanes". `.
+`backend/go/commands/be-go.md` and the skills `backend/go/skills/pattern-guide` (`name: patterns`) plus
+`backend/_shared/{pattern-guide,code-review}`, and depends on `engineering`. `be-python`'s description starts
+with `Frozen (2026-12-17): no new projects. Kept until no project enables it; see README "Frozen lanes". `.
 `tools/plugin-surface-check.py` bans `-go` and prints `OK`.
 **Depends on:** none.
-**Budget:** ~145k. Drivers:
+**Budget:** ~135k. Drivers:
 - Floor and `CLAUDE.md` 25k.
-- This plan §2–§5, D4, D6, D7 8k.
-- `backend/dotnet/agents/be-dotnet.md`, `commands/be-dotnet.md` and the three `.NET` skills as the shape ~30k.
-- `backend/rust/agents/be-rust.md` for a non-.NET agent's boundaries ~6k.
+- This plan §2, §3, §4.1, §7, D4, D6, D8, D12 12k.
+- `backend/dotnet/agents/be-dotnet.md`, `backend/rust/agents/be-rust.md`, `commands/be-dotnet.md`,
+  `.skill-template/agent.md` ~14k.
+- `backend/rust/skills/pattern-guide/SKILL.md` as the shape of a language-native design skill ~9k.
 - `engineering/writing-for-agents` 8k.
-- Five files written ~25k.
-- The manifest script and its diff 6k.
-- Gate read-back 10k.
+- go.dev pages (release history, layout, the 1.26 and 1.27 notes) ~12k.
+- Three files written ~18k; the pitfalls compiled in Docker 5k.
+- The manifest script and its diff 6k. Gate read-back 10k.
 - Churn ×1.2.
 
 **Gate: own tests.**
@@ -248,137 +766,258 @@ starts with `Frozen (2026-12-17): no new projects. Kept until no project enables
 - `python3 tools/skill-lint.py | tail -1`
 - `python3 tools/token-audit.py --violations-only | tail -2`
 - `python3 -m pytest tools/test_skill_lint.py -q`
+- §7's Docker compile of the Go the skill shows.
 
 - **Baseline first.** Record the outputs of `skill-lint | tail -1` and `token-audit --violations-only | tail -2`
   before any change, in As built. G1 compares against them.
-- **The agent** follows `be-dotnet.md`'s skeleton: every run reads `.claude/rules/be-go/`, orients through
-  `engineering/agent-orientation-cache` on `docs/agent-context/be-go.md` (a changed `go.mod`, `go.sum` or
-  `.golangci.yml` invalidates the version lane), then confirms the build is green. Use `go build ./...`,
-  `go vet ./...` and `golangci-lint run`. The steps table has the same four rows, with the Go commands in each
-  "Done when": `go test ./...` green, ≥ 80% block coverage on what it wrote, no container and no listener in a
-  unit test. Its boundaries name `qa-api-dotnet` for API and e2e tests (D2), `be-dotnet` as the peer backend,
-  `data-architect` for schema design and `observability-engineer-go` for the telemetry base.
-  Frontmatter: `model: inherit`, the same `tools:` as `be-dotnet`.
-- **The skills** teach §3's stack. `pattern-writer` includes the composition root (`cmd/<app>/main.go` wiring
-  plain constructors), chi middleware, RFC 9457 errors from one mapper, and JWT/OIDC validation middleware (D7).
-  `code-review`'s checklist covers ignored errors, leaked goroutines, `context` misuse, nil-map writes,
-  data races (`go test -race`), loop-variable capture before Go 1.22 when `go.mod` is older, SQL built by string
-  concatenation, secrets in logs.
+- **The agent** keeps `be-dotnet.md`'s skeleton (every run, steps table, modes, boundaries, report) with Go
+  content in every cell:
+  - Rules: `.claude/rules/be-go/`, core file `go.md`.
+  - Orientation cache `docs/agent-context/be-go.md`; a changed `go.mod`, `go.sum`, `.golangci.yml`,
+    `sqlc.yaml` or oapi-codegen config invalidates the version lane. Seams to derive: the module path and
+    `go` line, the composition root, the router, the error mapper, the store and `InTx`, the config struct,
+    the money type, the fake packages.
+  - Green on arrival: `go build ./...`, `go vet ./...`, `golangci-lint run`, `go test -race ./...`,
+    `go mod tidy -diff`, generated code current (`sqlc diff`, `go generate ./...` then `git diff --exit-code`).
+  - Steps: Decide (`patterns`), Build (`patterns-apply`; `persistence` when the store is in scope;
+    `concurrency` for a goroutine, channel, lock, job or shutdown; `money` for an amount, price, rate, fee,
+    balance or quantity), Unit test (`unit-testing`), Review (`conventions-review`; `performance` when a
+    speed claim is made). Each "Done when" is a Go command and its result.
+  - Fix mode's failure classes: data race, goroutine leak, ignored or shadowed error, typed-nil error, nil map
+    or pointer, cancelled context reused, deadlock, lost update, N+1, overflow, float money.
+  - Boundaries: `qa-api-dotnet` for API and end-to-end tests (D2), D3's integration lane as its own,
+    `be-dotnet` as the peer backend, `data-architect` for schema design, `observability-engineer-go` for the
+    telemetry base, `devops-engineer` for the image and pipeline.
+  - Report line: `Go: <go line> / toolchain; chi, pgx, sqlc <versions>`.
+  - Frontmatter: `model: inherit`, the same `tools:` as `be-dotnet`.
+- **`patterns`** holds §4.1, every bullet.
 - **Manifest** (scratchpad script): add `be-go` after `be-dotnet`, with keywords `go`, `golang`, `backend`,
-  `design-patterns`, category `development`, `dependencies: ["engineering"]`; prepend D1's marker to
-  `be-python`'s description; change nothing else. Diff the file to prove it.
+  `chi`, `pgx`, `sqlc`, category `development`, `dependencies: ["engineering"]`, and a two-sentence
+  description (M1 writes the full one from the finished tree); prepend D1's marker to `be-python`'s
+  description; change nothing else. Diff the file to prove it.
 - **Check script:** add `"-go"` to `BANNED_SUFFIXES` at `tools/plugin-surface-check.py:41`. Nothing else.
-- **Trap:** check 4 bans a stack suffix on a skill name that the namespace already says. Before naming anything,
-  read how `observability/opentelemetry-dotnet/SKILL.md`'s `name:` passes it, and name the Go skills the same way.
-- **Not in B1:** persistence and unit testing (B2), rules and audit (B3), telemetry (O1), routing text (R1),
-  README and `CLAUDE.md` (M1).
+- **Not in B1:** every other skill (B2–B8), telemetry (O1), routing (R1), README and `CLAUDE.md` (M1).
 
-### B2 — `be-go` persists and tests: `database-code` and `unit-testing`
+### B2 — `patterns-apply`: a Go service skeleton that compiles
 
 **Stack:** `docs` · **Agent:** `general-purpose`
-**Deliverable:** `backend/go/skills/database-code/SKILL.md` and `backend/go/skills/unit-testing/SKILL.md`,
-the latter with `references/{coverage-measure,seam-examples,risk-hotspots}.md`, are registered in `be-go`. The
-B1 gate passes.
-**Depends on:** B1 (same manifest and agent).
+**Deliverable:** `backend/go/skills/pattern-writer/SKILL.md` (`name: patterns-apply`) holds §4.2, with a
+`## Module boundaries` section, and is registered in `be-go`. The skeleton it shows (`main`, a generated strict
+server with its `501` stub, the error mapper, one outbound client) compiles and its tests pass in Docker.
+**Depends on:** B1 (same manifest; the agent's Build step names this skill).
 **Budget:** ~140k. Drivers:
 - Floor and `CLAUDE.md` 25k.
-- This plan §3, D3, D4, D5 6k.
-- `backend/dotnet/skills/database-code` and `unit-testing` with its references as the shape ~30k.
-- pgx, sqlc, goose and testcontainers-go docs read for the pinned versions ~12k.
-- Five files written ~25k.
-- Gate read-back 10k.
+- This plan §3, §4.2, §7, D4, D7, D14 9k.
+- `backend/dotnet/skills/pattern-writer/SKILL.md` and `backend/rust/skills/pattern-writer/SKILL.md` for the
+  shape ~16k. `qa/_shared/test-first/SKILL.md` lines 45–70 2k.
+- oapi-codegen README (strict server, config), chi, `go-jwt-middleware` v3, `x/oauth2/clientcredentials`,
+  `net/http` server and client docs ~18k.
+- One file written ~14k; the scratch module and its Docker output ~12k.
+- The manifest script 3k. Gate read-back 10k.
 - Churn ×1.2.
 
-**Gate: own tests.** B1's four commands.
+**Gate: own tests.** B1's four scripts, plus §7's Docker compile and test of the skeleton.
 
-- `database-code`: covers the `pgxpool` setup (one pool, `ConnConfig` hooks, statement timeout), sqlc
-  (`sqlc.yaml` reading the migrations directory as the schema, one package per module, `emit_interface`), goose
-  (embedded SQL migrations run by an operator verb or a one-shot container, never at app start), and a
-  transaction helper (`InTx(ctx, func(q *Queries) error)`, commit on nil, roll back on error or panic). Then
-  optimistic concurrency with a version column, keyset pagination, `COPY` and `UNNEST` for bulk work, `pgx.Batch`
-  against N+1, and per-request Postgres session settings (a `set_config` on acquire, with a reset on release).
-  Last, D3's `integration`-tagged tests on testcontainers-go: one container per package run (`TestMain`), a fresh
-  schema per test.
-- `unit-testing`: covers `testing` + testify, table tests, `t.Parallel()`, `testing/synctest` for anything that
-  waits or reads time, hand fakes before `go.uber.org/mock`, `httptest.NewRecorder` for handlers, the fence (no
-  container, no listener, no real database outside the `integration` tag), and `go test -race`. It also holds
-  D5's floor and how to measure it per file set
-  (`go test -coverprofile=cover.out ./... && go tool cover -func=cover.out`).
-- **Trap:** the `.NET` `unit-testing` teaches `FakeTimeProvider` injection. Go's answer is `testing/synctest`
-  (stable since Go 1.25), so a clock is injected only where a bubble cannot reach (another process). Say which
-  Go version that needs, and what a project on an older `go` line does instead.
-- **Not in B2:** rule files (B3).
+- Settle from the oapi-codegen README, then by compiling: how a strict handler's error reaches one mapper,
+  and the smallest stub that answers `501 application/problem+json` with the `not-implemented` slug.
+- Settle the retry choice and the `encoding/json/v2` question (§3's unverified table); As built records both.
+- `## Module boundaries` is the section `architecture-style.md:20` cites: keep that heading.
+- **Not in B2:** queries and transactions (B3), tests of the skeleton beyond what proves it compiles (B4).
 
-### B3 — `/be-go:rules` installs eight rule files, and `/be-go:audit` sweeps them
+### B3 — `persistence`: pgx, sqlc, goose, and the integration lane
 
 **Stack:** `docs` · **Agent:** `general-purpose`
-**Deliverable:** `backend/go/skills/rules/SKILL.md` and §3's eight rule files exist.
-`backend/go/skills/standards-audit/SKILL.md` and `references/conformance-checklist.md` exist.
-`backend/go/commands/audit.md` exists. The `rules` and `standards-audit` skills and the `audit` command are
-registered in `be-go`. B1's gate passes.
-**Depends on:** B2 (same manifest; the rule files restate what B1 and B2 teach).
+**Deliverable:** `backend/go/skills/database-code/SKILL.md` (`name: persistence`) holds §4.3 and is registered
+in `be-go`. Its `InTx` helper, its transaction-local setting, its error mapping and one integration test run
+green against `postgres:18` in Docker.
+**Depends on:** B2 (same manifest; the store plugs into B2's composition root).
+**Budget:** ~140k. Drivers:
+- Floor and `CLAUDE.md` 25k.
+- This plan §3, §4.3, §7, D3, D4, D16 8k.
+- `backend/dotnet/skills/database-code/SKILL.md` and `backend/rust/skills/database-code/SKILL.md` for the
+  shape ~16k.
+- pgx (pool hooks, `BeginTxFunc`, `Batch`, `CollectRows`), sqlc (config, overrides, goose schema),
+  goose (`NewProvider`), testcontainers-go postgres module docs ~18k.
+- One file written ~14k; the scratch module, sqlc generation and Docker output ~14k.
+- The manifest script 3k. Gate read-back 10k.
+- Churn ×1.2.
+
+**Gate: own tests.** B1's four scripts, plus §7's Docker run with Postgres:
+`go test -race -tags integration ./...` green in the scratch module.
+
+- Generate with the sqlc image (`sqlc/sqlc:1.31.1`) so the skill shows real output.
+- Settle how `statement_timeout` is set; As built records it.
+- **Not in B3:** money columns and decimal overrides (B6), unit-test doctrine (B4).
+
+### B4 — `unit-testing`: the house test rules in Go's form
+
+**Stack:** `docs` · **Agent:** `general-purpose`
+**Deliverable:** `backend/go/skills/unit-testing/SKILL.md` with
+`references/{coverage-measure,seam-examples,risk-hotspots}.md` holds §4.4, D5, D9 and D10 and is registered in
+`be-go`. Every example test compiles and passes with `-race -shuffle=on` in Docker, and D5's three commands
+print a `total:` line for a file subset.
+**Depends on:** B3 (same manifest; the fence refers to B3's integration lane).
+**Budget:** ~135k. Drivers:
+- Floor and `CLAUDE.md` (Test code rules read closely) 25k.
+- This plan §4.4, §7, D5, D9, D10, D11 8k.
+- `backend/dotnet/skills/unit-testing/SKILL.md` with its three matching references, and
+  `backend/rust/skills/unit-testing/SKILL.md` ~22k.
+- `testing`, `testing/synctest`, `net/http/httptest`, testify, rapid, goleak and the coverage docs ~14k.
+- Four files written ~18k; Docker output ~10k.
+- The manifest script 3k. Gate read-back 10k.
+- Churn ×1.2.
+
+**Gate: own tests.** B1's four scripts, plus §7's Docker run of the examples and of D5's commands.
+
+- Search for a maintained Go mutation-testing tool (D11). If one is, the skill teaches it with its command; if
+  none is, the skill says so in one sentence and As built names what was checked.
+- **Not in B4:** money test examples beyond the matrix row (B6), rule files (B7).
+
+### B5 — `concurrency` and `performance`
+
+**Stack:** `docs` · **Agent:** `general-purpose`
+**Deliverable:** `backend/go/skills/concurrency/SKILL.md` holds §4.5 and
+`backend/go/skills/performance/SKILL.md` holds §4.6; both are registered in `be-go`. The shutdown sequence, the
+job loop and one benchmark compile and run in Docker; the shutdown and job tests pass in a `synctest` bubble.
+**Depends on:** B4 (same manifest; concurrent code is tested the way B4 teaches).
+**Budget:** ~125k. Drivers:
+- Floor and `CLAUDE.md` 25k.
+- This plan §4.5, §4.6, §7, D8, D11 6k.
+- `backend/rust/skills/async-concurrency/SKILL.md` and `performance/SKILL.md` for the shape ~14k.
+- `context`, `sync`, `errgroup`, `runtime/pprof`, the diagnostics guide, the GC guide ~16k.
+- Two files written ~16k; Docker output ~10k.
+- The manifest script 3k. Gate read-back 10k.
+- Churn ×1.2.
+
+**Gate: own tests.** B1's four scripts, plus §7's Docker run.
+
+- **Not in B5:** telemetry and continuous profiling backends (O1), load tests (`qa-performance-dotnet`).
+
+### B6 — `money`: the skill, the type and its tests
+
+**Stack:** `docs` · **Agent:** `general-purpose`
+**Deliverable:** `backend/go/skills/money/SKILL.md` with `references/money-type.md` (the `Money` type and its
+table, property and fuzz tests) and `references/decimal-postgres.md` (columns, `sqlc.yaml` overrides, the
+`SUM` cast, the wire shapes) holds §5 and is registered in `be-go`. In Docker: the type's tests pass with
+`-race`, its statement coverage is ≥ 90%, and a `NUMERIC` value and a `BIGINT` total round-trip through pgx
+and sqlc against `postgres:18` without a float.
+**Depends on:** B5 (same manifest), B3 (the sqlc setup the overrides extend), B4 (the test form).
+**Budget:** ~145k. Drivers:
+- Floor and `CLAUDE.md` 25k.
+- This plan §5, §7, D13 8k.
+- `backend/go/skills/database-code` and `unit-testing` as B3 and B4 left them ~14k.
+- shopspring/decimal, `x/text/currency`, the Go spec's integer sections, `math/bits`, `math/big` (1.27's
+  `Divide`), pgx `numeric`, sqlc overrides, oapi-codegen extensions ~18k.
+- Three files written ~20k; the scratch module, generation and Docker output ~16k.
+- The manifest script 3k. Gate read-back 10k.
+- Churn ×1.2. Near the target because the type is compiled and proved; the split, if it runs over, is
+  `decimal-postgres.md` with its Postgres round trip.
+
+**Gate: own tests.** B1's four scripts, plus §7's Docker runs: the type's tests, its coverage total, and the
+Postgres round trip.
+
+- Settle by running: that pgx reads `NUMERIC` into `decimal.Decimal` with no codec module, and what sqlc
+  generates for `SUM(bigint)` with and without the cast. If the first is false, record a `D<n>` with what
+  works and rewrite §5 rule 11 and B7's prompt.
+- The skill's worked examples use figures stated in the text (a fee tier, a three-way split of 100 minor
+  units, a JPY amount, a negative refund), and the tests assert those literals.
+- **Not in B6:** the rule file and lint rows (B7), the audit rows (B8), money in telemetry (O1).
+
+### B7 — `/be-go:rules` installs nine rule files, and the reviewer reads them
+
+**Stack:** `docs` · **Agent:** `general-purpose`
+**Deliverable:** `backend/go/skills/rules/SKILL.md` and §3's nine rule files exist;
+`backend/go/skills/code-review/SKILL.md` (`name: conventions-review`) reads them as its checklist; both skills
+are registered in `be-go`. The `.golangci.yml` in `go-lint.md` passes `golangci-lint config verify` and runs
+over B2–B6's scratch code in Docker.
+**Depends on:** B6 (same manifest; the rule files restate, as rules, what B1–B6 teach).
 **Budget:** ~150k. Drivers:
 - Floor and `CLAUDE.md` 25k.
-- This plan §3, D3–D5 6k.
-- `backend/dotnet/skills/rules/` (9 files), `standards-audit` and `commands/audit.md` as the shape ~35k.
-- The golangci-lint v2 linter list read for the pinned version 6k.
-- 12 files written ~30k.
-- Gate read-back 10k.
-- Churn ×1.2.
-- At the edge. If it runs over, the audit (`standards-audit` and `audit.md`) is the split, as B3b.
+- This plan §3 (the rule-file table), §4.8, §5, D3, D5, D9, D10, D12 10k.
+- `backend/dotnet/skills/rules/` (9 files) and `backend/dotnet/skills/code-review/SKILL.md` as the shape ~24k.
+- `backend/go/skills/*/SKILL.md` "Rules" sections as B1–B6 left them ~14k.
+- The golangci-lint v2 configuration reference and the settings of the linters in §4.8 ~12k.
+- Eleven files written ~26k; lint output 6k. The manifest script 3k. Gate read-back 10k.
+- Churn ×1.2. At the target; the split, if it runs over, is `conventions-review` as B7b.
 
-**Gate: own tests.** B1's four commands, plus
-`for f in backend/go/skills/rules/*.md; do head -12 "$f"; done | grep -c '^paths:'` prints `8`.
+**Gate: own tests.** B1's four scripts, plus
+`for f in backend/go/skills/rules/go*.md; do head -12 "$f"; done | grep -c '^paths:'` prints `9`, and the
+lint config verified and run in Docker.
 
 - `rules/SKILL.md` follows `backend/dotnet/skills/rules/SKILL.md` step for step. Step 5, fitting the paths,
-  finds Go code with these commands:
+  finds the Go code with:
   - modules: `git ls-files -- '*go.mod'`
   - entry points: `git grep -l 'func main()' -- '*.go'`
-  - persistence: `git grep -l -e 'pgxpool' -e 'sqlc' -- '*.go' '*.yaml'`, plus every `migrations/` folder
-  - unit tests: `*_test.go` files without the `integration` build tag
+  - handlers: `git grep -l -e 'chi\.' -e 'http.Handler' -- '*.go'`
+  - persistence: `git ls-files -- '*sqlc.yaml' '*/migrations/*.sql'`, `git grep -l 'pgxpool' -- '*.go'`
   - background work: `git grep -l -e 'errgroup' -e 'time.NewTicker' -- '*.go'`
+  - money: `git grep -l -e 'shopspring/decimal' -e '/internal/money' -- '*.go'`
   - lint config: `git ls-files -- '*.golangci.y*ml'`
-- `go-lint.md`'s "Enforced by the build" table is the source a project copies into `.golangci.yml`. Write the
-  file as a fenced block inside it, pinned to golangci-lint v2's config schema (`version: "2"`).
-- `go-tests.md` holds D3 and D5 as rules, word for word with the decisions.
-- **Not in B3:** telemetry rules. They stay in the observability skills, as in `.NET`.
+- Its opening paragraph says why `go.md` matches every `.go` file (D12), in place of `be-dotnet`'s paragraph
+  about `*.cs` being shared.
+- `go-lint.md`: §4.8's table as "Enforced by the build", then the `.golangci.yml` (`version: "2"`) a project
+  copies, as a fenced block. A linter goes in only if it exists in the pinned version;
+  `sqlclosecheck` and `rowserrcheck` only if their docs say they see pgx v5 rows.
+- `go-tests.md` holds D3, D5, D9 and D10 as rules, word for word with the decisions. `go-money.md` holds §5's
+  thirteen rules, each with its severity (float money is a blocker).
+- `conventions-review`: "the checklist is the rule file", the project's copies first; walk order for Go:
+  error handling, goroutine ownership and `context`, authorization and row ownership, money, persistence,
+  the rest.
+- **Not in B7:** telemetry rules. They stay in the observability skills, as in `.NET`.
 
-### O1 — Go telemetry: `observability-engineer-go`, `opentelemetry-go`, `structured-logging-go`
+### B8 — `/be-go:audit` sweeps a Go service against the rules
+
+**Stack:** `docs` · **Agent:** `general-purpose`
+**Deliverable:** `backend/go/skills/standards-audit/SKILL.md`, its
+`references/conformance-checklist.md` and `backend/go/commands/audit.md` exist and are registered in `be-go`.
+Every rule in B7's nine files has a checklist row with a "find it with" command.
+**Depends on:** B7 (same manifest; one checklist row per rule).
+**Budget:** ~110k. Drivers:
+- Floor and `CLAUDE.md` 25k.
+- This plan §3, §5 5k.
+- `backend/dotnet/skills/standards-audit/` with its checklist and `commands/audit.md` as the shape ~22k.
+- `engineering/standards-audit-engine/SKILL.md` 8k.
+- B7's nine rule files ~10k.
+- Three files written ~18k. The manifest script 3k. Gate read-back 10k.
+- Churn ×1.2.
+
+**Gate: own tests.** B1's four scripts.
+
+- The checklist's sections are Go's: build health and version lane, errors, concurrency and `context`,
+  state and zero values, layering and module boundaries, persistence, API, contracts, jobs, money, tests,
+  config, lint. Each "find it with" is a `git grep`, a `go vet` or linter run, or a file to read.
+- **Not in B8:** the two observability invariants' rows are written here but cite O1's skills by path; O1
+  corrects them if a name differs.
+
+### O1 — Go telemetry: `observability-engineer-go`, `opentelemetry`, `structured-logging`
 
 **Stack:** `docs` · **Agent:** `general-purpose`
 **Deliverable:** These files exist and are registered in `be-go`:
 - `observability/agents/observability-engineer-go.md`
-- `observability/opentelemetry-go/SKILL.md`
-- `observability/structured-logging-go/SKILL.md`
+- `observability/opentelemetry-go/SKILL.md` (`name: opentelemetry`)
+- `observability/structured-logging-go/SKILL.md` (`name: structured-logging`)
 - `observability/commands/go/observability.md`
 
 The shared `observability/{logs-traces-setup,metrics-setup,queries,dashboards}` skills are registered in `be-go`
-as they are in `be-dotnet`. B1's gate passes.
-**Depends on:** B3 (same manifest; the agent points at B3's rule files).
-**Budget:** ~125k. Drivers:
+as they are in `be-dotnet`, and `logs-traces-setup`'s derived-field table has a Go row. The SDK setup, the log
+handler and one test reading a span and a metric compile and pass in Docker.
+**Depends on:** B8 (same manifest; the agent points at B7's rule files and B8's checklist rows).
+**Budget:** ~135k. Drivers:
 - Floor and `CLAUDE.md` 25k.
-- This plan §3, D4 4k.
-- `observability-engineer-dotnet.md`, `opentelemetry-dotnet`, `structured-logging-dotnet` and the `.NET`
-  observability command as the shape ~20k.
-- The OTel Go SDK, otelhttp, otelpgx and otelslog docs for the pinned versions ~12k.
-- Four files written ~16k.
-- The manifest script 3k.
-- Gate read-back 10k.
+- This plan §3, §4.7, §7, D15 6k.
+- `observability-engineer-dotnet.md`, `opentelemetry-dotnet`, `structured-logging-dotnet`, the `.NET`
+  observability command, and the Rust pair for a stdout-JSON lane ~24k.
+- `observability/logs-traces-setup/SKILL.md` lines 275–295 2k.
+- The OTel Go SDK, otelhttp, otelpgx and `log/slog` docs ~14k.
+- Four files written and one edited ~18k; Docker output ~8k.
+- The manifest script 3k. Gate read-back 10k.
 - Churn ×1.2.
 
-**Gate: own tests.** B1's four commands.
+**Gate: own tests.** B1's four scripts, plus §7's Docker run.
 
-- `opentelemetry-go` covers:
-  - the SDK set up once in `main` from the OTLP environment variables, exporting only when
-    `OTEL_EXPORTER_OTLP_ENDPOINT` is set, with shutdown on exit;
-  - `otelhttp` around the chi router;
-  - `otelpgx` on the pool;
-  - the runtime metrics;
-  - one tracer and meter per module, named `<app>.<module>`;
-  - bounded attribute values on metrics, and no PII in any attribute;
-  - in-memory exporters (`tracetest.SpanRecorder`, `sdk/metric`'s `ManualReader`) in unit tests.
-- `structured-logging-go`: `slog` JSON to stdout, the `otelslog` bridge so every record carries the trace and
-  span ids, `slog.Group` for request context, never a secret or a request body.
+- Settle what `otelhttp` names a span under chi v5.5 and how the route pattern gets there; As built records it.
+- The trace-id field is `trace_id`. Add the Go row to `logs-traces-setup`'s table, and check the derived-field
+  regex there already matches it.
 - The agent mirrors `observability-engineer-dotnet.md`: it owns the telemetry base (SDK, exporters, the local
   Grafana stack in `deploy/local/`), and `be-go` adds signals onto it.
 - **Not in O1:** routing (R1).
@@ -386,36 +1025,82 @@ as they are in `be-dotnet`. B1's gate passes.
 ### R1 — Every routing reference names `be-go` beside `be-dotnet`, and `be-python` as frozen
 
 **Stack:** `docs` · **Agent:** `general-purpose`
-**Deliverable:** Every row of §4 holds. §6's second grep prints nothing, and every line its first grep prints
-is a non-routing mention (a file glob, a description of what a frozen lane's project may hold) listed in R1's
-As built.
-`qa/dotnet/skills/api-project-setup/references/non-dotnet-service.md` exists and is linked from
-`api-project-setup/SKILL.md` and `qa/dotnet/agents/qa-api-dotnet.md`. B1's gate passes.
+**Deliverable:** Every R1 row of §6 holds. With M1's four files left out (`README.md`, `CLAUDE.md`,
+`CONTRIBUTING.md`, `docs/skills-catalog.md`), §8's second and third `git grep` print nothing, and every line
+the first prints is a non-routing mention listed in R1's As built. `plan-format.md` has a Go coverage row and a
+Go gate example. B1's gate passes.
 **Depends on:** O1 (every agent it routes to exists).
 **Budget:** ~125k. Drivers:
 - Floor and `CLAUDE.md` 25k.
-- This plan §4 and 019 §4's rule 6k.
-- The grep hits and their surrounding paragraphs ~35k.
-- `api-project-setup/SKILL.md` 6k.
-- One file written and ~10 edited ~20k.
-- Gate read-back 10k.
+- This plan §6 (R1), D5, D9 and 019 §4's rule 7k.
+- The `git grep` hits and their surrounding paragraphs, about 20 files ~40k.
+- `plan-format.md` §4–§5 12k.
+- About 16 files edited ~14k. Gate read-back 10k.
 - Churn ×1.2.
 
-**Gate: own tests.** B1's four commands, plus §6's two greps (as the deliverable says) and
-`python3 tools/qa-version-check.py`.
+**Gate: own tests.** B1's four scripts, plus §8's first three `git grep` lines with
+`':!README.md' ':!CLAUDE.md' ':!CONTRIBUTING.md' ':!docs/skills-catalog.md'` added to the array, and
+`python3 tools/qa-version-check.py`. G1 runs them over everything.
 
 - Edit each hit by hand. The sentence around each one changes, so a script cannot do the rewrite (019 §7).
-- `non-dotnet-service.md`: Testcontainers for .NET's generic `ContainerBuilder` over the service's image, with
-  `WithWaitStrategy` on its health endpoint and the mapped port turned into `API_BASE_URL`. For a CI host
-  without Docker, a prebuilt binary is started with `Process.Start` and polled for health. Either way the
-  service stops in `[OneTimeTearDown]`. It says nothing Go-specific beyond the image or binary: the suite is
-  black-box.
-- **Not in R1:** README, catalog and `CLAUDE.md` text other than the Backend code rules fence (M1).
+- The plan-format coverage row is D5's three commands, and the sentence beside the Swift and Rust line-floor
+  cases names Go's statement floor.
+- **Not in R1:** files under `qa/` (R2) and the Go build content in `devops/` (R3); README, catalog and the
+  rest of `CLAUDE.md` (M1).
+
+### R2 — `qa-dotnet` starts and drives a service that is not .NET
+
+**Stack:** `docs` · **Agent:** `general-purpose`
+**Deliverable:** Every R2 row of §6 holds.
+`qa/dotnet/skills/api-project-setup/references/non-dotnet-service.md` exists and is linked from
+`api-project-setup/SKILL.md`, `db-testing/testcontainers/SKILL.md` and `qa/dotnet/agents/qa-api-dotnet.md`.
+Its fixture compiles with `dotnet build` in a scratch project. B1's gate passes.
+**Depends on:** R1 (the fence in `CLAUDE.md` it cites).
+**Budget:** ~115k. Drivers:
+- Floor and `CLAUDE.md` 25k.
+- This plan §6 (R2), D2, D3, D11 6k.
+- `api-project-setup/SKILL.md`, `db-testing/testcontainers/SKILL.md`, `time-and-concurrency-testing/SKILL.md`,
+  `qa-api-dotnet.md`, `qa/dotnet/skills/standards-audit/SKILL.md` ~34k.
+- Testcontainers for .NET docs (`ContainerBuilder`, networks, wait strategies) 8k.
+- One file written and seven edited ~16k; build output 6k. Gate read-back 10k.
+- Churn ×1.2.
+
+**Gate: own tests.** B1's four scripts, `python3 tools/qa-version-check.py`, and `dotnet build` of the fixture
+in a scratch project (`-p:AspectInjector_Enabled=false` if it references Allure.NUnit).
+
+- The reference is black-box: nothing Go-specific beyond the image or binary. Package versions are the ones
+  `tools/qa-version-check.py` pins.
+- **Not in R2:** any change to how a .NET service is hosted in tests.
+
+### R3 — `devops` builds, images and pipes a Go service
+
+**Stack:** `docs` · **Agent:** `general-purpose`
+**Deliverable:** Every R3 row of §6 holds: a Go template in `devops/docker/SKILL.md` and a Go job block in each
+of `devops/github-actions/SKILL.md`, `devops/gitlab-ci/SKILL.md` and `devops/azure-pipelines/SKILL.md`. The
+Dockerfile builds a scratch copy of B2's skeleton with `docker build`, and the image runs as a non-root user.
+**Depends on:** R2 (runs after it; the pipeline's integration job is the lane R2's suite and B3's tests use).
+**Budget:** ~130k. Drivers:
+- Floor and `CLAUDE.md` 25k.
+- This plan §6 (R3), §4.6 4k.
+- The four devops skills' per-stack sections and `aws-deployment`'s stack table ~40k.
+- The official Go image, distroless, `actions/setup-go`, golangci-lint's CI docs ~12k.
+- Five files edited ~14k; build output 6k. Gate read-back 10k.
+- Churn ×1.2.
+
+**Gate: own tests.** B1's four scripts, plus `docker build` of the Go template over a scratch copy of the
+skeleton, and `docker run --rm <image> id -u` printing a non-zero uid or the image's entrypoint refusing a
+shell.
+
+- Rebuild the skeleton from `backend/go/skills/pattern-writer/SKILL.md` in the scratchpad; B2's scratch
+  module is gone.
+- Each block sits beside the `.NET` one under the same heading, in that skill's own format.
+- **Not in R3:** a Go section in the frozen-stack blocks' place: Java and Node blocks stay as they are.
 
 ### M1 — The catalog, README, CONTRIBUTING and `CLAUDE.md` describe Go and the seventh frozen plugin
 
 **Stack:** `docs` · **Agent:** `general-purpose`
 **Deliverable:**
+- `.claude-plugin/marketplace.json`: `be-go`'s description names what the plugin holds, written from the tree.
 - `README.md`:
   - lists `be-go` in the install block and the backend commands table (`/be-go`, `/be-go:audit`,
     `/be-go:observability`);
@@ -423,51 +1108,53 @@ As built.
 - `docs/skills-catalog.md` lists every `be-go` skill and agent.
 - `CLAUDE.md`:
   - "Stack defaults" names Backend as .NET or Go, and moves the Python worker line into the frozen lanes;
-  - "Version policy" has D6's Go line;
+  - "Version policy" has D6's Go line and the house stack's majors;
   - "Test runners" adds `go test` + testify;
-  - Test code rules carries D5's Go clause;
-  - the Repository map row for `backend/` reads `be-dotnet` · `be-go`, with `be-python` among the frozen, and
-    the plugin count is 27 (seven frozen);
-  - the `observability/` row names `be-go`.
+  - "Code quality rules" and "Test code rules" each gain the one Go sentence D10 and D5 state;
+  - "Backend code rules" names money in Go (`int64` minor units, `shopspring/decimal`, never a float) beside
+    the fence R1 wrote;
+  - the Repository map row for `backend/` reads `be-dotnet` · `be-go`, with `be-python` among the frozen, the
+    plugin count is 27 (seven frozen), and the `observability/` row names `be-go`.
 - `CONTRIBUTING.md` is checked, and changed only where it lists the backend lanes.
 
-**Depends on:** R1 (describes what B1–R1 built).
-**Budget:** ~130k. Drivers:
+**Depends on:** R3 (describes what B1–R3 built).
+**Budget:** ~135k. Drivers:
 - Floor and `CLAUDE.md` 25k.
-- This plan §2, §3, D1, D5, D6 6k.
+- This plan §2, §3, D1, D5, D6, D10, D13 8k.
 - `README.md` sections ~25k.
 - `docs/skills-catalog.md` backend and observability sections ~12k.
-- `CONTRIBUTING.md` 4k.
-- Edits ~20k.
-- Gate read-back 10k.
+- `CONTRIBUTING.md` 4k. The `be-go` skills' frontmatter and first paragraphs ~8k.
+- Edits ~20k. Gate read-back 10k.
 - Churn ×1.2.
 
-**Gate: own tests.** B1's four commands, plus §6's manifest script.
+**Gate: own tests.** B1's four scripts, plus §8's manifest script.
 
 - The "Frozen lanes" section keeps 019's switch steps. `be-python` gets one row.
+- Every version written into `CLAUDE.md` is one a B or O task cited in its As built, not a new lookup.
 - **Not in M1:** new skill content. A gap found here is a G1 Status follow-up.
 
 ### G1 — The whole sweep, and filing the plan
 
 **Stack:** `docs` · **Agent:** `general-purpose`
-**Deliverable:** Every command in §6 passes on the merged tree, and the plan is filed.
+**Deliverable:** Every command in §8 passes on the merged tree, and the plan is filed.
 **Depends on:** M1.
-**Budget:** ~90k. Drivers:
+**Budget:** ~95k. Drivers:
 - Floor and `CLAUDE.md` 25k.
-- This plan §6 and the As built notes 10k.
+- This plan §8 and the As built notes 14k.
 - The sweep output ~25k.
 - Fixes ~15k.
 - The merge ~5k.
 - Churn ×1.2.
 
 **Gate (this is the last runnable task, so it runs the whole set once more across the plan, in order):**
-the commands in §6.
+the commands in §8.
 
-- Run §6 once. Fix each failure at the narrowest file, rerun only what failed, then run §6 once more.
+- Run §8 once. Fix each failure at the narrowest file, rerun only what failed, then run §8 once more.
 - Merge `master` into the plan's branch (close-out step 6) when the plan ran on one.
-- **Status, when filing.** Name as unverified that no session has loaded `be-go` or run `/be-go:rules`. The
-  user restarts, types `/be-go`, and installs it in the first Go project.
-- **Not in G1:** new content. A finding outside §6 goes into Status as a follow-up.
+- **Status, when filing.** Name as unverified: that no session has loaded `be-go` or run `/be-go:rules`, that
+  no service has been built from the skills, and every row of §3's "not verified" table that a task could not
+  settle. The user restarts, types `/be-go`, and installs it in the first Go project.
+- **Not in G1:** new content. A finding outside §8 goes into Status as a follow-up.
 
 ## Close-out — every task
 
@@ -505,240 +1192,531 @@ block and the line that says which have landed.
 ## Prompts — one per task
 
 Run them in order, one session each. Each block is complete on its own. Every gate runs locally, in the
-session that runs the task.
+session that runs the task; the Docker runs are local containers.
 
-- B1, B2, B3, O1, R1, M1 and G1 run one after another. Each edits `.claude-plugin/marketplace.json` or files
-  the next one reads, so none runs beside another.
+- All fourteen run one after another. B1–O1 each edit `.claude-plugin/marketplace.json`, and R1–G1 each read
+  what the one before wrote, so none runs beside another.
 - No prompt edits a file inside a frozen plugin's folder (`backend/python/` included), switches a project over,
   or pushes.
 
 | # | Stack | Agent | Depends on | Runs beside | Budget |
 |---|---|---|---|---|---|
-| B1 | `docs` | `general-purpose` | none | — | ~145k |
+| B1 | `docs` | `general-purpose` | none | — | ~135k |
 | B2 | `docs` | `general-purpose` | B1 | — | ~140k |
-| B3 | `docs` | `general-purpose` | B2 | — | ~150k |
-| O1 | `docs` | `general-purpose` | B3 | — | ~125k |
+| B3 | `docs` | `general-purpose` | B2 | — | ~140k |
+| B4 | `docs` | `general-purpose` | B3 | — | ~135k |
+| B5 | `docs` | `general-purpose` | B4 | — | ~125k |
+| B6 | `docs` | `general-purpose` | B5 | — | ~145k |
+| B7 | `docs` | `general-purpose` | B6 | — | ~150k |
+| B8 | `docs` | `general-purpose` | B7 | — | ~110k |
+| O1 | `docs` | `general-purpose` | B8 | — | ~135k |
 | R1 | `docs` | `general-purpose` | O1 | — | ~125k |
-| M1 | `docs` | `general-purpose` | R1 | — | ~130k |
-| G1 | `docs` | `general-purpose` | M1 | — | ~90k |
+| R2 | `docs` | `general-purpose` | R1 | — | ~115k |
+| R3 | `docs` | `general-purpose` | R2 | — | ~130k |
+| M1 | `docs` | `general-purpose` | R3 | — | ~135k |
+| G1 | `docs` | `general-purpose` | M1 | — | ~95k |
 | — | restart, type `/be-go`, then install it in the first Go project | **the user** | G1 | — | — |
 
 No task has landed; every prompt below is live.
 
-### B1 — `be-go` loads: agent, command, pattern skills, reviewer; `be-python` frozen (general-purpose, docs)
+---
+
+### B1 — `be-go` loads: agent, command, `patterns`; `be-python` frozen (general-purpose, docs)
 
 ````
 Depends on: none
 Agent: general-purpose · Stack: docs
 
-Task B1 of docs/plans/020-be-go-lane.md: register the be-go plugin with its orchestrator agent, its
-command and its pattern and review skills, freeze be-python, and teach the name check the -go suffix.
+Task B1 of docs/plans/020-be-go-lane.md: register the be-go plugin with its orchestrator agent, its command
+and its design skill, freeze be-python, and teach the name check the -go suffix.
 
 Deliverable: the manifest has 27 plugins. be-go is registered with backend/go/agents/be-go.md,
-backend/go/commands/be-go.md and the skills backend/go/skills/{pattern-guide,pattern-writer,code-review}
-plus backend/_shared/{pattern-guide,code-review}, and depends on engineering. be-python's description starts
-with `Frozen (2026-12-17): no new projects. Kept until no project enables it; see README "Frozen lanes". `.
+backend/go/commands/be-go.md and the skills backend/go/skills/pattern-guide (name: patterns) plus
+backend/_shared/{pattern-guide,code-review}, and depends on engineering. be-python's description starts with
+`Frozen (2026-12-17): no new projects. Kept until no project enables it; see README "Frozen lanes". `.
 tools/plugin-surface-check.py bans -go and prints OK.
 
 Read, in this order:
-1. CLAUDE.md ("Backend code rules", "Test code rules", "Version policy").
-2. The plan: §2, §3, §5, D1, D2, D4, D6, D7, task B1, and "Close-out — every task".
-3. backend/dotnet/agents/be-dotnet.md and backend/dotnet/commands/be-dotnet.md: the skeleton to follow.
-4. backend/dotnet/skills/pattern-guide, pattern-writer and code-review (SKILL.md each): the shape, not the
-   content.
-5. backend/rust/agents/be-rust.md: how a non-.NET agent states its boundaries.
-6. engineering/writing-for-agents (SKILL.md): the authoring standard skill-lint enforces.
-7. go.dev/doc/devel/release: the two supported Go releases (D6). Cite the page.
-8. The be-dotnet entry in .claude-plugin/marketplace.json, and tools/plugin-surface-check.py lines 30–60.
+1. CLAUDE.md ("Simplicity", "Code quality rules", "Backend code rules", "Version policy").
+2. The plan: §2, §3, §4.1, §7, D4, D6, D8, D12, task B1, and "Close-out — every task".
+3. backend/dotnet/agents/be-dotnet.md, backend/rust/agents/be-rust.md, backend/dotnet/commands/be-dotnet.md
+   and .skill-template/agent.md: the agent's skeleton. be-rust.md shows a lane that is not .NET filling it.
+4. backend/rust/skills/pattern-guide/SKILL.md: the shape of a design skill written for its own language.
+   Do not read the .NET pattern-guide as a content source: Go has no MediatR, Specification or DI lifetimes.
+5. engineering/writing-for-agents (SKILL.md): the authoring standard skill-lint enforces.
+6. go.dev/doc/devel/release, go.dev/doc/modules/layout, go.dev/doc/go1.26, go.dev/doc/go1.27, and Effective
+   Go's sections on interfaces, errors and embedding. Cite each page you take a fact from.
+7. The be-dotnet entry in .claude-plugin/marketplace.json, and tools/plugin-surface-check.py lines 30–60 and
+   120–160 (checks 4 and 7).
 
 Build:
 - First, record the baseline: `python3 tools/skill-lint.py | tail -1` and
   `python3 tools/token-audit.py --violations-only | tail -2`, for As built.
-- backend/go/agents/be-go.md: be-dotnet.md's skeleton in Go. Run-start: read .claude/rules/be-go/,
-  orientation cache on docs/agent-context/be-go.md (go.mod, go.sum or .golangci.yml changing invalidates the
-  version lane), then confirm `go build ./...`, `go vet ./...` and `golangci-lint run` are green. Four steps
-  (Decide, Build, Unit test, Review), each with the Go "Done when" line. Boundaries: qa-api-dotnet for API and
-  e2e tests (D2), be-dotnet as the peer backend, data-architect for schema design, observability-engineer-go
-  for the telemetry base. model: inherit; the same tools as be-dotnet.
-- backend/go/commands/be-go.md: be-dotnet's command, pointed at be-go.md.
-- backend/go/skills/pattern-guide, pattern-writer and code-review: §3's stack. pattern-writer covers the
-  composition root in cmd/<app>/main.go, chi middleware, one RFC 9457 error mapper, and JWT/OIDC validation
-  middleware (D7). code-review covers ignored errors, leaked goroutines, context misuse, nil-map writes, races
-  (go test -race), loop-variable capture when go.mod predates 1.22, SQL built from strings, secrets in logs.
+- backend/go/agents/be-go.md: be-dotnet.md's skeleton with Go in every cell, as task B1's "The agent" bullet
+  lists it: the rules folder, the orientation cache and what invalidates it, the six green-on-arrival
+  commands, the four steps with their conditional loads (patterns-apply; persistence; concurrency; money;
+  unit-testing; conventions-review; performance), the Go failure classes for Fix mode, the boundaries
+  (qa-api-dotnet, be-dotnet, data-architect, observability-engineer-go, devops-engineer) and the report line.
+  model: inherit; the same tools as be-dotnet.
+- backend/go/commands/be-go.md: be-dotnet's command, pointed at be-go.md, disable-model-invocation: true.
+- backend/go/skills/pattern-guide/SKILL.md, name: patterns, disable-model-invocation: true: every bullet of
+  §4.1, each design choice with its earn-it criterion, the pitfalls as a table, the version table last.
+- Compile the pitfall and error-handling snippets you show (§7's Docker command) and keep only what compiles.
 - The manifest, through a scratchpad Python script (never in the repo): be-go after be-dotnet (keywords go,
-  golang, backend, design-patterns; category development; dependencies ["engineering"]; the agent, command
-  and five skills above); D1's marker prepended to be-python's description; nothing else changed. Diff it.
+  golang, backend, chi, pgx, sqlc; category development; dependencies ["engineering"]; a two-sentence
+  description; the agent, the command and the three skills above); D1's marker prepended to be-python's
+  description; nothing else changed. Diff it.
 - tools/plugin-surface-check.py:41: add "-go" to BANNED_SUFFIXES. Nothing else.
 
 Traps:
-- Check 4 bans a stack suffix on a skill name. Read how observability/opentelemetry-dotnet/SKILL.md's name:
-  passes before you name anything Go, and follow it.
-- Every library version you write is read from pkg.go.dev or the project's release notes in this session,
-  and cited. Never from memory.
-- Write Go, not translated C#. The .NET files give the shape: sections, tables, done-when lines.
+- Write Go, not translated C#. The .NET and Rust files give the shape: sections, tables, done-when lines.
+- Check 4 bans a stack suffix on a skill name, and check 7 wants disable-model-invocation: true on every
+  skill but `rules`. The names are fixed in §3's table.
+- The agent names skills that B2–B8 and O1 write. That is expected (§8, halfway stops); do not create
+  placeholders for them.
+- Every version and API you write is read from its primary page in this session, and cited. §3's table is a
+  starting point, not a source.
+- This Mac's grep is ugrep and misses lines: search with git grep. It has Docker and no Go toolchain.
 - Do not touch backend/python/ or any frozen plugin's folder.
 
-Not in B1: database-code and unit-testing (B2), rules and audit (B3), telemetry (O1), routing (R1),
-README and CLAUDE.md (M1).
+Not in B1: every other skill (B2–B8), telemetry (O1), routing (R1), README and CLAUDE.md (M1).
 
 Gate (local):
   python3 tools/plugin-surface-check.py
   python3 tools/skill-lint.py | tail -1
   python3 tools/token-audit.py --violations-only | tail -2
   python3 -m pytest tools/test_skill_lint.py -q
+  docker run --rm -v "$S":/w -w /w golang:1.27 sh -c 'go vet ./... && go test -race ./...'   ($S: your scratch module)
 
-Commit: `feat(be-go): the be-go plugin, its agent and pattern skills; be-python frozen (020 B1)`.
+Commit: `feat(be-go): the be-go plugin, its agent and design skill; be-python frozen (020 B1)`.
 Close out per the plan's "Close-out — every task" before you stop.
 ````
 
-### B2 — `be-go` persists and tests: `database-code` and `unit-testing` (general-purpose, docs)
+### B2 — `patterns-apply`: a Go service skeleton that compiles (general-purpose, docs)
 
 ````
 Depends on: B1
 Agent: general-purpose · Stack: docs
 
-Task B2 of docs/plans/020-be-go-lane.md: write be-go's persistence and unit-testing skills.
+Task B2 of docs/plans/020-be-go-lane.md: write be-go's scaffolding skill, and prove its skeleton compiles.
 
-Deliverable: backend/go/skills/database-code/SKILL.md and backend/go/skills/unit-testing/SKILL.md, the
-latter with references/{coverage-measure,seam-examples,risk-hotspots}.md, are registered in be-go. The B1 gate
-passes.
+Deliverable: backend/go/skills/pattern-writer/SKILL.md (name: patterns-apply) holds §4.2, with a
+`## Module boundaries` section, and is registered in be-go. The skeleton it shows (main, a generated strict
+server with its 501 stub, the error mapper, one outbound client) compiles and its tests pass in Docker.
 
 Read, in this order:
-1. CLAUDE.md ("Backend code rules", "Test code rules").
-2. The plan: §3, §5, D3, D4, D5, task B2, B1's As built, and "Close-out — every task".
-3. backend/dotnet/skills/database-code/SKILL.md, backend/dotnet/skills/unit-testing/SKILL.md and its
-   references/: the shape.
-4. backend/go/agents/be-go.md (B1): what step 2 and step 3 promise these skills hold.
-5. The docs for the pinned versions of pgx v5, sqlc, goose v3 and testcontainers-go (pkg.go.dev and their
-   project sites), and the Go release notes that made testing/synctest stable. Cite each.
+1. CLAUDE.md ("Simplicity", "Backend code rules", "Planning": the test-first paragraph).
+2. The plan: §3, §4.2, §7, D4, D7, D14, task B2, B1's As built, and "Close-out — every task".
+3. backend/go/agents/be-go.md and backend/go/skills/pattern-guide/SKILL.md (B1): what this skill must agree
+   with.
+4. backend/rust/skills/pattern-writer/SKILL.md and backend/dotnet/skills/pattern-writer/SKILL.md: the shape
+   (inputs needed, generation steps, rules, outputs, validation). Not the content.
+5. qa/_shared/test-first/SKILL.md lines 45–70: what a stub must answer.
+6. product/skills/solution-blueprint/references/architecture-style.md lines 10–30: what "Module boundaries"
+   is cited for.
+7. The oapi-codegen v2 README (strict server, the config file, `go tool`), chi v5, net/http (Server, Client,
+   MaxBytesReader), auth0/go-jwt-middleware v3 and its quickstart, golang.org/x/oauth2/clientcredentials.
+   Cite each.
 
 Build:
-- database-code: the pgxpool setup (one pool, ConnConfig hooks, statement timeout); sqlc (sqlc.yaml reading
-  the migrations directory as the schema, one package per module, emit_interface); goose (embedded SQL
-  migrations run by an operator verb or a one-shot container, never at app start); the transaction helper
-  InTx(ctx, func(q *Queries) error), committing on nil and rolling back on error or panic; optimistic
-  concurrency with a version column; keyset pagination; COPY and UNNEST bulk work; pgx.Batch against N+1;
-  per-request session settings (set_config on acquire, reset on release); D3's //go:build integration tests on
-  testcontainers-go (one container per package run in TestMain, a fresh schema per test).
-- unit-testing: testing + testify (require for preconditions, assert otherwise), table tests, t.Parallel(),
-  testing/synctest for anything that waits or reads time, hand fakes before go.uber.org/mock,
-  httptest.NewRecorder for handlers, the fence (no container, no listener, no real database outside the
-  integration tag), go test -race, and D5's floor with how to measure it over a file set.
-- Register both skills in be-go through a scratchpad script; diff the manifest.
+- A scratch module: api/openapi.yaml with two operations, the oapi-codegen config (models, chi-server,
+  strict-server), cmd/app/main.go with run(ctx, getenv, stdout), the stub server, the error mapper, one
+  outbound client, and tests that prove a stubbed operation answers 501 application/problem+json with the
+  not-implemented slug and that an unmapped error is a 500 with no detail. Run it with §7's Docker command.
+- The skill: every bullet of §4.2, with the code taken from the scratch module after it is green.
+- Record in As built: how a strict handler's error reaches the mapper, the retry choice (cenkalti/backoff/v5,
+  failsafe-go or a bounded loop) with why, and whether encoding/json/v2 imports without GOEXPERIMENT on 1.27.
+- Register the skill in be-go through a scratchpad script; diff the manifest.
 
 Traps:
-- The .NET skill injects FakeTimeProvider. Go's answer is testing/synctest; inject a clock only where a
-  bubble cannot reach. State the Go version synctest needs and what an older go line does instead.
-- D5 is block coverage, not branch coverage. Say so where the floor is stated.
-- An in-memory stand-in for Postgres is never offered, as in every lane.
+- `## Module boundaries` is a heading another plugin cites. In Go the compiler enforces it through
+  internal/<module>/internal/, and depguard states the rest: write no architecture test.
+- http.DefaultClient and http.Get have no timeout. The skill never shows them.
+- Shutdown uses a fresh timeout context. The one signal.NotifyContext cancelled is already done.
+- No DI container, no validator library, no problem-details library: §3's table says what does that work.
 
-Not in B2: the rule files (B3).
+Not in B2: queries and transactions (B3), test doctrine (B4), goroutine patterns beyond shutdown order (B5).
 
-Gate (local): B1's four commands.
+Gate (local): B1's four scripts (plugin-surface-check, skill-lint | tail -1, token-audit --violations-only |
+tail -2, pytest tools/test_skill_lint.py -q), plus
+  docker run --rm -v "$S":/w -w /w golang:1.27 sh -c 'go vet ./... && go test -race -shuffle=on ./...'
 
-Commit: `feat(be-go): database-code and unit-testing (020 B2)`.
+Commit: `feat(be-go): patterns-apply, a contract-first service skeleton (020 B2)`.
 Close out per the plan's "Close-out — every task" before you stop.
 ````
 
-### B3 — `/be-go:rules` installs eight rule files, and `/be-go:audit` sweeps them (general-purpose, docs)
+### B3 — `persistence`: pgx, sqlc, goose, and the integration lane (general-purpose, docs)
 
 ````
 Depends on: B2
 Agent: general-purpose · Stack: docs
 
-Task B3 of docs/plans/020-be-go-lane.md: write be-go's rules skill and its eight rule files, the
-standards-audit skill and the /be-go:audit command.
+Task B3 of docs/plans/020-be-go-lane.md: write be-go's persistence skill, and prove its code against Postgres.
 
-Deliverable: backend/go/skills/rules/SKILL.md and §3's eight rule files exist, as do
-backend/go/skills/standards-audit/SKILL.md, its references/conformance-checklist.md, and
-backend/go/commands/audit.md. The rules and standards-audit skills and the audit command are registered in
-be-go. B1's gate passes.
+Deliverable: backend/go/skills/database-code/SKILL.md (name: persistence) holds §4.3 and is registered in
+be-go. Its InTx helper, its transaction-local setting, its error mapping and one integration test run green
+against postgres:18 in Docker.
 
 Read, in this order:
-1. CLAUDE.md.
-2. The plan: §3 (the rule-file table and the house stack), D3, D4, D5, task B3, the As built notes of B1 and
-   B2, and "Close-out — every task".
-3. backend/dotnet/skills/rules/ (SKILL.md and all eight rule files), backend/dotnet/skills/standards-audit/
-   with its checklist, and backend/dotnet/commands/audit.md: the shape.
-4. backend/go/skills/ (B1, B2): the rule files restate what those skills teach, as rules.
-5. golangci-lint v2's configuration reference and linter list for the pinned version. Cite it.
+1. CLAUDE.md ("Backend code rules").
+2. The plan: §3, §4.3, §7, D3, D4, D16, task B3, the As built notes of B1 and B2, and "Close-out — every
+   task".
+3. backend/go/skills/pattern-writer/SKILL.md (B2): the composition root the pool and stores plug into.
+4. backend/rust/skills/database-code/SKILL.md and backend/dotnet/skills/database-code/SKILL.md: the shape.
+5. pgx v5 (pgxpool.Config hooks, BeginTxFunc, Batch, CopyFrom, CollectRows, pgconn.PgError), sqlc (config
+   reference, the DDL howto for goose, overrides), goose v3 (NewProvider), the testcontainers-go postgres
+   module. Cite each.
 
 Build:
-- rules/SKILL.md: backend/dotnet/skills/rules/SKILL.md step for step. Step 5 finds the Go code with:
-  `git ls-files -- '*go.mod'`; `git grep -l 'func main()' -- '*.go'`;
-  `git grep -l -e 'pgxpool' -e 'sqlc' -- '*.go' '*.yaml'` plus every migrations/ folder; `*_test.go` files
-  without the integration tag; `git grep -l -e 'errgroup' -e 'time.NewTicker' -- '*.go'`;
-  `git ls-files -- '*.golangci.y*ml'`.
-- The eight rule files of §3, each with paths: frontmatter, its default globs, and what it holds.
-- go-lint.md: the "Enforced by the build" table, and a fenced .golangci.yml (version: "2") a project copies.
-- go-tests.md: D3 and D5 as rules, word for word with the decisions.
-- standards-audit + references/conformance-checklist.md + commands/audit.md: be-dotnet's audit, one checklist
-  row per rule.
-- Register through a scratchpad script; diff the manifest.
+- A scratch module with two goose migrations, three queries, `sqlc generate` run from the sqlc/sqlc:1.31.1
+  image, a store with InTx over pgx.BeginTxFunc, set_config(..., true) inside it, ErrNoRows and 23505 mapped
+  to module errors, a version-column update, and //go:build integration tests of each. Run them against
+  postgres:18 on a Docker network (§7).
+- The skill: every bullet of §4.3, with the code taken from the scratch module after it is green.
+- Record in As built how statement_timeout is set.
+- Register the skill in be-go through a scratchpad script; diff the manifest.
 
 Traps:
-- A rule file's paths: must never widen go.md to every *.go in a repo where generated code lives
-  (*.gen.go, sqlc output): go-contracts.md owns those.
-- A row in go-lint.md that names a linter must name one that exists in the pinned golangci-lint v2.
+- A session-level SET on acquire with a reset on release is the form to warn against, not to teach (D16).
+- BeforeAcquire is deprecated: PrepareConn. No emit_interface. No ORM, and no in-memory stand-in for Postgres.
+- sqlc reads goose files in lexicographic order: zero-pad the versions.
+- testcontainers snapshots drop the connected database: the container's database is never `postgres`.
+- In the scratch run, plain Docker containers are enough; the skill still teaches testcontainers-go.
 
-Not in B3: telemetry rules (they stay in the observability skills, O1).
+Not in B3: money columns and decimal overrides (B6), the unit-test doctrine (B4).
 
-Gate (local):
-  B1's four commands
-  for f in backend/go/skills/rules/*.md; do head -12 "$f"; done | grep -c '^paths:'    (prints 8)
+Gate (local): B1's four scripts, plus the scratch module's
+  go test -race -tags integration ./...      (in golang:1.27, beside postgres:18)
 
-Commit: `feat(be-go): rules, standards audit and /be-go:audit (020 B3)`.
+Commit: `feat(be-go): persistence on pgx, sqlc and goose, with the integration lane (020 B3)`.
 Close out per the plan's "Close-out — every task" before you stop.
 ````
 
-### O1 — Go telemetry: `observability-engineer-go`, `opentelemetry-go`, `structured-logging-go` (general-purpose, docs)
+### B4 — `unit-testing`: the house test rules in Go's form (general-purpose, docs)
 
 ````
 Depends on: B3
+Agent: general-purpose · Stack: docs
+
+Task B4 of docs/plans/020-be-go-lane.md: write be-go's unit-testing skill and its three references.
+
+Deliverable: backend/go/skills/unit-testing/SKILL.md with references/{coverage-measure,seam-examples,
+risk-hotspots}.md holds §4.4, D5, D9 and D10 and is registered in be-go. Every example test compiles and
+passes with -race -shuffle=on in Docker, and D5's three commands print a `total:` line for a file subset.
+
+Read, in this order:
+1. CLAUDE.md ("Test code rules", whole; "Backend code rules").
+2. The plan: §4.4, §7, D3, D5, D9, D10, D11, task B4, the As built notes so far, and "Close-out — every
+   task".
+3. backend/dotnet/skills/unit-testing/SKILL.md with references/{coverage-measure,seam-examples,
+   risk-hotspots}.md, and backend/rust/skills/unit-testing/SKILL.md: the shape, including the
+   `## Coverage floor` heading plan-format.md expects.
+4. backend/go/skills/database-code/SKILL.md (B3): the integration lane the fence refers to.
+5. The testing, testing/synctest and net/http/httptest package docs, go.dev/doc/build-cover, testify, rapid
+   and goleak. Cite each.
+
+Build:
+- A scratch module with one example of each thing the skill teaches: a table test with separate success and
+  failure tables, a handler test through the router, an outbound client against httptest, a synctest bubble
+  over a retry with backoff, a hand fake, a builder, a golden file, a rapid property, a fuzz target. Run it
+  with -race -shuffle=on, then run D5's three commands over two of its files.
+- The skill and its references: every bullet of §4.4, D5 and D9 as tables, with the code from the scratch
+  module after it is green.
+- Look for a maintained Go mutation-testing tool (last release, open issues, Go versions). Teach it with its
+  command if one is; say in one sentence that none is if not. As built names what you checked.
+- Register the skill in be-go through a scratchpad script; diff the manifest.
+
+Traps:
+- The `for … t.Run` loop over a table is the only loop in a test, and the function inside has no `if` and no
+  wantErr flag: that is why the stack has testify (D10).
+- Tests live in package foo_test. No export_test.go, no testutil or helpers package.
+- D5 is statement coverage, without -coverpkg=./... and without the integration tag. Say so where the floor
+  is stated.
+- A mutex, network I/O and a syscall do not block durably in a synctest bubble. State the go line each
+  synctest and httptest feature needs, and what an older line does instead.
+- assert.Equal on time.Time or decimal.Decimal compares representation.
+
+Not in B4: money examples beyond the matrix row (B6), the rule files (B7).
+
+Gate (local): B1's four scripts, plus the scratch module's
+  go test -race -shuffle=on -count=1 ./...
+  D5's three commands, printing a `total:` line
+
+Commit: `feat(be-go): unit-testing, the house test rules in Go's form (020 B4)`.
+Close out per the plan's "Close-out — every task" before you stop.
+````
+
+### B5 — `concurrency` and `performance` (general-purpose, docs)
+
+````
+Depends on: B4
+Agent: general-purpose · Stack: docs
+
+Task B5 of docs/plans/020-be-go-lane.md: write be-go's concurrency and performance skills.
+
+Deliverable: backend/go/skills/concurrency/SKILL.md holds §4.5 and backend/go/skills/performance/SKILL.md
+holds §4.6; both are registered in be-go. The shutdown sequence, the job loop and one benchmark compile and
+run in Docker; the shutdown and job tests pass in a synctest bubble.
+
+Read, in this order:
+1. CLAUDE.md ("Code quality rules", "Backend code rules").
+2. The plan: §4.5, §4.6, §7, D8, D11, task B5, the As built notes so far, and "Close-out — every task".
+3. backend/rust/skills/async-concurrency/SKILL.md and backend/rust/skills/performance/SKILL.md: the shape of
+   these two skills in another lane. The content is Go's.
+4. backend/go/skills/pattern-writer/SKILL.md (shutdown order) and unit-testing/SKILL.md (synctest).
+5. The context, sync, golang.org/x/sync/errgroup and runtime/pprof docs, go.dev/doc/diagnostics,
+   go.dev/doc/gc-guide, go.dev/doc/pgo, and the 1.25–1.27 release notes on GOMAXPROCS, the collector and the
+   goroutineleak profile. Cite each.
+
+Build:
+- A scratch module: an errgroup-owned server and worker with ordered shutdown, a ticker job with jitter, a
+  clamped interval and an advisory-lock guard behind an interface, synctest tests of both, and one benchmark
+  with b.Loop and -benchmem. Run it with §7's Docker command plus `go test -bench . -benchmem -run '^$'`.
+- concurrency: every bullet of §4.5. performance: every bullet of §4.6. Code from the scratch module.
+- Both skills: name each, set disable-model-invocation: true, register through a scratchpad script, diff.
+
+Traps:
+- A data race is a blocker and -race is the gate; say so once, in Rules.
+- context is never stored in a struct, and context.WithoutCancel needs a named owner for the work.
+- net/http/pprof goes on an internal listener only.
+- performance's exit is a before and after number, not a diff.
+
+Not in B5: telemetry and profiling backends (O1), load tests (qa-performance-dotnet).
+
+Gate (local): B1's four scripts, plus the scratch module's
+  go vet ./... && go test -race -shuffle=on ./... && go test -bench . -benchmem -run '^$' ./...
+
+Commit: `feat(be-go): concurrency and performance (020 B5)`.
+Close out per the plan's "Close-out — every task" before you stop.
+````
+
+### B6 — `money`: the skill, the type and its tests (general-purpose, docs)
+
+````
+Depends on: B5
+Agent: general-purpose · Stack: docs
+
+Task B6 of docs/plans/020-be-go-lane.md: write be-go's money skill, with a Money type and tests that prove it.
+
+Deliverable: backend/go/skills/money/SKILL.md with references/money-type.md (the Money type and its table,
+property and fuzz tests) and references/decimal-postgres.md (columns, sqlc.yaml overrides, the SUM cast, the
+wire shapes) holds §5 and is registered in be-go. In Docker: the type's tests pass with -race, its statement
+coverage is ≥ 90%, and a NUMERIC value and a BIGINT total round-trip through pgx and sqlc against postgres:18
+without a float.
+
+Read, in this order:
+1. CLAUDE.md ("Test code rules": the expected-value-is-a-literal rule; "Code quality rules").
+2. The plan: §5, §7, D13, task B6, the As built notes of B3 and B4, and "Close-out — every task".
+3. backend/go/skills/database-code/SKILL.md (B3) and backend/go/skills/unit-testing/SKILL.md (B4): the sqlc
+   setup you extend and the test form you follow.
+4. backend/dotnet/skills/rules/dotnet.md line 44 and backend/rust/skills/rules/rust.md lines 26–27: the one
+   line each other lane gives money, for parity of the wire and column shapes.
+5. pkg.go.dev for github.com/shopspring/decimal (the constructors, Div/DivRound/QuoRem, the Round* methods,
+   the package variables), golang.org/x/text/currency (ParseISO, Kind.Rounding), math/bits, math/big (1.27's
+   Divide); go.dev/ref/spec "Integer overflow" and "Arithmetic operators"; pgx's pgtype numeric; sqlc's
+   overrides howto; oapi-codegen's extensions doc (x-go-type); the Postgres aggregate-functions page. Cite
+   each.
+
+Build:
+- A scratch module with internal/money: Money (unexported int64 minor units and Currency), New, Parse,
+  String, Add, Sub, MulInt (checked), Allocate, Split, Cmp, the conversion to and from decimal.Decimal with a
+  named rounding mode, JSON marshalling. Tests: table tests on stated figures (a fee tier, a three-way split
+  of 100 minor units, a JPY amount, a negative refund, an overflow, a currency mismatch), a rapid property
+  that any allocation sums to the whole, a fuzz target on Parse. Run with -race; measure coverage with D5's
+  commands; it is ≥ 90%.
+- In the same module, against postgres:18: a table with BIGINT minor units, CHAR(3) currency and a
+  NUMERIC(18,6) rate; sqlc.yaml with the two numeric overrides; a SUM query with and without the cast; an
+  integration test that writes and reads each.
+- The skill: §5's table and thirteen rules, each with its trap in one line and a pointer into a reference.
+  The references carry the code, taken from the scratch module after it is green.
+- Record in As built: whether pgx reads NUMERIC into decimal.Decimal with no codec module, what sqlc
+  generates for SUM(bigint) with and without the cast, and what big.Int.Divide offers on 1.27.
+- Register the skill in be-go through a scratchpad script; diff the manifest.
+
+Traps:
+- An expected value in a test is a literal from the worked example. The tests never recompute a fee, a split
+  or a rounding with their own formula.
+- shopspring: Round is half away from zero, RoundBank is half to even, RoundHalfUp does not exist; Div reads
+  a mutable global; division by zero panics; == on two Decimals is wrong.
+- sqlc needs two overrides for numeric, nullable and not. oapi-codegen turns `type: number` into float32.
+- The scale comes from x/text/currency, never a hard-coded 100.
+- If pgx cannot read NUMERIC into decimal.Decimal without a codec, that is a D<n> with what does work, and
+  you rewrite §5 rule 11 and B7's prompt before you stop. jackc/pgx-shopspring-decimal is not the answer
+  unless nothing else works: it has no release since 2022 and accepts floats.
+
+Not in B6: go-money.md and the lint rows (B7), the audit rows (B8), money in telemetry (O1).
+
+Gate (local): B1's four scripts, plus the scratch module's
+  go test -race -shuffle=on ./...                              (the type)
+  D5's three commands over internal/money                      (≥ 90.0%)
+  go test -race -tags integration ./...                        (beside postgres:18)
+
+Commit: `feat(be-go): money: minor units, decimals, Postgres and the wire (020 B6)`.
+Close out per the plan's "Close-out — every task" before you stop.
+````
+
+### B7 — `/be-go:rules` installs nine rule files, and the reviewer reads them (general-purpose, docs)
+
+````
+Depends on: B6
+Agent: general-purpose · Stack: docs
+
+Task B7 of docs/plans/020-be-go-lane.md: write be-go's rules skill, its nine rule files and its reviewer.
+
+Deliverable: backend/go/skills/rules/SKILL.md and §3's nine rule files exist;
+backend/go/skills/code-review/SKILL.md (name: conventions-review) reads them as its checklist; both skills are
+registered in be-go. The .golangci.yml in go-lint.md passes `golangci-lint config verify` and runs in Docker.
+
+Read, in this order:
+1. CLAUDE.md, whole.
+2. The plan: §3 (the rule-file table), §4.8, §5, D3, D5, D9, D10, D12, task B7, the As built notes of B1–B6,
+   and "Close-out — every task".
+3. backend/dotnet/skills/rules/ (SKILL.md and all eight rule files) and
+   backend/dotnet/skills/code-review/SKILL.md: the shape (frontmatter, the version comment, one rule per
+   bullet with its severity, the procedure steps).
+4. The "Rules" section of each backend/go/skills/*/SKILL.md (B1–B6): the rule files restate them, as rules.
+5. golangci-lint v2's configuration reference and the settings of every linter §4.8 names, for the pinned
+   version. Cite it.
+
+Build:
+- rules/SKILL.md: backend/dotnet/skills/rules/SKILL.md step for step. Its second paragraph says why go.md
+  matches every .go file (D12). Step 5 finds the Go code with: `git ls-files -- '*go.mod'`;
+  `git grep -l 'func main()' -- '*.go'`; `git grep -l -e 'chi\.' -e 'http.Handler' -- '*.go'`;
+  `git ls-files -- '*sqlc.yaml' '*/migrations/*.sql'` and `git grep -l 'pgxpool' -- '*.go'`;
+  `git grep -l -e 'errgroup' -e 'time.NewTicker' -- '*.go'`;
+  `git grep -l -e 'shopspring/decimal' -e '/internal/money' -- '*.go'`; `git ls-files -- '*.golangci.y*ml'`.
+  Step 8 reads the project's .golangci.yml against go-lint.md's table.
+- The nine rule files of §3, each with paths: frontmatter, its default globs, and what the table says it
+  holds, one rule per bullet with a severity.
+- go-lint.md: §4.8 as "Enforced by the build", then a fenced .golangci.yml (version: "2", linters and the
+  separate formatters section, run.build-tags: [integration]). Verify it:
+  docker run --rm -v "$S":/w -w /w golangci/golangci-lint:v2.16.0 sh -c 'golangci-lint config verify && golangci-lint run ./...'
+  over a scratch module that holds one violation per forbidigo ban, and see each one reported.
+- go-tests.md: D3, D5, D9 and D10 as rules, word for word with the decisions. go-money.md: §5's thirteen
+  rules with severities; float money is a blocker.
+- code-review/SKILL.md: "the checklist is the rule file", the project's copies first; the walk order for Go:
+  error handling, goroutine ownership and context, authorization and row ownership, money, persistence, the
+  rest; the house findings table.
+- Register both skills through a scratchpad script; diff the manifest.
+
+Traps:
+- In golangci-lint v2, gofumpt and goimports are formatters, enabled under formatters: and run by
+  `golangci-lint fmt`. They are not linter rows.
+- A linter goes into the table only if the pinned version has it. sqlclosecheck and rowserrcheck go in only
+  if their docs say they see pgx v5 rows.
+- No rule narrows go.md away from generated code: the rule a generated file meets is "never edited by hand".
+- conventions-review adds no check of its own. A check that is missing is a missing rule: add it to the rule
+  file.
+
+Not in B7: telemetry rules (they stay in the observability skills, O1), the audit (B8).
+
+Gate (local): B1's four scripts, plus
+  for f in backend/go/skills/rules/go*.md; do head -12 "$f"; done | grep -c '^paths:'    (prints 9)
+  the golangci-lint Docker command above                                                  (config valid; each ban fires)
+
+Commit: `feat(be-go): nine rule files, /be-go:rules and the reviewer (020 B7)`.
+Close out per the plan's "Close-out — every task" before you stop.
+````
+
+### B8 — `/be-go:audit` sweeps a Go service against the rules (general-purpose, docs)
+
+````
+Depends on: B7
+Agent: general-purpose · Stack: docs
+
+Task B8 of docs/plans/020-be-go-lane.md: write be-go's conformance audit and its command.
+
+Deliverable: backend/go/skills/standards-audit/SKILL.md, its references/conformance-checklist.md and
+backend/go/commands/audit.md exist and are registered in be-go. Every rule in B7's nine files has a checklist
+row with a "find it with" command.
+
+Read, in this order:
+1. CLAUDE.md ("Review behavior", "Backend code rules").
+2. The plan: §3, §5, task B8, B7's As built, and "Close-out — every task".
+3. backend/dotnet/skills/standards-audit/SKILL.md, its references/conformance-checklist.md (the row format:
+   check, violation looks like, find it with, severity) and backend/dotnet/commands/audit.md.
+4. engineering/standards-audit-engine/SKILL.md: the engine the audit runs on.
+5. backend/go/skills/rules/go*.md (B7), all nine.
+
+Build:
+- standards-audit/SKILL.md: be-dotnet's, pointed at the Go checklist, the be-go rule files and the be-go
+  agent as the one who fixes.
+- conformance-checklist.md: lettered sections that are Go's: build health and version lane, errors,
+  concurrency and context, state and zero values, layering and module boundaries, persistence, API,
+  contracts, jobs, money, tests, config, lint, and the two observability invariants. One row per rule; each
+  "find it with" is a git grep, a go vet or linter run, or a file to read.
+- commands/audit.md: be-dotnet's command, pointed at this skill, disable-model-invocation: true.
+- Register the skill and the command through a scratchpad script; diff the manifest.
+
+Traps:
+- A "find it with" lead uses git grep with a Go pattern (`float64` beside an amount name, `go func(` with no
+  errgroup or WaitGroup in the function, `_ = ` on an error), never rg flags copied from the .NET checklist.
+- The money section's first row is float money, a blocker.
+- The observability rows cite observability/opentelemetry-go and structured-logging-go by path; O1 writes
+  those files after you.
+
+Not in B8: fixing anything a checklist row finds, and the observability skills themselves (O1).
+
+Gate (local): B1's four scripts.
+
+Commit: `feat(be-go): standards audit and /be-go:audit (020 B8)`.
+Close out per the plan's "Close-out — every task" before you stop.
+````
+
+### O1 — Go telemetry: `observability-engineer-go`, `opentelemetry`, `structured-logging` (general-purpose, docs)
+
+````
+Depends on: B8
 Agent: general-purpose · Stack: docs
 
 Task O1 of docs/plans/020-be-go-lane.md: Go's observability agent, its two skills and its command.
 
 Deliverable: these files exist and are registered in be-go:
 - observability/agents/observability-engineer-go.md
-- observability/opentelemetry-go/SKILL.md
-- observability/structured-logging-go/SKILL.md
+- observability/opentelemetry-go/SKILL.md (name: opentelemetry)
+- observability/structured-logging-go/SKILL.md (name: structured-logging)
 - observability/commands/go/observability.md
 The shared observability/{logs-traces-setup,metrics-setup,queries,dashboards} skills are registered in be-go
-as in be-dotnet. B1's gate passes.
+as in be-dotnet, and logs-traces-setup's derived-field table has a Go row. The SDK setup, the log handler and
+one test reading a span and a metric compile and pass in Docker.
 
 Read, in this order:
 1. CLAUDE.md ("Backend code rules": instrument as you build; "Stack defaults": Observability).
-2. The plan: §3, D4, task O1, the As built notes so far, and "Close-out — every task".
+2. The plan: §3, §4.7, §5 rule 13, §7, D15, task O1, the As built notes so far, and "Close-out — every task".
 3. observability/agents/observability-engineer-dotnet.md, observability/opentelemetry-dotnet/SKILL.md,
-   observability/structured-logging-dotnet/SKILL.md, observability/commands/dotnet/observability.md.
-4. The docs for the pinned versions of go.opentelemetry.io/otel (SDK, OTLP exporters, sdk/metric),
-   otelhttp, github.com/exaring/otelpgx and the otelslog bridge. Cite each.
+   observability/structured-logging-dotnet/SKILL.md, observability/commands/dotnet/observability.md: the
+   shape. observability/structured-logging-rust/SKILL.md: a lane that logs JSON to stdout, as Go does.
+4. observability/logs-traces-setup/SKILL.md lines 275–295: the trace-correlation contract and its table.
+5. The docs for go.opentelemetry.io/otel (SDK, OTLP exporters, sdk/metric, sdk/trace/tracetest,
+   metricdatatest), otelhttp, github.com/exaring/otelpgx, the contrib runtime package, and log/slog (Handler,
+   LogValuer, the *Context methods). Cite each, with the contrib release the versions come from.
 
 Build:
-- opentelemetry-go covers:
-  - the SDK set up once in main from the OTLP environment variables, exporting only when
-    OTEL_EXPORTER_OTLP_ENDPOINT is set, with shutdown on exit;
-  - otelhttp around the chi router, otelpgx on the pool, and runtime metrics;
-  - one tracer and meter per module, named <app>.<module>;
-  - bounded metric attributes, and no PII in any attribute;
-  - in-memory exporters in unit tests (tracetest.SpanRecorder, ManualReader).
-- structured-logging-go: slog JSON to stdout, the otelslog bridge so every record carries the trace and span
-  ids, slog.Group for request context, never a secret or a request body.
+- A scratch module: telemetry set up in main from the OTLP environment, a JSON slog handler wrapped to add
+  trace_id and span_id, otelhttp around a chi router and on an outbound client, and a test that reads one
+  span from tracetest.NewSpanRecorder and one metric from a ManualReader. Run it with §7's Docker command.
+- opentelemetry-go and structured-logging-go: every bullet of §4.7, code from the scratch module.
 - observability-engineer-go.md: mirrors the .NET agent. It owns the telemetry base and deploy/local/, and
   be-go adds signals onto it.
-- The command, pointed at the agent. Register everything through a scratchpad script; diff the manifest.
+- The command, pointed at the agent. The Go row in logs-traces-setup's table, and its lead sentence's count
+  of stacks. Register everything through a scratchpad script; diff the manifest.
+- Record in As built what otelhttp names a span under chi v5.5 and how the route pattern gets there.
 
 Traps:
-- The OTel Go modules move as one train: pin compatible versions of the SDK and the contrib packages, and say
-  so.
-- The skill names follow whatever B1 found for check 4 (its As built).
+- The otelslog bridge exports log records through the OTel Logs SDK. It puts nothing on stdout, so it is not
+  how a stdout log line gets its trace id (D15).
+- The contrib modules are v0.x and versioned one by one: pin them from one contrib release, and say so.
+- Telemetry shutdown runs on a fresh timeout context, never the cancelled one.
+- A span name and http.route are the route pattern, never the raw path. A per-record id or an amount is never
+  a metric attribute.
+- The skill names are opentelemetry and structured-logging: check 4 bans the -go suffix.
 
 Not in O1: routing text (R1).
 
-Gate (local): B1's four commands.
+Gate (local): B1's four scripts, plus the scratch module's
+  go vet ./... && go test -race -shuffle=on ./...
 
-Commit: `feat(be-go): observability-engineer-go, opentelemetry-go, structured-logging-go (020 O1)`.
+Commit: `feat(be-go): observability-engineer-go, opentelemetry and structured-logging (020 O1)`.
 Close out per the plan's "Close-out — every task" before you stop.
 ````
 
@@ -748,82 +1726,202 @@ Close out per the plan's "Close-out — every task" before you stop.
 Depends on: O1
 Agent: general-purpose · Stack: docs
 
-Task R1 of docs/plans/020-be-go-lane.md: make every kept file route backend work to be-dotnet or be-go, name
-be-python only as frozen, and teach qa-dotnet to drive a non-.NET service.
+Task R1 of docs/plans/020-be-go-lane.md: make every kept file outside qa/ route backend work to be-dotnet or
+be-go, name be-python only as frozen, and give plans for Go projects a coverage row.
 
-Deliverable: every row of §4 holds. §6's second grep prints nothing, and every line its first grep prints is
-a non-routing mention (a file glob, a description of what a frozen lane's project may hold) listed in your As
-built.
-qa/dotnet/skills/api-project-setup/references/non-dotnet-service.md exists and is linked from
-api-project-setup/SKILL.md and qa/dotnet/agents/qa-api-dotnet.md. B1's gate passes.
+Deliverable: every R1 row of §6 holds. With M1's four files left out (README.md, CLAUDE.md, CONTRIBUTING.md,
+docs/skills-catalog.md), §8's second and third git grep print nothing, and every line the first prints is a
+non-routing mention (a file glob, a description of what a frozen lane's project may hold) listed in your As
+built. plan-format.md has a Go coverage row and a Go gate example. B1's gate passes.
 
 Read, in this order:
-1. CLAUDE.md ("Backend code rules").
-2. The plan: §4, D1, D2, D3, task R1, and "Close-out — every task".
+1. CLAUDE.md ("Backend code rules", "Test code rules").
+2. The plan: §6 (the R1 table and the never-rewritten list), §8, D1, D2, D3, D5, D9, task R1, and
+   "Close-out — every task".
 3. docs/plans/implemented/019-freeze-legacy-lanes-and-ai-lanes.md §4 (the routing rule) only.
-4. Run §6's two greps, then read each hit's paragraph.
-5. qa/dotnet/skills/api-project-setup/SKILL.md and qa/dotnet/agents/qa-api-dotnet.md.
+4. Run §8's first three git grep lines (save the block to a scratchpad file and run it with bash), with
+   ':!README.md' ':!CLAUDE.md' ':!CONTRIBUTING.md' ':!docs/skills-catalog.md' added to the X array: those
+   four files are M1's. Then read each hit's paragraph.
+5. product/skills/writing-plans/references/plan-format.md §4 and §5.
 
 Build:
-- Each §4 row, edited by hand. Every grep hit, not only the rows.
-- non-dotnet-service.md: Testcontainers for .NET's generic ContainerBuilder over the service's image, with
-  WithWaitStrategy on its health endpoint, the mapped port as API_BASE_URL, and the stop in
-  [OneTimeTearDown]. For a CI host without Docker, a prebuilt binary started with Process.Start and polled
-  for health. Black-box: nothing Go-specific beyond the image or binary.
-- CLAUDE.md's Backend code rules fence: the Go clause and D3's exception, as §4 states them.
+- Each R1 row of §6, edited by hand. Every grep hit outside qa/, not only the rows.
+- plan-format.md: `be-go` in the agent list at :138; a Go example in the filtered-command list
+  (`go build ./internal/orders/...`, `go test -race ./internal/orders/...`); a Go row in the coverage table
+  with D5's three commands and "statements"; Go named beside Swift and Rust where the line-floor cases are.
+- CLAUDE.md line 304, the unit-test fence: the Go clause as D9's table states it, and D3's exception. This
+  one line is yours; the rest of CLAUDE.md is M1's.
+- backend/dotnet/agents/be-dotnet.md: be-go as the peer backend, one clause in its boundaries.
 
 Traps:
+- Search with git grep; grep on this Mac misses lines. The shell is zsh: the pathspec list is an array.
 - Never rewrite the frozen plugins' folders (019 §4 plus backend/python/), docs/plans/implemented/,
-  docs/audits/ or tools/fixtures/.
+  docs/audits/, tools/fixtures/ or product/skills/business-documentation/evals/.
+- A worked example that uses be-dotnet is not a route: leave prompts-section-template.md and the
+  orientation-cache file template as they are.
 - A list of current backend agents names be-dotnet and be-go. be-python appears only after "on a project
   that still uses one" or in a frozen-lanes line.
 
-Not in R1: README, catalog and the rest of CLAUDE.md (M1).
+Not in R1: files under qa/ (R2), Go build content in devops/ (R3), README, catalog and the rest of CLAUDE.md
+(M1).
 
 Gate (local):
-  B1's four commands
+  B1's four scripts
   python3 tools/qa-version-check.py
-  §6's two greps (the second prints nothing; each line of the first is listed in As built)
+  §8's first three git grep lines, M1's four files left out (the second and third print nothing; each line
+  of the first is in As built)
 
-Commit: `docs(routing): be-go beside be-dotnet, be-python frozen, qa-dotnet drives any service (020 R1)`.
+Commit: `docs(routing): be-go beside be-dotnet, be-python frozen, a Go coverage row (020 R1)`.
+Close out per the plan's "Close-out — every task" before you stop.
+````
+
+### R2 — `qa-dotnet` starts and drives a service that is not .NET (general-purpose, docs)
+
+````
+Depends on: R1
+Agent: general-purpose · Stack: docs
+
+Task R2 of docs/plans/020-be-go-lane.md: teach qa-dotnet to start, configure and drive a Go service from a C#
+suite, and to say what a black-box suite cannot do.
+
+Deliverable: every R2 row of §6 holds. qa/dotnet/skills/api-project-setup/references/non-dotnet-service.md
+exists and is linked from api-project-setup/SKILL.md, db-testing/testcontainers/SKILL.md and
+qa/dotnet/agents/qa-api-dotnet.md. Its fixture compiles with dotnet build in a scratch project. B1's gate
+passes.
+
+Read, in this order:
+1. CLAUDE.md ("Test code rules", "Backend code rules").
+2. The plan: §6 (the R2 table and the paragraph under it), D2, D3, D11, task R2, and "Close-out — every
+   task".
+3. qa/dotnet/skills/api-project-setup/SKILL.md, qa/dotnet/skills/db-testing/testcontainers/SKILL.md,
+   qa/dotnet/skills/time-and-concurrency-testing/SKILL.md, qa/dotnet/agents/qa-api-dotnet.md,
+   qa/dotnet/skills/standards-audit/SKILL.md lines 10–25 and 55–62.
+4. tools/qa-version-check.py: the package versions the QA lane pins.
+5. Testcontainers for .NET's docs: ContainerBuilder, networks, WithEnvironment, wait strategies. Cite them.
+
+Build:
+- non-dotnet-service.md, everything the paragraph under §6's R2 table lists: the service image and its
+  Postgres on one network, configuration by environment variable, migrations by the service's one-shot verb
+  or image before start, a wait on readiness, the mapped port as API_BASE_URL, the database reached for
+  verification queries, a downstream stubbed out of process, the service's logs attached on failure, the stop
+  in [OneTimeTearDown]; the Process.Start variant for a host without Docker; what a black-box suite cannot do
+  and who does it.
+- The fixture is a class with a role name (a service host), built in a scratch NUnit project to prove it
+  compiles.
+- Each other R2 row, edited by hand.
+
+Traps:
+- The reference is black-box: nothing Go-specific beyond the image or binary.
+- House QA rules hold: no try/catch in a test, teardown registered, no Thread.Sleep (a wait strategy), no
+  class named Helper.
+- time-and-concurrency-testing keeps its in-process seam for a .NET service; the change is what happens when
+  there is no in-process host.
+- Build with -p:AspectInjector_Enabled=false if the scratch project references Allure.NUnit.
+
+Not in R2: any change to how a .NET service is hosted in tests; Go code.
+
+Gate (local):
+  B1's four scripts
+  python3 tools/qa-version-check.py
+  dotnet build of the scratch project holding the fixture
+
+Commit: `docs(qa-dotnet): start and drive a service that is not .NET (020 R2)`.
+Close out per the plan's "Close-out — every task" before you stop.
+````
+
+### R3 — `devops` builds, images and pipes a Go service (general-purpose, docs)
+
+````
+Depends on: R2
+Agent: general-purpose · Stack: docs
+
+Task R3 of docs/plans/020-be-go-lane.md: give the devops skills a Go block wherever they have a .NET one.
+
+Deliverable: every R3 row of §6 holds: a Go template in devops/docker/SKILL.md and a Go job block in each of
+devops/github-actions/SKILL.md, devops/gitlab-ci/SKILL.md and devops/azure-pipelines/SKILL.md. The Dockerfile
+builds a scratch copy of the service skeleton with docker build, and the image runs as a non-root user.
+
+Read, in this order:
+1. CLAUDE.md ("Version policy": DevOps; "Stack defaults").
+2. The plan: §6 (the R3 table), §4.6, D6, task R3, the As built notes of B2, B3 and B5, and "Close-out —
+   every task".
+3. devops/docker/SKILL.md "Stack templates"; "Per-stack build/test jobs" in devops/github-actions/SKILL.md,
+   devops/gitlab-ci/SKILL.md and devops/azure-pipelines/SKILL.md; devops/aws-deployment/SKILL.md "Stack";
+   devops/rules/docker.md.
+4. backend/go/skills/pattern-writer/SKILL.md: the skeleton you rebuild in the scratchpad to build an image of.
+5. The official golang image page, the distroless static image, actions/setup-go, golangci-lint's CI
+   install docs, govulncheck. Cite each, with versions.
+
+Build:
+- The Docker template: a golang:<go line> build stage with CGO_ENABLED=0, -trimpath, `go mod download` as its
+  own layer and the caches mounted; a distroless static runtime stage, non-root, no shell; GOMEMLIMIT from
+  the memory limit; the goose one-shot for migrations. Build it over the scratch skeleton.
+- One job block per CI system, in that skill's own format: the Go version read from go.mod,
+  `go mod tidy -diff`, `go vet ./...`, golangci-lint pinned, `go test -race -shuffle=on ./...`, the
+  integration tag as its own job with Docker, govulncheck, and the generated-code checks (`sqlc diff`,
+  `go generate ./...` then `git diff --exit-code`).
+- Go named beside .NET in the Backends line of aws-deployment's "Stack" section (line 16).
+
+Traps:
+- Each block sits beside the .NET one under the same heading. The Java and Node blocks stay as they are.
+- The Go version comes from the project's go.mod: never a newer one than its go line.
+- A distroless static image has no shell: the health check is the orchestrator's HTTP probe, not a CMD.
+- devops/rules/docker.md governs the image: read it before you write the template, and contradict none of it.
+
+Not in R3: deploying anything; Go content in a frozen stack's block.
+
+Gate (local):
+  B1's four scripts
+  docker build -t be-go-scratch "$S"                 ($S: the scratch skeleton with the template as its Dockerfile)
+  docker image inspect be-go-scratch --format '{{.Config.User}}'    (prints a non-root user)
+
+Commit: `docs(devops): Go image template and pipeline jobs (020 R3)`.
 Close out per the plan's "Close-out — every task" before you stop.
 ````
 
 ### M1 — The catalog, README, CONTRIBUTING and `CLAUDE.md` describe Go and the seventh frozen plugin (general-purpose, docs)
 
 ````
-Depends on: R1
+Depends on: R3
 Agent: general-purpose · Stack: docs
 
-Task M1 of docs/plans/020-be-go-lane.md: describe the new lineup in the library's own docs.
+Task M1 of docs/plans/020-be-go-lane.md: describe the new lineup in the library's own docs and in be-go's
+manifest description.
 
 Deliverable:
+- .claude-plugin/marketplace.json: be-go's description names what the plugin holds, written from the tree.
 - README.md lists be-go in the install block and the backend commands table (/be-go, /be-go:audit,
   /be-go:observability), and moves be-python into "Frozen lanes" with be-dotnet or be-go as the move-to.
 - docs/skills-catalog.md lists every be-go skill and agent.
 - CLAUDE.md:
   - "Stack defaults": Backend is .NET or Go; the Python worker line moves into the frozen lanes;
-  - "Version policy": D6's Go line;
+  - "Version policy": D6's Go line and the house stack's majors;
   - "Test runners": adds go test + testify;
-  - Test code rules: D5's Go clause;
+  - "Test code rules": the Go sentence of D10 (the table-test loop, t.Cleanup, the external test package) and
+    D5's statement floor beside the Swift and Rust cases;
+  - "Backend code rules": money in Go (int64 minor units, shopspring/decimal, never a float);
   - the Repository map: the backend/ row reads be-dotnet · be-go with be-python frozen, the count is 27
     (seven frozen), and the observability/ row names be-go.
 - CONTRIBUTING.md is checked, and changed only where it lists the backend lanes.
 
 Read, in this order:
 1. CLAUDE.md, whole.
-2. The plan: §2, §3, D1, D5, D6, task M1, every As built note so far, and "Close-out — every task".
+2. The plan: §2, §3, D1, D5, D6, D10, D13, task M1, every As built note so far, and "Close-out — every task".
 3. README.md: the install block, the backend commands table, "Frozen lanes".
 4. docs/skills-catalog.md: the backend and observability sections.
 5. CONTRIBUTING.md.
+6. The frontmatter and first paragraph of each backend/go/skills/*/SKILL.md and of the two Go observability
+   skills: what the description and the catalog say.
 
 Traps:
 - Keep 019's switch steps in "Frozen lanes" as they are; be-python gets one row.
-- Every version written into CLAUDE.md is the one B1 cited (D6), not a new lookup.
+- Every version written into CLAUDE.md is one a B or O task cited in its As built, not a new lookup.
+- The manifest description is edited through a scratchpad script, and only be-go's entry changes.
+- CLAUDE.md line 304's fence is R1's: leave it.
 
 Not in M1: new skill content. A gap found here goes to G1's Status as a follow-up.
 
-Gate (local): B1's four commands, plus §6's manifest script.
+Gate (local): B1's four scripts, plus §8's manifest script (the python3 heredoc; it prints OK).
 
 Commit: `docs: README, catalog, CLAUDE.md and CONTRIBUTING for be-go and the frozen be-python (020 M1)`.
 Close out per the plan's "Close-out — every task" before you stop.
@@ -835,26 +1933,31 @@ Close out per the plan's "Close-out — every task" before you stop.
 Depends on: M1
 Agent: general-purpose · Stack: docs
 
-Task G1 of docs/plans/020-be-go-lane.md: run §6 on the whole tree, fix what fails, and file the plan.
+Task G1 of docs/plans/020-be-go-lane.md: run §8 on the whole tree, fix what fails, and file the plan.
 
-Deliverable: every command in §6 passes on the merged tree, and the plan is filed.
+Deliverable: every command in §8 passes on the merged tree, and the plan is filed.
 
 Read, in this order:
 1. CLAUDE.md.
-2. The plan: §6, every task's As built notes, ## Decisions (anything dated after 2026-12-17), task G1, and
-   "Close-out — every task".
+2. The plan: §3's "Not verified at plan time" table, §8, every task's As built notes, ## Decisions (anything
+   dated after 2026-12-17), task G1, and "Close-out — every task".
 
 Gate (this is the last runnable task, so it runs the whole set once more across the plan, in order): the
-commands in §6.
+commands in §8, saved to a scratchpad file and run with bash.
 
-Fix loop: run §6 once. Fix each failure at the narrowest file, rerun only what failed, then run §6 once more
+Fix loop: run §8 once. Fix each failure at the narrowest file, rerun only what failed, then run §8 once more
 to close. Merge master into the plan's branch (close-out step 6) when the plan ran on one.
 
 Then:
-- Status: what the plan delivered, and as unverified that no session has loaded be-go or run /be-go:rules.
-  The user restarts, types /be-go, and installs it in the first Go project.
+- Status: what the plan delivered; as unverified, that no session has loaded be-go or run /be-go:rules, that
+  no service has been built from the skills, and each row of §3's "not verified" table no task settled. The
+  user restarts, types /be-go, and installs it in the first Go project.
 - You are the last task. Deleting your block files the plan: git mv it to docs/plans/implemented/ in the same
   follow-up commit.
+
+Traps:
+- git grep, not grep. A grep that "prints nothing" under ugrep proves nothing.
+- A finding outside §8 is a Status follow-up, not new content.
 
 Commit: `docs: 020 sweep green, As built and final Status (020 G1)`.
 Close out per the plan's "Close-out — every task" before you stop.
