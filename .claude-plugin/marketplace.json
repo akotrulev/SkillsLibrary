@@ -1165,6 +1165,7 @@
       "skills": [
         "./backend/go/skills/pattern-guide",
         "./backend/go/skills/pattern-writer",
+        "./backend/go/skills/database-code",
         "./backend/_shared/pattern-guide",
         "./backend/_shared/code-review"
       ],

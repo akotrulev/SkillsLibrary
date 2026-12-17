@@ -17,9 +17,12 @@ performance, money, rules, a self-audit, telemetry), not `be-dotnet`'s list tran
 renumbered from 7 to 14, D17). B1 has landed: `be-go` is registered (agent, command, `patterns`), `be-python`
 is marked frozen, the name check bans `-go`, and the manifest has 27 plugins. B2 has landed: `patterns-apply`
 holds the contract-first skeleton (strict server, one error mapper, auth, outbound client, `## Module
-boundaries`), compiled and tested in Docker, with its files in a reference (D19). Next: B3. Built but
-unverified: no session has loaded `be-go`, no project has run `/be-go:rules`, and no Auth0 tenant has issued a
-token to the skeleton. The Go code the skills show is compiled
+boundaries`), compiled and tested in Docker, with its files in a reference (D19). B3 has landed: `persistence`
+holds the pgx pool, sqlc, goose, `InTx`, the transaction-local tenant setting, error mapping, bulk and keyset
+reads, the outbox and the integration lane; its module (31 integration tests on `postgres:18` through
+testcontainers-go) passed, alone and merged into B2's skeleton (D20). Next: B4. Built but unverified: no session
+has loaded `be-go`, no project has run `/be-go:rules`, no Auth0 tenant has issued a token to the skeleton, and
+`PrepareConn`'s rejecting branch and the `40P01` retry have not run. The Go code the skills show is compiled
 and tested in Docker by the task that writes it (§7), but no service has been built from the skills. The first
 user of the lane is the agentic-shop .NET-vs-Go rewrite race. Its plans name the agents `be-go` and
 `observability-engineer-go`, and they run only after this plan is filed and the user restarts.
@@ -753,6 +756,16 @@ holds its crate-per-module reference. Cost: a reader who wants a whole file open
 reference is 1,167 lines, so it carries a contents list (R9). The reading that keeps all of it in `SKILL.md`
 was rejected: it is more than twice the budget.
 
+**D20 — `InTx` takes the tenant, and bulk inserts do not use `CopyFrom` on a row-secured table (2026-12-17, B3).**
+§4.3 writes `InTx(ctx, func(q *Queries) error)` and "`CopyFrom` and `UNNEST` for bulk". Built:
+`InTx(ctx, tenant, func(Tx) error)`, where `Tx` is the generated `*Queries` bound to the transaction plus the
+`DBTX` for a hand-written query, and the first statement of every store transaction is the tenant's
+`set_config(…, true)`. The tenant is an argument because a second helper that sets it would leave a store method
+free to pick the wrong one. And Postgres refuses `COPY FROM` on a table with row-level security (`0A000`), so
+`unnest` with `ON CONFLICT` is the bulk path for a tenant table and `CopyFrom` is shown on the `outbox`, which has
+no policy. Cost: a store with no tenancy drops the argument and the `SetTenant` call, and the skill says so in
+the transaction section; the reference's code is the multi-tenant form.
+
 ## Open questions
 
 None.
@@ -972,6 +985,52 @@ green against `postgres:18` in Docker.
 - Generate with the sqlc image (`sqlc/sqlc:1.31.1`) so the skill shows real output.
 - Settle how `statement_timeout` is set; As built records it.
 - **Not in B3:** money columns and decimal overrides (B6), unit-test doctrine (B4).
+- **As built (2026-12-17):**
+  - Files: `backend/go/skills/database-code/SKILL.md` (`name: persistence`, hidden; body 15,922 of 16,000 chars;
+    description 192 of 200) and `backend/go/skills/database-code/references/persistence-module.md` (1,436 lines:
+    every hand-written file of the scratch module verbatim, the diff to B2's `run`, the commands; generated
+    sqlc output is not copied). The manifest diff is one line: `./backend/go/skills/database-code` after
+    `pattern-writer` in `be-go`'s `skills` (`git diff .claude-plugin/marketplace.json`: 1 insertion). B1's
+    scripts: `plugin-surface-check` `OK`, `skill-lint | tail -1` `0 findings`, `token-audit --violations-only |
+    tail -2` `1  be-java` (the baseline), `pytest tools/test_skill_lint.py -q` `95 passed`, `qa-version-check` `OK`.
+  - **The scratch module and its gate**: `/tmp/b3scratch` (outside the repo; `example.com/orders`, `go 1.27`,
+    never raised by any `go get`): two zero-padded goose migrations (`orders` with a named unique constraint, an
+    enum, a version column, row-level security with `FORCE`, and an `outbox` table), ten sqlc queries (`:one`,
+    `:many`, `:execrows`, `:exec`, `:batchone`, `:copyfrom`), `internal/postgres` (`NewPool`, `Migrate`), the
+    store, and `internal/postgres/postgrestest` (the fixture). `docker run … -v /var/run/docker.sock:/var/run/docker.sock
+    golang:1.27 go test -race -tags integration -count=1 ./...` → `ok` for `internal/orders` and
+    `internal/postgres`, 31 tests (25 and 6), `postgres:18` (18.7) started by `testcontainers-go` v0.45.0 from
+    inside the Go container, which worked with only the socket mounted. Also `go vet ./... && go vet -tags
+    integration ./...`, `gofmt -l` empty, `go mod tidy -diff` clean, `sqlc diff` clean, `golangci-lint run`
+    (v2.16.0, default linters, with and without `--build-tags integration`) `0 issues`.
+  - **How `statement_timeout` is set: `ConnConfig.RuntimeParams["statement_timeout"]`**, a startup parameter. Tested:
+    `SHOW statement_timeout` on two connections reads `250ms`, and `SELECT pg_sleep(5)` fails with `57014`. `SET`
+    in `AfterConnect` is named in the skill as the alternative (a statement per new connection) but was not run.
+  - **Also run: the skeleton plus the store, together.** `/tmp/b3wiring` is a copy of `/tmp/b2scratch` with the
+    persistence module merged into the same `internal/orders` package (B2's `ErrNotFound` is the store's, and the
+    mapper's `404` case now covers it) and `run` wired as the reference's diff shows (`DATABASE_URL`, `NewPool`,
+    `defer pool.Close()`, `Ready: pool.Ping`). `go vet ./... && go test -race -shuffle=on ./...` and the integration
+    lane passed, with `postgres:18` on a Docker network, migrated by `ghcr.io/pressly/goose:v3.30.2 … up`, and
+    `/health/ready` answering `204` through `pool.Ping`. B2's config tests needed `DATABASE_URL` added.
+  - **Settled by running, now in the skill:** `COPY FROM` is refused on a table with row-level security
+    (`0A000`, and the Postgres 18 `COPY` page says so), so tenant tables are bulk-filled with `unnest` and `ON
+    CONFLICT`, and `CopyFrom` is shown on the `outbox`; `set_config(…, true)` leaves `''` on the connection after
+    commit on 18.7, and `false` makes both leak tests fail (`acme`, `1` row); an array of a defined string type
+    for an unregistered enum fails to encode, a `[]string` does not, so `AfterConnect` registers the type and its
+    `_name` array; `pgx` returns `timestamptz` in the local zone, so the store calls `.UTC()`; sqlc v1.31.1
+    matches `db_type: timestamptz` and not `pg_catalog.timestamptz`, cannot parse a multi-argument `FROM
+    unnest(a, b) AS t(…)`, and a parameter named `references` is a keyword; `go get -tool
+    github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1` works and its output is byte-identical to the image's; the stdlib
+    `uuid.Max` is a function; `Snapshot` fails with `55006` while any connection to the source database is open;
+    `run: build-tags: [integration]` in a v2.16.0 config makes a tagged file lint, and without it the file is skipped.
+  - Built beyond §4.3: the tenant is an argument of `InTx` (D20), `InTxRetrying`, `PlaceWithEvent` and the
+    `outbox` rollback test, a `GetByReferences` batch, `CountByStatus` over `CollectRows`, `PrepareConn` reading
+    `in_hot_standby`.
+  - Built but unverified: `PrepareConn`'s rejecting branch (no standby was available); the `40P01` retry path
+    (the `40001` path was provoked, the code is shared); the PgBouncer `ignore_startup_parameters` sentence is
+    from its docs, not run; no Postgres below 18.7; nothing reads the `otelpgx` spans (O1 wires a provider);
+    no service has used the skill. The `postgrestest` fixture lives in the scratch module and the reference, not
+    in a plugin folder.
 
 ### B4 — `unit-testing`: the house test rules in Go's form
 
@@ -1341,57 +1400,9 @@ session that runs the task; the Docker runs are local containers.
 | G1 | `docs` | `general-purpose` | M1 | — | ~95k |
 | — | restart, type `/be-go`, then install it in the first Go project | **the user** | G1 | — | — |
 
-B1 and B2 have landed; every other prompt below is live.
+B1, B2 and B3 have landed; every other prompt below is live.
 
 ---
-
-### B3 — `persistence`: pgx, sqlc, goose, and the integration lane (general-purpose, docs)
-
-````
-Depends on: B2
-Agent: general-purpose · Stack: docs
-
-Task B3 of docs/plans/020-be-go-lane.md: write be-go's persistence skill, and prove its code against Postgres.
-
-Deliverable: backend/go/skills/database-code/SKILL.md (name: persistence) holds §4.3 and is registered in
-be-go. Its InTx helper, its transaction-local setting, its error mapping and one integration test run green
-against postgres:18 in Docker.
-
-Read, in this order:
-1. CLAUDE.md ("Backend code rules").
-2. The plan: §3, §4.3, §7, D3, D4, D16, task B3, the As built notes of B1 and B2, and "Close-out — every
-   task".
-3. backend/go/skills/pattern-writer/SKILL.md (B2) and its references/service-skeleton.md: the composition root
-   (`cmd/app/main.go` `run`, `httpapi.Dependencies.Ready`) the pool and stores plug into.
-4. backend/rust/skills/database-code/SKILL.md and backend/dotnet/skills/database-code/SKILL.md: the shape.
-5. pgx v5 (pgxpool.Config hooks, BeginTxFunc, Batch, CopyFrom, CollectRows, pgconn.PgError), sqlc (config
-   reference, the DDL howto for goose, overrides), goose v3 (NewProvider), the testcontainers-go postgres
-   module. Cite each.
-
-Build:
-- A scratch module with two goose migrations, three queries, `sqlc generate` run from the sqlc/sqlc:1.31.1
-  image, a store with InTx over pgx.BeginTxFunc, set_config(..., true) inside it, ErrNoRows and 23505 mapped
-  to module errors, a version-column update, and //go:build integration tests of each. Run them against
-  postgres:18 on a Docker network (§7).
-- The skill: every bullet of §4.3, with the code taken from the scratch module after it is green.
-- Record in As built how statement_timeout is set.
-- Register the skill in be-go through a scratchpad script; diff the manifest.
-
-Traps:
-- A session-level SET on acquire with a reset on release is the form to warn against, not to teach (D16).
-- BeforeAcquire is deprecated: PrepareConn. No emit_interface. No ORM, and no in-memory stand-in for Postgres.
-- sqlc reads goose files in lexicographic order: zero-pad the versions.
-- testcontainers snapshots drop the connected database: the container's database is never `postgres`.
-- In the scratch run, plain Docker containers are enough; the skill still teaches testcontainers-go.
-
-Not in B3: money columns and decimal overrides (B6), the unit-test doctrine (B4).
-
-Gate (local): B1's four scripts, plus the scratch module's
-  go test -race -tags integration ./...      (in golang:1.27, beside postgres:18)
-
-Commit: `feat(be-go): persistence on pgx, sqlc and goose, with the integration lane (020 B3)`.
-Close out per the plan's "Close-out — every task" before you stop.
-````
 
 ### B4 — `unit-testing`: the house test rules in Go's form (general-purpose, docs)
 
@@ -1412,7 +1423,9 @@ Read, in this order:
 3. backend/dotnet/skills/unit-testing/SKILL.md with references/{coverage-measure,seam-examples,
    risk-hotspots}.md, and backend/rust/skills/unit-testing/SKILL.md: the shape, including the
    `## Coverage floor` heading plan-format.md expects.
-4. backend/go/skills/database-code/SKILL.md (B3): the integration lane the fence refers to.
+4. backend/go/skills/database-code/SKILL.md (B3): the integration lane the fence refers to, and its
+   references/persistence-module.md: 31 integration tests in the house form (a fault is a fixture object, so no
+   body branches; `Restore` is the teardown), and the `time.Time` zone trap (pgx returns the local zone).
 5. The testing, testing/synctest and net/http/httptest package docs, go.dev/doc/build-cover, testify, rapid
    and goleak. Cite each.
 
@@ -1509,8 +1522,10 @@ without a float.
 Read, in this order:
 1. CLAUDE.md ("Test code rules": the expected-value-is-a-literal rule; "Code quality rules").
 2. The plan: §5, §7, D13, task B6, the As built notes of B3 and B4, and "Close-out — every task".
-3. backend/go/skills/database-code/SKILL.md (B3) and backend/go/skills/unit-testing/SKILL.md (B4): the sqlc
-   setup you extend and the test form you follow.
+3. backend/go/skills/database-code/SKILL.md (B3) with its references/persistence-module.md (the migrations,
+   sqlc.yaml, the `postgrestest` fixture: testcontainers on a mounted Docker socket, one snapshot, an app role
+   that is not the owner) and backend/go/skills/unit-testing/SKILL.md (B4): the setup you extend and the test
+   form you follow.
 4. backend/dotnet/skills/rules/dotnet.md line 44 and backend/rust/skills/rules/rust.md lines 26–27: the one
    line each other lane gives money, for parity of the wire and column shapes.
 5. pkg.go.dev for github.com/shopspring/decimal (the constructors, Div/DivRound/QuoRem, the Round* methods,
@@ -1541,6 +1556,8 @@ Traps:
 - shopspring: Round is half away from zero, RoundBank is half to even, RoundHalfUp does not exist; Div reads
   a mutable global; division by zero panics; == on two Decimals is wrong.
 - sqlc needs two overrides for numeric, nullable and not. oapi-codegen turns `type: number` into float32.
+  B3 found that `db_type: timestamptz` matches in sqlc v1.31.1 and `pg_catalog.timestamptz` does not: try
+  `numeric` the same way and check by generating. `go tool sqlc generate` works from a `tool` directive.
 - The scale comes from x/text/currency, never a hard-coded 100.
 - §5 rule 1's `int64(19.99 * 100)` is `1999`: a constant expression is exact (D18). Show the trap with a
   `float64` variable (`price := 19.99; int64(price * 100)` is `1998`) and test that form.
@@ -1595,7 +1612,13 @@ Build:
 - go-lint.md: §4.8 as "Enforced by the build", then a fenced .golangci.yml (version: "2", linters and the
   separate formatters section, run.build-tags: [integration]). Verify it:
   docker run --rm -v "$S":/w -w /w golangci/golangci-lint:v2.16.0 sh -c 'golangci-lint config verify && golangci-lint run ./...'
-  over a scratch module that holds one violation per forbidigo ban, and see each one reported.
+  over a scratch module that holds one violation per forbidigo ban, and see each one reported. B3 already
+  checked on v2.16.0 that `run: build-tags: [integration]` makes a tagged file lint, and that the default
+  linters pass on the persistence module once a deferred `db.Close()` is joined into the returned error.
+- go-persistence.md carries the rules of backend/go/skills/database-code/SKILL.md: one pool built in one
+  package, `PrepareConn` not `BeforeAcquire`, `RuntimeParams` for `statement_timeout`, no `emit_interface`,
+  zero-padded versions, named constraints mapped at the store, `InTx` and transaction-local `set_config`,
+  `COPY FROM` never on a row-secured table, the integration tag.
 - go-tests.md: D3, D5, D9 and D10 as rules, word for word with the decisions. go-money.md: §5's thirteen
   rules with severities; float money is a blocker.
 - code-review/SKILL.md: "the checklist is the rule file", the project's copies first; the walk order for Go:
@@ -1860,10 +1883,13 @@ Read, in this order:
 Build:
 - The Docker template: a golang:<go line> build stage with CGO_ENABLED=0, -trimpath, `go mod download` as its
   own layer and the caches mounted; a distroless static runtime stage, non-root, no shell; GOMEMLIMIT from
-  the memory limit; the goose one-shot for migrations. Build it over the scratch skeleton.
+  the memory limit; the goose one-shot for migrations (B3 ran `docker run --rm --network net -v
+  "$PWD/migrations":/migrations ghcr.io/pressly/goose:v3.30.2 -dir /migrations postgres "$URL" up`, and the
+  migrations folder holds an `embed.go` it ignores). Build it over the scratch skeleton.
 - One job block per CI system, in that skill's own format: the Go version read from go.mod,
   `go mod tidy -diff`, `go vet ./...`, golangci-lint pinned, `go test -race -shuffle=on ./...`, the
-  integration tag as its own job with Docker, govulncheck, and the generated-code checks (`sqlc diff`,
+  integration tag as its own job with Docker (B3: testcontainers-go started `postgres:18` from inside a
+  `golang` container with only `/var/run/docker.sock` mounted), govulncheck, and the generated-code checks (`sqlc diff`,
   `go generate ./...` then `git diff --exit-code`).
 - Go named beside .NET in the Backends line of aws-deployment's "Stack" section (line 16).
 
