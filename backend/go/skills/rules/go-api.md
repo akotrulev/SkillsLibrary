@@ -46,7 +46,7 @@ Severity tags as in the core Go rules: **blocker**, **major**, **minor**, **nit*
 ## Server, middleware and health
 
 - `http.Server` sets `ReadHeaderTimeout`, `ReadTimeout`, `WriteTimeout` and `IdleTimeout`: zero is no limit. `BaseContext` stays unset, because the signal context as the base cancels every in-flight request when shutdown starts. *major*
-- Middleware order is recover, trace, log, auth, limits. The recoverer re-panics `http.ErrAbortHandler` and sends any other panic through the mapper. *major*
+- Middleware order is trace, recover, auth, limits: the tracing handler wraps the whole router, the route middleware goes first in `Use`, and no middleware writes an access-log line per request. The recoverer re-panics `http.ErrAbortHandler` and sends any other panic through the mapper. *major*
 - `net/http/pprof` is never served by the public server. Importing it registers its handlers on `http.DefaultServeMux`, so the public server never uses the default mux (`http.ListenAndServe(addr, nil)`); the profiles get a second `http.Server` on its own mux, bound to loopback and never put in a `Service` or an `Ingress`. *blocker*
 - `/health/live` checks the process only; `/health/ready` checks the dependencies (the pool's `Ping`), so an outage fails readiness and never restarts the pod. Both are anonymous. *major*
 - `main` calls `run(ctx, getenv, stdout) error`, so start-up is testable. *minor*

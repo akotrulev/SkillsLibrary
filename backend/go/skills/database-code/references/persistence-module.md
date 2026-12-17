@@ -27,7 +27,7 @@ go tool sqlc generate && go tool sqlc diff
 go mod tidy
 ```
 
-Needs: pgx 1.25, goose 1.26, testcontainers-go 1.26 (toolchain go1.26.10), otelpgx 1.25, backoff 1.23. A project on a `go 1.26` line pins nothing older. `sqlc/sqlc:1.31.1` (Docker) produced byte-identical output to `go tool sqlc` here.
+Needs: pgx 1.25, goose 1.26, testcontainers-go 1.26 (toolchain go1.26.10), otelpgx 1.25, backoff 1.23. A project on a `go 1.26` line pins nothing older, but these files need `go 1.27`: ids are the standard library's `uuid`, and on 1.26 they are `github.com/google/uuid`, with the `import` in the `sqlc.yaml` override changed to match. `sqlc/sqlc:1.31.1` (Docker) produced byte-identical output to `go tool sqlc` here.
 
 ## The migrations
 
@@ -719,13 +719,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/url"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
+	"github.com/testcontainers/testcontainers-go/exec"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 
 	"example.com/orders/internal/postgres"
@@ -735,6 +739,7 @@ import (
 const (
 	databaseName = "orders_test"
 	appRole      = "orders_app"
+	standbyPort  = "5433"
 )
 
 type Database struct {
@@ -749,6 +754,7 @@ func Start(ctx context.Context) (*Database, error) {
 		tcpostgres.WithPassword("owner"),
 		tcpostgres.WithSQLDriver("pgx"),
 		tcpostgres.BasicWaitStrategies(),
+		testcontainers.WithExposedPorts(standbyPort+"/tcp"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("start postgres container: %w", err)
@@ -819,6 +825,33 @@ func (d *Database) NewPool(t *testing.T, cfg postgres.Config) *pgxpool.Pool {
 	return pool
 }
 
+func (d *Database) StartStandby(t *testing.T) string {
+	t.Helper()
+	start := "pg_basebackup -h 127.0.0.1 -U owner -D /tmp/standby -R -X stream -c fast && pg_ctl -D /tmp/standby -o '-p " + standbyPort + "' -w start"
+	d.execAsPostgres(t.Context(), t, "sh", "-c", start)
+	t.Cleanup(func() {
+		d.execAsPostgres(context.WithoutCancel(t.Context()), t, "pg_ctl", "-D", "/tmp/standby", "-m", "immediate", "-w", "stop")
+	})
+
+	host, err := d.container.Host(t.Context())
+	require.NoError(t, err)
+	port, err := d.container.MappedPort(t.Context(), standbyPort+"/tcp")
+	require.NoError(t, err)
+	standbyURL, err := url.Parse(d.appURL)
+	require.NoError(t, err)
+	standbyURL.Host = net.JoinHostPort(host, port.Port())
+	return standbyURL.String()
+}
+
+func (d *Database) execAsPostgres(ctx context.Context, t *testing.T, command ...string) {
+	t.Helper()
+	code, output, err := d.container.Exec(ctx, command, exec.WithUser("postgres"), exec.WithEnv([]string{"PGPASSWORD=owner"}))
+	require.NoError(t, err)
+	body, err := io.ReadAll(output)
+	require.NoError(t, err)
+	require.Zero(t, code, string(body))
+}
+
 func withUser(rawURL, user, password string) (string, error) {
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
@@ -877,11 +910,13 @@ package orders_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 	"uuid"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/stretchr/testify/assert"
 
 	"example.com/orders/internal/orders"
 	"example.com/orders/internal/orders/internal/ordersdb"
@@ -971,6 +1006,82 @@ func (r *racingStatusChange) Run(tx orders.Tx) error {
 		}
 	}
 	_, err = tx.ChangeOrderStatus(ctx, ordersdb.ChangeOrderStatusParams{ID: row.ID, Version: row.Version, Status: ordersdb.OrderStatusCancelled})
+	return err
+}
+
+type deadlockingStatusChange struct {
+	t           *testing.T
+	store       *orders.Store
+	pool        *pgxpool.Pool
+	tenant      orders.TenantID
+	first       uuid.UUID
+	second      uuid.UUID
+	attempts    int
+	holdsSecond chan struct{}
+	finished    chan error
+}
+
+func newDeadlockingStatusChange(t *testing.T, store *orders.Store, pool *pgxpool.Pool, first, second uuid.UUID) *deadlockingStatusChange {
+	t.Helper()
+	return &deadlockingStatusChange{
+		t: t, store: store, pool: pool, tenant: acme, first: first, second: second,
+		holdsSecond: make(chan struct{}), finished: make(chan error, 1),
+	}
+}
+
+func (d *deadlockingStatusChange) Run(tx orders.Tx) error {
+	d.attempts++
+	if err := d.cancelOrder(tx, d.first); err != nil {
+		return err
+	}
+	if d.attempts > 1 {
+		return nil
+	}
+	go d.runOther()
+	select {
+	case <-d.holdsSecond:
+		return d.cancelOrder(tx, d.second)
+	case <-time.After(10 * time.Second):
+		return errors.New("the other transaction never took its lock")
+	}
+}
+
+func (d *deadlockingStatusChange) OtherOutcome() error {
+	select {
+	case err := <-d.finished:
+		return err
+	case <-time.After(10 * time.Second):
+		return errors.New("the other transaction never finished")
+	}
+}
+
+func (d *deadlockingStatusChange) runOther() {
+	d.finished <- d.store.InTx(context.Background(), d.tenant, func(tx orders.Tx) error {
+		if err := d.cancelOrder(tx, d.second); err != nil {
+			return err
+		}
+		close(d.holdsSecond)
+		if err := d.waitForABlockedStatement(); err != nil {
+			return err
+		}
+		return d.cancelOrder(tx, d.first)
+	})
+}
+
+func (d *deadlockingStatusChange) waitForABlockedStatement() error {
+	blocked := assert.Eventually(d.t, func() bool {
+		var count int
+		err := d.pool.QueryRow(context.Background(), "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'").Scan(&count)
+		return err == nil && count > 0
+	}, 5*time.Second, 20*time.Millisecond)
+	if !blocked {
+		return errors.New("the first transaction never blocked on a lock")
+	}
+	return nil
+}
+
+func (d *deadlockingStatusChange) cancelOrder(tx orders.Tx, id uuid.UUID) error {
+	_, err := tx.ChangeOrderStatus(context.Background(), ordersdb.ChangeOrderStatusParams{ID: id, Version: 0, Status: ordersdb.OrderStatusCancelled})
 	return err
 }
 
@@ -1281,6 +1392,19 @@ func TestStore_InTxRetrying_RunsAgainAfterASerializationFailure(t *testing.T) {
 	require.Equal(t, 2, race.attempts)
 }
 
+func TestStore_InTxRetrying_RunsAgainAfterADeadlock(t *testing.T) {
+	store, pool := storeOnCleanDatabase(t, 4)
+	first := placed(t, store, acme, "A-1", noon)
+	second := placed(t, store, acme, "A-2", noon)
+	deadlock := newDeadlockingStatusChange(t, store, pool, first.ID, second.ID)
+
+	err := store.InTxRetrying(t.Context(), acme, pgx.ReadCommitted, deadlock.Run)
+
+	require.NoError(t, err)
+	require.Equal(t, 2, deadlock.attempts)
+	require.NoError(t, deadlock.OtherOutcome())
+}
+
 func TestStore_InTxRetrying_DoesNotRetryAnOrdinaryError(t *testing.T) {
 	store, _ := storeOnCleanDatabase(t, 4)
 	failing := &failingTx{err: errors.New("boom")}
@@ -1409,6 +1533,15 @@ func TestNewPool_AcceptsAConnectionToAPrimary(t *testing.T) {
 	require.Equal(t, "off", conn.Conn().PgConn().ParameterStatus("in_hot_standby"))
 }
 
+func TestNewPool_DropsEveryConnectionToAStandby(t *testing.T) {
+	cfg := newConfig()
+	cfg.URL = database.StartStandby(t)
+
+	_, err := postgres.NewPool(t.Context(), cfg)
+
+	require.ErrorContains(t, err, "too many failed attempts acquiring connection")
+}
+
 func TestMigrate_IsANoOpWhenTheDatabaseIsCurrent(t *testing.T) {
 	pool := database.NewPool(t, newConfig())
 
@@ -1430,6 +1563,6 @@ docker run --rm -v "$S":/src -w /src sqlc/sqlc:1.31.1 diff
 docker run --rm --network net -v "$S/migrations":/migrations ghcr.io/pressly/goose:v3.30.2 -dir /migrations postgres "$DATABASE_URL" up
 ```
 
-Mounting the Docker socket was enough for testcontainers-go to start `postgres:18` from inside the `golang:1.27` container, with no host override. The second command ran 31 tests green: 25 in `internal/orders`, 6 in `internal/postgres`. The goose image applied both migrations to a `postgres:18` on a Docker network and `status` listed them.
+Mounting the Docker socket was enough for testcontainers-go to start `postgres:18` from inside the `golang:1.27` container, with no host override. The second command ran 33 tests green: 26 in `internal/orders`, 7 in `internal/postgres`. The deadlock test takes about a second, the time Postgres waits (`deadlock_timeout`) before it looks for one. The standby test starts a second server inside the same `postgres:18` container with `pg_basebackup -R`, so it needs nothing but the image. The goose image applied both migrations to a `postgres:18` on a Docker network and `status` listed them.
 
 A negative control: with the setting call changed to `set_config('app.tenant_id', $1, false)` (session level), `TestStore_InTx_LeavesNoTenantSettingOnTheConnectionAfterCommit` fails with `expected: "" actual: "acme"` and `TestStore_InTx_LetsNoRowThroughOnAConnectionThatKeptNoTenant` with `expected: 0 actual: 1`.

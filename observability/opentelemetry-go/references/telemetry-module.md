@@ -1,6 +1,6 @@
 # Telemetry module — the files behind `opentelemetry` and `structured-logging`
 
-Module `example.com/shop` (Go 1.27.5, `golang:1.27`). Every file ran on 2026-12-17. The gate is `go vet ./... && go test -race -shuffle=on -count=1 ./...`; the module also passed `golangci-lint` v2.16.0 with the be-go `.golangci.yml` (`0 issues` on these files), and the four packages with tests reach 90.8% of statements (the misses are the SDK constructors' error returns). The three `otelpgx` behaviours the skill states (a child span only inside a recording span, the pool and operation metrics, a `SELECT` span under its parent) ran against `postgres:18` in a scratch test not shipped here: `persistence` owns the integration lane.
+Module `example.com/shop` (Go 1.27.5, `golang:1.27`). Every file ran on 2026-12-17. The gate is `go vet ./... && go test -race -shuffle=on -count=1 ./...`; the module also passed `golangci-lint` v2.16.0 with the be-go `.golangci.yml` (`0 issues` on these files), and each package with tests is measured on its own, with no `-coverpkg`: `httpapi` 100.0%, `outbound` 100.0%, `telemetry` 91.4% and `orders` 87.5% of statements (the misses are the SDK constructors' error returns). The three `otelpgx` behaviours the skill states (a child span only inside a recording span, the pool and operation metrics, a `SELECT` span under its parent) ran against `postgres:18` in a scratch test not shipped here: `persistence` owns the integration lane.
 
 Direct requirements (`go mod tidy` adds the rest). The contrib modules come from one contrib release, v1.48.0 (2026-12-05):
 
@@ -31,6 +31,7 @@ Contents:
 - cmd/shop/main.go
 - internal/telemetry/telemetry_test.go
 - internal/telemetry/logging_test.go
+- internal/telemetry/route_test.go
 - internal/orders/orders_test.go
 - internal/httpapi/router_test.go
 - internal/outbound/client_test.go
@@ -176,9 +177,10 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
-// RouteMiddlewares go first in the chi router's Use. chi v5.5.0 never sets
-// http.Request.Pattern, where otelhttp reads the route, so chiPattern copies
-// chi's route pattern there after the router has matched.
+// RouteMiddlewares go first in the chi router's Use. otelhttp reads the route
+// from http.Request.Pattern, which chi sets on the request it routes; a later
+// middleware that copies the request hides it, so chiPattern copies the
+// pattern back from the route context after the router has matched.
 func RouteMiddlewares() []func(http.Handler) http.Handler {
 	return []func(http.Handler) http.Handler{otelhttp.RouteMiddleware, chiPattern}
 }
@@ -298,7 +300,7 @@ func NewHandler(routes func(chi.Router), tp trace.TracerProvider, mp metric.Mete
 		otelhttp.WithTracerProvider(tp),
 		otelhttp.WithMeterProvider(mp),
 		otelhttp.WithRouteTracking(),
-		otelhttp.WithFilter(func(r *http.Request) bool { return r.URL.Path != "/healthz" && r.URL.Path != "/readyz" }),
+		otelhttp.WithFilter(func(r *http.Request) bool { return r.URL.Path != "/health/live" && r.URL.Path != "/health/ready" }),
 	)
 }
 ```
@@ -419,7 +421,7 @@ func run() error {
 	}()
 
 	routes := func(router chi.Router) {
-		router.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+		router.Get("/health/live", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	}
 	server := &http.Server{
 		Addr:              ":8080",
@@ -685,6 +687,53 @@ func TestNewLogLogger_WhenAHandlerPanics_NetHTTPLogsAnErrorLineAsJSON(t *testing
 }
 ```
 
+## internal/telemetry/route_test.go
+
+```go
+package telemetry_test
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+
+	"example.com/shop/internal/telemetry"
+)
+
+type tenantKey struct{}
+
+func withTenant(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), tenantKey{}, "acme")))
+	})
+}
+
+func TestRouteMiddlewares_WhenALaterMiddlewareCopiesTheRequest_ServerSpanIsStillNamedForThePattern(t *testing.T) {
+	spans := tracetest.NewSpanRecorder()
+	router := chi.NewRouter()
+	router.Use(telemetry.RouteMiddlewares()...)
+	router.Use(withTenant)
+	router.Get("/orders/{id}", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	handler := otelhttp.NewHandler(router, "server",
+		otelhttp.WithTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans))),
+		otelhttp.WithRouteTracking(),
+	)
+
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/orders/42", http.NoBody))
+
+	ended := spans.Ended()
+	require.Len(t, ended, 1)
+	require.Equal(t, "GET /orders/{id}", ended[0].Name())
+}
+```
+
 ## internal/orders/orders_test.go
 
 ```go
@@ -844,7 +893,7 @@ func newHarness(t *testing.T) harness {
 	handler := httpapi.NewHandler(func(r chi.Router) {
 		r.Get("/orders/{id}", ok)
 		r.Route("/v1", func(r chi.Router) { r.Get("/customers/{customerID}/orders", ok) })
-		r.Get("/healthz", ok)
+		r.Get("/health/live", ok)
 	}, sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans)), sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
 	return harness{handler: handler, spans: spans, reader: reader}
 }
@@ -941,7 +990,7 @@ func TestHandler_WhenTheMethodIsNotStandard_NameIsHTTP(t *testing.T) {
 func TestHandler_WhenThePathIsAHealthProbe_NoSpanIsRecorded(t *testing.T) {
 	h := newHarness(t)
 
-	require.Equal(t, http.StatusOK, h.get(t, http.MethodGet, "/healthz"))
+	require.Equal(t, http.StatusOK, h.get(t, http.MethodGet, "/health/live"))
 
 	require.Empty(t, h.spans.Ended())
 }

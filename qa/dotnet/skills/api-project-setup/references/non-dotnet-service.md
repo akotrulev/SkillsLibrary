@@ -307,7 +307,7 @@ public class OrdersApiTests : ServiceHostFixture
     protected override ServiceHostOptions Options { get; } = new(
         ServiceImage: "registry.example.test/orders:1.8.2",
         ServicePort: 8080,
-        ReadinessPath: "/readyz",
+        ReadinessPath: "/health/ready",
         DatabaseImage: "postgres:18",
         MigrateCommand: ["migrate", "up"],
         Environment: endpoints => new Dictionary<string, string>

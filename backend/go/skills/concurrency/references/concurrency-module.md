@@ -1,6 +1,6 @@
 # Concurrency module — the files behind `concurrency`
 
-Module `example.com/jobs` (Go 1.27.5, `golang:1.27`), with `golang.org/x/sync` v0.25.0, pgx v5.13.0 and testify v1.12.1. Every file ran on 2026-12-17. The gate is `go vet ./... && go test -race -shuffle=on -count=1 ./...`; the files marked integration run with `-tags integration` and `DATABASE_URL` pointing at `postgres:18` (18.7). `internal/pprofserver` and `internal/outbox/render*.go` are in `performance-module.md`.
+Module `example.com/jobs` (Go 1.27.5, `golang:1.27`), with `golang.org/x/sync` v0.25.0, pgx v5.13.0 and testify v1.12.1. Every file ran on 2026-12-17. The gate is `go vet ./... && go test -race -shuffle=on -count=1 ./...`; the files marked integration run with `-tags integration` and `DATABASE_URL` pointing at `postgres:18` (18.7). `internal/pprofserver` and `internal/outbox/render*.go` are in `performance-module.md`. `loop_test.go` moves the bubble's clock with `synctest.Sleep`, which needs a `go 1.27` line; on `go 1.26` each is `time.Sleep` then `synctest.Wait()` under `//nolint:forbidigo` (`go-tests.md`).
 
 Contents:
 
@@ -563,8 +563,7 @@ func TestLoop_Run_RunsOnEveryTickAfterTheFirstWait(t *testing.T) {
 		task, lock := &scriptedTask{}, &fakeLocker{held: true}
 		running := startLoop(t, newLoop(task.Run, lock, &lockedBuffer{}))
 
-		time.Sleep(3*time.Minute + 30*time.Second)
-		synctest.Wait()
+		synctest.Sleep(3*time.Minute + 30*time.Second)
 		err := running.stopAndWait()
 
 		require.NoError(t, err)
@@ -580,11 +579,9 @@ func TestLoop_Run_WaitsTheJitterBeforeTheFirstRun(t *testing.T) {
 		loop.Jitter = func(time.Duration) time.Duration { return 7 * time.Second }
 		running := startLoop(t, loop)
 
-		time.Sleep(6 * time.Second)
-		synctest.Wait()
+		synctest.Sleep(6 * time.Second)
 		runsBefore := task.runs.Load()
-		time.Sleep(2 * time.Second)
-		synctest.Wait()
+		synctest.Sleep(2 * time.Second)
 		runsAfter := task.runs.Load()
 		stopped := running.stopAndWait()
 
@@ -604,8 +601,7 @@ func TestLoop_Run_TheDefaultJitterStaysWithinATenthOfTheInterval(t *testing.T) {
 		}, &fakeLocker{held: true}, slog.New(slog.DiscardHandler))
 		running := startLoop(t, loop)
 
-		time.Sleep(time.Minute)
-		synctest.Wait()
+		synctest.Sleep(time.Minute)
 		stopped := running.stopAndWait()
 
 		require.NoError(t, stopped)
@@ -618,8 +614,7 @@ func TestLoop_Run_SkipsTheRunWhenAnotherInstanceHoldsTheLock(t *testing.T) {
 		task, lock := &scriptedTask{}, &fakeLocker{held: false}
 		running := startLoop(t, newLoop(task.Run, lock, &lockedBuffer{}))
 
-		time.Sleep(2*time.Minute + time.Second)
-		synctest.Wait()
+		synctest.Sleep(2*time.Minute + time.Second)
 		stopped := running.stopAndWait()
 
 		require.NoError(t, stopped)
@@ -633,8 +628,7 @@ func TestLoop_Run_LogsAndKeepsLoopingWhenTheLockFails(t *testing.T) {
 		task, lock, log := &scriptedTask{}, &fakeLocker{lockErr: errBoom}, &lockedBuffer{}
 		running := startLoop(t, newLoop(task.Run, lock, log))
 
-		time.Sleep(time.Minute + time.Second)
-		synctest.Wait()
+		synctest.Sleep(time.Minute + time.Second)
 		stopped := running.stopAndWait()
 
 		require.NoError(t, stopped)
@@ -659,8 +653,7 @@ func TestLoop_Run_ALostRunNeverEndsTheLoop(t *testing.T) {
 				task, lock, log := &scriptedTask{first: c.fail}, &fakeLocker{held: true}, &lockedBuffer{}
 				running := startLoop(t, newLoop(task.Run, lock, log))
 
-				time.Sleep(time.Minute + time.Second)
-				synctest.Wait()
+				synctest.Sleep(time.Minute + time.Second)
 				stopped := running.stopAndWait()
 
 				require.NoError(t, stopped)
@@ -1401,7 +1394,7 @@ func TestStream_WaitsForASlowHandlerInsteadOfBufferingAhead(t *testing.T) {
 		start := time.Now()
 
 		err := fanout.Stream(t.Context(), []string{"a", "b", "c"}, func(context.Context, string) error {
-			time.Sleep(time.Second)
+			time.Sleep(time.Second) //nolint:forbidigo // a slow handler on the bubble's fake clock
 			return nil
 		})
 
@@ -1508,7 +1501,7 @@ func (f *fakeStore) Save(ctx context.Context, event audit.Event) error {
 		<-ctx.Done()
 		return ctx.Err()
 	}
-	time.Sleep(f.delay)
+	time.Sleep(f.delay) //nolint:forbidigo // a slow store on the bubble's fake clock
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.sawAlive = ctx.Err() == nil

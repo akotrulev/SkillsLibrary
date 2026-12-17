@@ -34,7 +34,7 @@ func NewService(store OrderStore) *Service {
 
 - **Accept the small interface, return the concrete type.** The caller gets every method of what you built and decides which seam it needs. A constructor that returns an interface hides the type from the caller who needs its other methods. Effective Go makes one exception, for an unexported type that exists only to satisfy an interface (`crc32.NewIEEE` returns `hash.Hash32`); the house lint `ireturn` flags that form, so use it only with a recorded reason.
 - **The earn-it criterion:** a second implementation exists now, or a test needs a fake of an outbound seam. "We might switch databases" does not earn one. A store type with methods is the default; extract the interface in the package that calls it when the second need arrives.
-- **A `func` type replaces a one-method interface that holds no state** (`type FeeFunc func(minor int64) int64`), and `http.HandlerFunc` is the model.
+- **A `func` type replaces a one-method interface that holds no state** (`type FeeFunc func(subtotal money.Money) (money.Money, error)`), and `http.HandlerFunc` is the model.
 - **No provider-side interface listing every method of a type.** The package that defines `Store` does not also define `StoreInterface`; each consumer declares the two or three methods it calls.
 
 ## The GoF names, in Go
@@ -50,7 +50,7 @@ func NewService(store OrderStore) *Service {
 | Null Object | The usable zero value, or a no-op implementation of the consumer's interface | The caller would otherwise test for `nil` on every call |
 
 ```go
-type FeeFunc func(minor int64) int64
+type FeeFunc func(subtotal money.Money) (money.Money, error)
 
 type Shipping struct {
 	fees map[string]FeeFunc
@@ -58,17 +58,17 @@ type Shipping struct {
 
 func NewShipping() Shipping {
 	return Shipping{fees: map[string]FeeFunc{
-		"standard": func(minor int64) int64 { return minor / 100 },
-		"express":  func(minor int64) int64 { return minor/50 + 500 },
+		"standard": func(subtotal money.Money) (money.Money, error) { return subtotal.DivInt(100, money.HalfToEven) },
+		"express":  func(subtotal money.Money) (money.Money, error) { return subtotal.DivInt(50, money.HalfToEven) },
 	}}
 }
 
-func (s Shipping) Fee(method string, minor int64) (int64, error) {
+func (s Shipping) Fee(method string, subtotal money.Money) (money.Money, error) {
 	fee, ok := s.fees[method]
 	if !ok {
-		return 0, fmt.Errorf("shipping method %q: %w", method, ErrNotFound)
+		return money.Money{}, fmt.Errorf("shipping method %q: %w", method, ErrNotFound)
 	}
-	return fee(minor), nil
+	return fee(subtotal)
 }
 ```
 

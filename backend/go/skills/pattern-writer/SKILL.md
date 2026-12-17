@@ -144,7 +144,7 @@ func (s *Server) CheckAvailability(ctx context.Context, request api.CheckAvailab
 
 ## Router, server and middleware
 
-Order is **recover, trace, log, auth, limits**: a panic below is still a problem, the span exists before the log line, a request with no token is refused before its body is read. `/health/…` sits outside the protected group.
+Order is **trace, recover, auth, limits**: `otelhttp.NewHandler` with `WithRouteTracking()` wraps the router and filters out `/health/…` (outside the protected group); `otelhttp.RouteMiddleware` is first in `Use`, or every span is `GET`. A request with no token is refused before its body is read. No access-log line.
 
 ```go
 strict := api.NewStrictHandlerWithOptions(
@@ -156,7 +156,7 @@ strict := api.NewStrictHandlerWithOptions(
 	},
 )
 
-router.Use(Recoverer(mapper), otelhttp.NewMiddleware("orders"), AccessLog(deps.Logger))
+router.Use(otelhttp.RouteMiddleware, Recoverer(mapper))
 
 	protected.Use(authenticate, MaxBody(deps.MaxBodyBytes))
 ```

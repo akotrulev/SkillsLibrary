@@ -1,9 +1,10 @@
 # Go unit tests — seams, doubles and fixtures
 
-The files behind `unit-testing`, from one scratch module (`example.com/shop`, `go 1.27`, testify v1.12.1, rapid v1.3.0, goleak v1.3.0, chi v5.5.0). It was run on 2026-12-17 on `golang:1.27` (go1.27.5) with `go vet ./... && go test -race -shuffle=on -count=1 ./...`, and the 1.26-compatible subset on `golang:1.26` (go1.26.12). Every test shown passed. Nothing in it is a plugin file: a project copies the shape, not the names.
+The files behind `unit-testing`, from one scratch module (`example.com/shop`, `go 1.27`, testify v1.12.1, rapid v1.3.0, goleak v1.3.0, chi v5.5.0, `github.com/shopspring/decimal` v1.6.0). Every source file is one whole fenced block under its path in the module. Write the files, run `go mod tidy` once to write `go.sum`, then `gofmt -l .`, `go vet ./...` and `go test -race -shuffle=on -count=1 ./...`: they were run that way on 2026-12-17 on `golang:1.27` (go1.27.5), from files extracted out of this document into an empty directory. The 1.26 subset is the module with `internal/inventory/client_test.go` left out and the `go` line set to `1.26` (that file is the only one that uses `httptest.NewTestServer`); it was run on `golang:1.26` (go1.26.12) with `GOTOOLCHAIN=local`. Nothing in it is a plugin file: a project copies the shape, not the names.
 
 Contents:
 
+- `go.mod`
 - The code under test
 - Time that decides: a parameter
 - Time that waits: a synctest bubble
@@ -14,6 +15,26 @@ Contents:
 - Handlers through the real router
 - Golden file, property and fuzz
 - Equality traps
+
+## `go.mod`
+
+`go.mod`
+
+```text
+module example.com/shop
+
+go 1.27
+
+require (
+	github.com/go-chi/chi/v5 v5.5.0
+	github.com/shopspring/decimal v1.6.0
+	github.com/stretchr/testify v1.12.1
+	go.uber.org/goleak v1.3.0
+	pgregory.net/rapid v1.3.0
+)
+
+require go.yaml.in/yaml/v3 v3.0.5 // indirect
+```
 
 ## The code under test
 
@@ -226,12 +247,119 @@ func (s *Service) Get(ctx context.Context, id string) (Order, error) {
 
 ## Time that decides: a parameter
 
-`CanCancel` decides from `now`, so its test passes a value and no clock exists. The window's edge is two rows: the last instant allowed, and one nanosecond after it. `placedAt` is a package-level value the order tests share.
+`CanCancel` decides from `now`, so its test passes a value and no clock exists. The window's edge is two rows: the last instant allowed, and one nanosecond after it. `placedAt` is a package-level value the order tests share. The same file holds the tests of `NewOrder` (the expected `orders.Order` is written out as a literal) and of `SaveReceipt` (into `t.TempDir()`).
 
-`internal/orders/order_test.go` (the declaration and the table)
+The success and failure tables are separate tests, and the failure table is the one `SKILL.md` shows.
+
+`internal/orders/quantity_test.go`
 
 ```go
+package orders_test
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"example.com/shop/internal/orders"
+)
+
+func TestNewQuantity_AcceptsTheWholeRange(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  int
+		want orders.Quantity
+	}{
+		{"the smallest", 1, 1},
+		{"the largest", orders.MaxQuantity, 1000},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := orders.NewQuantity(tc.raw)
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestNewQuantity_RejectsWhatIsOutOfRange(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  int
+		want error
+	}{
+		{"zero", 0, orders.ErrQuantityTooSmall},
+		{"one above the largest", orders.MaxQuantity + 1, orders.ErrQuantityTooLarge},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := orders.NewQuantity(tc.raw)
+
+			require.ErrorIs(t, err, tc.want)
+		})
+	}
+}
+```
+
+`internal/orders/order_test.go`
+
+```go
+package orders_test
+
+import (
+	"io/fs"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"example.com/shop/internal/goldentest"
+	"example.com/shop/internal/orders"
+	"example.com/shop/internal/orders/orderstest"
+)
+
 var placedAt = time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)
+
+func TestNewOrder_PlacesEveryLine(t *testing.T) {
+	cmd := orders.PlaceOrder{
+		Reference: "REF-1",
+		Lines:     []orders.LineInput{{SKU: "abc-1234", Quantity: 2}, {SKU: "XYZ-0001", Quantity: 10}},
+	}
+
+	got, err := orders.NewOrder("ord-1", cmd, placedAt)
+
+	require.NoError(t, err)
+	assert.Equal(t, orders.Order{
+		ID:        "ord-1",
+		Reference: "REF-1",
+		Lines: []orders.Line{
+			{SKU: orderstest.ASKU(t, "ABC-1234"), Quantity: 2},
+			{SKU: orderstest.ASKU(t, "XYZ-0001"), Quantity: 10},
+		},
+		Status:   orders.StatusPlaced,
+		PlacedAt: placedAt,
+	}, got)
+}
+
+func TestNewOrder_RejectsAnEmptyCart(t *testing.T) {
+	_, err := orders.NewOrder("ord-1", orders.PlaceOrder{}, placedAt)
+
+	assert.ErrorIs(t, err, orders.ErrEmptyCart)
+}
+
+func TestNewOrder_ReportsEveryFailureOfALine(t *testing.T) {
+	cmd := orders.PlaceOrder{Lines: []orders.LineInput{{SKU: "nope", Quantity: 5000}}}
+
+	_, err := orders.NewOrder("ord-1", cmd, placedAt)
+
+	assert.ErrorIs(t, err, orders.ErrInvalidSKU)
+	assert.ErrorIs(t, err, orders.ErrQuantityTooLarge)
+}
 
 func TestOrder_CanCancel_UntilTheWindowCloses(t *testing.T) {
 	cases := []struct {
@@ -251,7 +379,38 @@ func TestOrder_CanCancel_UntilTheWindowCloses(t *testing.T) {
 		})
 	}
 }
+
+func TestOrder_Receipt_MatchesTheGoldenFile(t *testing.T) {
+	order := orderstest.AnOrder(t).WithLines(
+		orders.Line{SKU: orderstest.ASKU(t, "ABC-1234"), Quantity: 2},
+		orders.Line{SKU: orderstest.ASKU(t, "XYZ-0001"), Quantity: 10},
+	).Build()
+
+	goldentest.Equal(t, "receipt.golden", order.Receipt())
+}
+
+func TestOrder_SaveReceipt_WritesTheReceipt(t *testing.T) {
+	order := orderstest.AnOrder(t).Build()
+	path := filepath.Join(t.TempDir(), "receipt.txt")
+
+	require.NoError(t, order.SaveReceipt(path))
+
+	written, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "Order ord-1 placed 2026-12-17T09:00:00Z\nABC-1234 x 2\n", string(written))
+}
+
+func TestOrder_SaveReceipt_ReportsAnUnwritablePath(t *testing.T) {
+	order := orderstest.AnOrder(t).Build()
+	path := filepath.Join(t.TempDir(), "missing", "receipt.txt")
+
+	err := order.SaveReceipt(path)
+
+	assert.ErrorIs(t, err, fs.ErrNotExist)
+}
 ```
+
+`TestOrder_Receipt_MatchesTheGoldenFile` is the golden test described under "Golden file, property and fuzz"; the file it reads is `internal/orders/testdata/receipt.golden`, shown there.
 
 ## Time that waits: a synctest bubble
 
@@ -1137,20 +1296,9 @@ func Equal(t testing.TB, name string, got string) {
 }
 ```
 
-`internal/orders/order_test.go` (the golden test)
+The golden test is `TestOrder_Receipt_MatchesTheGoldenFile` in `internal/orders/order_test.go`, above. The file it reads:
 
-```go
-func TestOrder_Receipt_MatchesTheGoldenFile(t *testing.T) {
-	order := orderstest.AnOrder(t).WithLines(
-		orders.Line{SKU: orderstest.ASKU(t, "ABC-1234"), Quantity: 2},
-		orders.Line{SKU: orderstest.ASKU(t, "XYZ-0001"), Quantity: 10},
-	).Build()
-
-	goldentest.Equal(t, "receipt.golden", order.Receipt())
-}
-```
-
-`testdata/receipt.golden`
+`internal/orders/testdata/receipt.golden`
 
 ```text
 Order ord-1 placed 2026-12-17T09:00:00Z
@@ -1163,6 +1311,56 @@ XYZ-0001 x 10
 `internal/orders/sku_test.go`
 
 ```go
+package orders_test
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"pgregory.net/rapid"
+
+	"example.com/shop/internal/orders"
+)
+
+func TestParseSKU_AcceptsAWellFormedSKU(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{"already canonical", "ABC-1234", "ABC-1234"},
+		{"lower case with spaces around it", "  abc-1234 ", "ABC-1234"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := orders.ParseSKU(tc.raw)
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got.String())
+		})
+	}
+}
+
+func TestParseSKU_RejectsWhatIsNotASKU(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+	}{
+		{"too short", "ABC-123"},
+		{"no dash", "ABCD1234"},
+		{"a digit among the letters", "AB1-1234"},
+		{"a letter among the digits", "ABC-12A4"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := orders.ParseSKU(tc.raw)
+
+			require.ErrorIs(t, err, orders.ErrInvalidSKU)
+		})
+	}
+}
+
 func TestParseSKU_RoundTripsAnyCanonicalText(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		text := rapid.StringMatching(`[A-Z]{3}-[0-9]{4}`).Draw(rt, "text")
@@ -1195,7 +1393,7 @@ go test fuzz v1
 string("ſſſ-1234")
 ```
 
-The fuzz run: `go test -run xxx -fuzz FuzzParseSKU -fuzztime 10s ./internal/orders/` made 231,761 executions in 11 s and found nothing. The property round-trip test and the table tests of `ParseSKU` are in the same file.
+The fuzz run: `go test -run xxx -fuzz FuzzParseSKU -fuzztime 10s ./internal/orders/` made 163,936 executions in 11 s and found nothing (run on 2026-12-17 on the extracted module). The property round-trip test and the table tests of `ParseSKU` are in the same file.
 
 ## Equality traps
 

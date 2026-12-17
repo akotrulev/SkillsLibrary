@@ -24,4 +24,4 @@ Severity tags as in the core Go rules: **blocker**, **major**, **minor**, **nit*
 - A ticker drops ticks for a slow run, so a run is never overlapped by itself; a `time.Sleep` never paces a loop. *major*
 - Each run records its start, end and the items done, skipped and failed. A condition that needs attention is a metric with an alert plus one `Warn`, not an `Error` per item. *major*
 - A best-effort side effect (a notification) never rolls back the state it announces. *major*
-- Unit tests call the run method directly, in a `synctest` bubble that covers the trigger instant, the clamp, a held lock, a lock error, a failing and a panicking run, and a signal-stopped run; the lock and the jitter are fields a test replaces. Never the loop or the lifecycle service. *major*
+- Unit tests drive the loop through its exported `Run`, in a `synctest` bubble that covers each tick, the first-run wait, the clamp, a held lock, a lock error, a failing and a panicking run, and a signal-stopped run; the task, the lock and the jitter are values a test replaces. A job test never reaches the unexported run method and never starts the lifecycle service. *major*

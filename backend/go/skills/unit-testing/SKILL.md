@@ -30,7 +30,7 @@ Read `go.mod`; the lanes are `go 1.27` primary and `go 1.26` supported (below it
 |---|---|---|
 | `t.Context()`, `t.Chdir`, `b.Loop()` | 1.24 | present on both lanes |
 | `testing/synctest`: `Test`, `Wait` | 1.25 (1.24: experiment, `synctest.Run`) | present on both lanes |
-| `synctest.Sleep`, `httptest.NewTestServer` | **1.27** | `go 1.26`: build error `requires go1.27 or later (module is go1.26)`; a 1.26 toolchain: `undefined`. Use `time.Sleep` plus `Wait`, and a fake `RoundTripper` |
+| `synctest.Sleep`, `httptest.NewTestServer` | **1.27** | `go 1.26`: build error `requires go1.27 or later (module is go1.26)`; a 1.26 toolchain: `undefined`. Use `time.Sleep` plus `Wait` under `//nolint:forbidigo`, and a fake `RoundTripper` |
 | `errors.AsType` | 1.26 | present on both lanes |
 
 ## Selection matrix
@@ -163,7 +163,7 @@ The tests cover **at least 80% of the statements in the code the change wrote**:
 
 - **Design for every branch; the number is a floor.** Before writing tests, list the decisions in the code: each `if`/`else` arm, `switch` case and default, guard return, `errors.Is` arm, a loop run zero and many times, and **each operand of `&&` and `||`**, which the measure cannot see. Give each a test or a table row that asserts its effect.
 - **Only an asserting test counts.** Gremlins is how a hollow one is found.
-- **Without `-coverpkg=./...`** (a package's tests would then cover other packages: `0.0%` became `64.3%` in a check), and **without `-tags integration`**: the integration lane never counts toward the unit floor.
+- **Without `-coverpkg=./...`** (a package's tests would then cover other packages: `0.0%` became `75.0%` in a check), and **without `-tags integration`**: the integration lane never counts toward the unit floor.
 - **Left out by name**, each named in the report: generated files (`*.gen.go`, sqlc output), `cmd/<app>/main.go`, the config struct, DTOs, and the `*test` support packages.
 - **Measure** with the three commands in `references/coverage-measure.md` over the changed files; the last line is `total: (statements) NN.N%`. Existing thin code is ranked in `references/risk-hotspots.md`.
 - **Below the floor, write the missing tests.** `awk 'NR>1 && $NF==0' changed.out` lists the blocks no test ran. A branch no behaviour test can reach is usually dead code: delete it.

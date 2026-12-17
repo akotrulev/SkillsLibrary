@@ -83,12 +83,12 @@ In a service with a `Service.Run`, hand `providers.Shutdown` to its `Flush` (`co
 
 ## HTTP — router, route pattern, outbound client
 
-**Server:** `otelhttp.NewHandler(router, "server", …)` around the whole router, with `WithTracerProvider`, `WithMeterProvider`, `WithRouteTracking()` and a `WithFilter` that drops `/healthz` and `/readyz` (probes otherwise dominate the traces). **Client:** `otelhttp.NewTransport(http.DefaultTransport, …)` as the `Transport` of every outbound `http.Client`, which also puts `traceparent` on the request: the child span's id is in the header, the trace id is the caller's (tested).
+**Server:** `otelhttp.NewHandler(router, "server", …)` around the whole router, with `WithTracerProvider`, `WithMeterProvider`, `WithRouteTracking()` and a `WithFilter` that drops `/health/live` and `/health/ready` (probes otherwise dominate the traces). **Client:** `otelhttp.NewTransport(http.DefaultTransport, …)` as the `Transport` of every outbound `http.Client`, which also puts `traceparent` on the request: the child span's id is in the header, the trace id is the caller's (tested).
 
 **A span name and `http.route` are the route pattern, never the raw path.** Settled 2026-12-17 against chi v5.5.0 and otelhttp v0.73.0:
 
-- otelhttp reads the route from `http.Request.Pattern`, which `http.ServeMux` sets and **chi v5.5.0 never does**. Bare, a chi service gets the span name `GET` (method only), no `http.route` on the span, and **no `http.route` on `http.server.request.duration`**; the raw path is only the `url.path` span attribute. An unknown method is `HTTP`, with `http.request.method=_OTHER`.
-- otelhttp v0.73.0 added `RouteMiddleware` and `WithRouteTracking()` for exactly this case, a router that copies the request. Place `otelhttp.RouteMiddleware` first in chi's `Use`, then a middleware that copies chi's pattern into `Request.Pattern` once the router has matched:
+- otelhttp reads the route from `http.Request.Pattern`, which **chi v5.5.0 sets only on its own copy of the request**, so a handler around the router never sees it. Bare, a chi service gets the span name `GET` (method only), no `http.route` on the span, and **no `http.route` on `http.server.request.duration`**; the raw path is only the `url.path` span attribute. An unknown method is `HTTP`, with `http.request.method=_OTHER`.
+- otelhttp v0.73.0 added `RouteMiddleware` and `WithRouteTracking()` for exactly this case, a router that copies the request. Place `otelhttp.RouteMiddleware` first in chi's `Use`, then a middleware that copies chi's pattern back from the route context: a later middleware that calls `r.WithContext` hides it again, and the span is `GET` (tested):
 
 ```go
 func RouteMiddlewares() []func(http.Handler) http.Handler {

@@ -45,7 +45,7 @@ How the rows are wired:
 
 - The config is version 2. A v1 file does not run on golangci-lint v2: `golangci-lint migrate` converts it, and `golangci-lint config verify` checks a config against the schema, so CI runs it.
 - `gofumpt` and `goimports` are **formatters**, listed under `formatters:` and run by `golangci-lint fmt` (`fmt --diff` prints what would change); a project adds `goimports.local-prefixes` with its module path. They are not rows of `linters.enable`.
-- `forbidigo` with `analyze-types: true` sees through an import alias and matches a method by its type (`decimal.Decimal.Div`), so `pkg` pins the package. Every ban carries a `msg`, and a path-scoped exclusion names the message it lifts, so lifting one ban never lifts another. The `os.Getenv` ban is lifted in `cmd/` and in any `config` folder, `os.Exit` and `log.Fatal` in `cmd/<app>/main.go` and `os.Exit` in a test's `TestMain`, `fmt.Print*` in `cmd/`, the decimal bans in tests, and `time.Sleep` is banned only in tests.
+- `forbidigo` with `analyze-types: true` sees through an import alias and matches a method by its type (`decimal.Decimal.Div`), so `pkg` pins the package. Every ban carries a `msg`, and a path-scoped exclusion names the message it lifts, so lifting one ban never lifts another. The `os.Getenv` ban is lifted in `cmd/` and in any `config` folder, `os.Exit` and `log.Fatal` in `cmd/<app>/main.go` and `os.Exit` in a test's `TestMain`, `fmt.Print*` in `cmd/`, the decimal bans in tests, and `time.Sleep` is banned only in tests. A `time.Sleep` that stays inside a `synctest` bubble (a slow fake, or the test body on a `go 1.26` line) carries `//nolint:forbidigo` with its reason (`go-tests.md`).
 - `reassign` defaults to `EOF` and `Err.*`; the patterns add the package variables of `shopspring/decimal` that change every caller in the process.
 - `ireturn` flags the generated strict server's methods (`CheckAvailability` returns `api.CheckAvailabilityResponseObject`): the contract demands the interface, so the exclusion matches `ResponseObject)`.
 - `gochecknoglobals`, `gosec` and `unparam` are off in `_test.go` files: the `-update` flag and the `TestMain` fixture are the sanctioned package variables of a test binary.
@@ -148,7 +148,7 @@ linters:
           pkg: ^github.com/shopspring/decimal$
           msg: Div reads DivisionPrecision; use DivRound or QuoRem
         - pattern: ^time\.Sleep$
-          msg: wait on a condition or a synctest bubble
+          msg: wait on a condition; in a synctest bubble use synctest.Sleep
     govet:
       enable:
         - copylocks

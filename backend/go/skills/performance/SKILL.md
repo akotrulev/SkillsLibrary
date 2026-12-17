@@ -48,13 +48,12 @@ B/op       1286.48Ki ± 0%  16.00Ki ± 0%   -98.76% (p=0.002 n=6)
 allocs/op  802.000 ± 0%    1.000 ± 0%     -99.88% (p=0.002 n=6)
 ```
 
-**Send stderr away** (`2>/dev/null`): the `go: downloading …` lines of a cold module cache landed in the file and `benchstat` printed each file as a table of its own instead of a comparison (run). Compare on one machine, one load; `± 2%` to `± 8%` is the noise to beat. A shared CI runner adds noise of its own: compare runs from one machine.
+**Send stderr away** (`2>/dev/null`): the `go: downloading …` lines of a cold module cache landed in the file and `benchstat` printed each file as a table of its own instead of a comparison (run). Compare on one machine, one load; `± 2%` to `± 8%` is the noise to beat. A shared CI runner adds noise of its own: compare runs from one machine. On a machine busy with other builds the same benchmark gave `±` over 30% (run): that figure measures the load, so rerun it idle.
 
 ## Profiles
 
 ```
 go test -run '^$' -bench 'RenderNaive$' -benchmem -cpuprofile cpu.out -memprofile mem.out ./internal/outbox
-cd internal/outbox
 go tool pprof -top -nodecount=6 outbox.test cpu.out
 go tool pprof -sample_index=alloc_space -top -nodecount=4 outbox.test mem.out
 ```

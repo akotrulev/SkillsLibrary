@@ -7,7 +7,7 @@ Set-up of a new module (versions read 2026-12-17):
 ```
 go mod init example.com/orders
 go get -tool github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.9.0
-go get github.com/go-chi/chi/v5@v5.5.0 github.com/auth0/go-jwt-middleware/v3@v3.4.1 github.com/cenkalti/backoff/v5@v5.0.3 github.com/caarlos0/env/v11@v11.4.2 go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp@v0.73.0 golang.org/x/oauth2@v0.38.0 github.com/oapi-codegen/runtime@v1.10.0
+go get github.com/go-chi/chi/v5@v5.5.0 github.com/auth0/go-jwt-middleware/v3@v3.4.1 github.com/cenkalti/backoff/v5@v5.0.3 github.com/caarlos0/env/v11@v11.4.2 go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp@v0.73.0 go.opentelemetry.io/otel/sdk@v1.48.0 golang.org/x/oauth2@v0.38.0 github.com/oapi-codegen/runtime@v1.10.0
 go generate ./... && go mod tidy
 ```
 
@@ -184,6 +184,7 @@ import (
 	"github.com/auth0/go-jwt-middleware/v3/jwks"
 	"github.com/caarlos0/env/v11"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/otel"
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/clientcredentials"
 
@@ -240,6 +241,8 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 		Auth:         auth.Config{KeyFunc: keys.KeyFunc, Issuer: cfg.AuthIssuer, Audience: cfg.AuthAudience},
 		Ready:        func(context.Context) error { return nil },
 		Logger:       logger,
+		Tracer:       otel.GetTracerProvider(),
+		Meter:        otel.GetMeterProvider(),
 		MaxBodyBytes: cfg.MaxBodyBytes,
 	})
 	if err != nil {
@@ -608,11 +611,11 @@ import (
 	"log/slog"
 	"net/http"
 	"runtime/debug"
-	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/go-chi/chi/v5/middleware"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
 
 	"example.com/orders/api"
 	"example.com/orders/internal/auth"
@@ -623,6 +626,8 @@ type Dependencies struct {
 	Auth         auth.Config
 	Ready        func(context.Context) error
 	Logger       *slog.Logger
+	Tracer       trace.TracerProvider
+	Meter        metric.MeterProvider
 	MaxBodyBytes int64
 }
 
@@ -642,7 +647,7 @@ func NewHandler(deps Dependencies) (http.Handler, error) {
 	)
 
 	router := chi.NewRouter()
-	router.Use(Recoverer(mapper), otelhttp.NewMiddleware("orders"), AccessLog(deps.Logger))
+	router.Use(otelhttp.RouteMiddleware, Recoverer(mapper))
 	router.NotFound(func(w http.ResponseWriter, r *http.Request) { mapper.Write(w, r, ErrRouteNotFound) })
 	router.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) { mapper.Write(w, r, ErrMethodNotAllowed) })
 	router.Get("/health/live", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
@@ -657,7 +662,16 @@ func NewHandler(deps Dependencies) (http.Handler, error) {
 		protected.Use(authenticate, MaxBody(deps.MaxBodyBytes))
 		api.HandlerWithOptions(strict, api.ChiServerOptions{BaseRouter: protected, ErrorHandlerFunc: mapper.Request})
 	})
-	return router, nil
+	return otelhttp.NewHandler(router, "server",
+		otelhttp.WithTracerProvider(deps.Tracer),
+		otelhttp.WithMeterProvider(deps.Meter),
+		otelhttp.WithRouteTracking(),
+		otelhttp.WithFilter(notAHealthProbe),
+	), nil
+}
+
+func notAHealthProbe(r *http.Request) bool {
+	return r.URL.Path != "/health/live" && r.URL.Path != "/health/ready"
 }
 
 func MaxBody(limit int64) func(http.Handler) http.Handler {
@@ -683,22 +697,6 @@ func Recoverer(mapper *ErrorMapper) func(http.Handler) http.Handler {
 				mapper.Write(w, r, fmt.Errorf("panic: %v\n%s", recovered, debug.Stack()))
 			}()
 			next.ServeHTTP(w, r)
-		})
-	}
-}
-
-func AccessLog(log *slog.Logger) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			started := time.Now()
-			recorder := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
-			next.ServeHTTP(recorder, r)
-			log.InfoContext(r.Context(), "request",
-				"method", r.Method,
-				"route", chi.RouteContext(r.Context()).RoutePattern(),
-				"status", recorder.Status(),
-				"duration_ms", time.Since(started).Milliseconds(),
-			)
 		})
 	}
 }
@@ -946,6 +944,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/metric/noop"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
 
 	"example.com/orders/internal/auth"
@@ -964,21 +965,25 @@ type harness struct {
 	handler http.Handler
 	issuer  tokenIssuer
 	logs    *strings.Builder
+	spans   *tracetest.SpanRecorder
 }
 
 func newHarness(t *testing.T, stock stockFunc, maxBody int64) harness {
 	t.Helper()
 	issuer := newTokenIssuer(t)
 	logs := &strings.Builder{}
+	spans := tracetest.NewSpanRecorder()
 	handler, err := httpapi.NewHandler(httpapi.Dependencies{
 		Stock:        stock,
 		Auth:         auth.Config{KeyFunc: issuer.KeyFunc, Issuer: testIssuer, Audience: testAudience},
 		Ready:        func(context.Context) error { return nil },
 		Logger:       slog.New(slog.NewJSONHandler(logs, nil)),
+		Tracer:       sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans)),
+		Meter:        noop.NewMeterProvider(),
 		MaxBodyBytes: maxBody,
 	})
 	require.NoError(t, err)
-	return harness{handler: handler, issuer: issuer, logs: logs}
+	return harness{handler: handler, issuer: issuer, logs: logs, spans: spans}
 }
 
 func (h harness) do(t *testing.T, method, path, body, token string) *httptest.ResponseRecorder {
@@ -1151,6 +1156,25 @@ func TestProblemCarriesTheTraceId(t *testing.T) {
 	h.handler.ServeHTTP(recorder, request)
 
 	assert.Equal(t, traceID.String(), decodeProblem(t, recorder).TraceID)
+}
+
+func TestServerSpanIsNamedForTheRoutePattern(t *testing.T) {
+	h := newHarness(t, stockOf(5), 1024)
+
+	h.do(t, http.MethodGet, "/orders/abc", "", h.issuer.Token(t, "read:orders"))
+
+	ended := h.spans.Ended()
+	require.Len(t, ended, 1)
+	assert.Equal(t, "GET /orders/{id}", ended[0].Name())
+}
+
+func TestHealthProbesAreNotTraced(t *testing.T) {
+	h := newHarness(t, stockOf(5), 1024)
+
+	h.do(t, http.MethodGet, "/health/live", "", "")
+	h.do(t, http.MethodGet, "/health/ready", "", "")
+
+	assert.Empty(t, h.spans.Ended())
 }
 
 func TestHealth(t *testing.T) {
