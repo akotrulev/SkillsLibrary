@@ -13,44 +13,35 @@ performance, money, rules, a self-audit, telemetry), not `be-dotnet`'s list tran
 - **The kept plugins work with a Go service**: `qa-dotnet` starts and drives one, `devops` builds, images
   and pipes one.
 
-**Status:** Written 2026-12-17 and revised the same day after review (D3–D7 rewritten, D8–D17 added, tasks
-renumbered from 7 to 14, D17). B1 has landed: `be-go` is registered (agent, command, `patterns`), `be-python`
-is marked frozen, the name check bans `-go`, and the manifest has 27 plugins. B2 has landed: `patterns-apply`
-holds the contract-first skeleton (strict server, one error mapper, auth, outbound client, `## Module
-boundaries`), compiled and tested in Docker, with its files in a reference (D19). B3 has landed: `persistence`
-holds the pgx pool, sqlc, goose, `InTx`, the transaction-local tenant setting, error mapping, bulk and keyset
-reads, the outbox and the integration lane; its module (31 integration tests on `postgres:18` through
-testcontainers-go) passed, alone and merged into B2's skeleton (D20). B4 has landed: `unit-testing` holds the
-house test rules in Go's form (the fence, table tests as the only loop, the seams with `synctest`, the statement
-floor and its three commands, CRAP) and its module passed under `-race -shuffle=on` on Go 1.27 and, in part, 1.26
-(D21); a maintained Go mutation tool exists (Gremlins). B5 has landed: `concurrency` holds ownership,
-`context`, channels, shared state, the clamped and jittered job loop with a lock, and the ordered shutdown;
-`performance` holds the benchmark loop, pprof on an internal listener, the flight recorder, the container runtime
-and the build; both modules passed under `-race -shuffle=on` on Go 1.27 and, in part, 1.26, the three Postgres
-tests passed on `postgres:18`, and the benchmark went from 802 to 1 allocation (D22). B6 has landed: `money` holds
-§5's table and thirteen rules, with the `Money` type and its tests (`internal/money`: 100.0% of statements, 26
-hand-made mutants each killed, a fuzz target, `-race -shuffle=on`) and the `NUMERIC`/`BIGINT` round trip through
-pgx and sqlc on `postgres:18`; three points of §5 differ from what ran (D23). B7 has landed: `rules` and its nine rule files (`go.md` to
-`go-tests.md`, each with `paths:`) and the reviewer `conventions-review` are registered; the `.golangci.yml` in
-`go-lint.md` passes `golangci-lint config verify` on v2.16.0 and reports 19 `forbidigo` bans in a scratch
-module (all but `http.PostForm`, which shares `Post`'s pattern), `rowserrcheck` is in and `sqlclosecheck` out (D24). Run over B2–B6's code it reports 37 findings, which G1
-fixes or marks with a reasoned `//nolint`. B8 has landed: `standards-audit` holds a 268-row checklist in fifteen
-sections (A–O), one row per rule of the nine rule files, each with a `git grep`, tool or file-to-read lead (all 341 `git`
-leads ran without error; D25), and `/be-go:audit` is registered. O1 has landed: `observability-engineer-go`, `opentelemetry`, `structured-logging` and
-`/be-go:observability` are registered in `be-go` with the four shared observability skills (27 plugins); the SDK setup,
-the slog handler with `trace_id`, the chi route bridge (chi v5.5.0 sets no `Request.Pattern`, so bare `otelhttp` names every
-span `GET`, D26) and 24 tests passed in Docker on go1.27.5 under `-race -shuffle=on`; the checklist's N8, N9 and N11 are
-corrected. R1 has landed: routing in kept files outside `qa/` names `be-dotnet` and `be-go`, `be-python` only as frozen,
-and `plan-format.md` has the Go gate example and the statement-coverage row. R2 has landed: `qa-dotnet` has
-`non-dotnet-service.md` (a Testcontainers fixture that starts a service image with its Postgres, migrates by exit code, waits on
-readiness and exports `API_BASE_URL`; a `Process.Start` variant; what a black-box suite cannot do and who does it, D27), and the
-other R2 rows route the backend agent as `be-dotnet` or `be-go`. R3 has landed: `devops/docker` has a Go template (`golang:1.27-trixie` build, distroless static `:nonroot` runtime, `GOMEMLIMIT`, no `GOMAXPROCS`, the goose one-shot) that built a 9 MB image over the skeleton, ran as uid 65532 and answered `/health/live`, and the three CI skills have a Go job set beside .NET (D28); `aws-deployment` names Go. M1 has landed: `be-go`'s manifest description, `README.md`, `docs/skills-catalog.md` and `CLAUDE.md` describe Go as the second current backend stack (27 plugins, seven frozen, `be-python` among them, 82 command files), and `CONTRIBUTING.md` needed no change (D29). Next: G1. Built but
-unverified: no real Go image has been started by the R2 fixture (a fake image stood in), no pipeline block has run on a GitHub, GitLab or Azure runner, no audit has been run on a Go project, the checklist's tool-run leads were not executed, `numeric[]`, `CopyFrom` and `pgx.Batch` with a decimal, the lease-row SQL, the Green Tea and PGO gains, no session has loaded `be-go` or `observability-engineer-go`, `Setup` with export on has reached no real Collector, no project has run `/be-go:rules`, no Auth0 tenant has issued a token to the skeleton, the lint config has run on no real project, `tparallel`, `copyloopvar` and `gocritic` were not provoked,
-`PrepareConn`'s rejecting branch and the `40P01` retry have not run, and Gremlins' command is from its
-documentation, not run. The Go code the skills show is compiled
-and tested in Docker by the task that writes it (§7), but no service has been built from the skills. The first
-user of the lane is the agentic-shop .NET-vs-Go rewrite race. Its plans name the agents `be-go` and
-`observability-engineer-go`, and they run only after this plan is filed and the user restarts.
+**Status:** Landed 2026-12-17. `be-go` is the library's second current backend stack: ten skills (`patterns`,
+`patterns-apply`, `persistence`, `unit-testing`, `concurrency`, `performance`, `money`, `rules` with nine rule files,
+`conventions-review`, `standards-audit`), `/be-go`, `/be-go:audit`, `/be-go:rules`, `/be-go:observability`, the agents
+`be-go` and `observability-engineer-go`, and the Go telemetry skills with the four shared Grafana skills. `be-python`
+is frozen (2026-12-17, the seventh frozen plugin, 27 plugins); routing in kept files names `be-dotnet` and `be-go`;
+`qa-dotnet` starts and drives a non-.NET service; `devops` builds, images and pipes a Go service; README, catalog and
+`CLAUDE.md` describe it. The Go code the skills show was compiled and tested in Docker by the task that wrote it
+(§7). G1 ran §8: one failure (a `BeforeAcquire` mention in `standards-audit`'s checklist row F3 that §8's filter did
+not recognise, reworded to "never `BeforeAcquire`"), then green on both runs; `master` had nothing to merge.
+Every row of §3's "not verified" table was settled by its named task.
+**Unverified:**
+- No session has loaded `be-go` or `observability-engineer-go`, and no project has run `/be-go:rules`. The user
+  restarts, types `/be-go`, and installs it in the first Go project.
+- No service has been built from the skills. The first user is the agentic-shop .NET-vs-Go rewrite race; its plans
+  name `be-go` and `observability-engineer-go`.
+- No real Go image has been started by the R2 fixture (a fake image stood in); no pipeline block has run on a GitHub,
+  GitLab or Azure runner; no audit has been run on a Go project, and the checklist's tool-run leads were not executed.
+- `numeric[]`, `CopyFrom` and `pgx.Batch` with a decimal, the lease-row SQL, the Green Tea and PGO gains,
+  `PrepareConn`'s rejecting branch and the `40P01` retry have not run; Gremlins' command is from its documentation.
+- `Setup` with export on has reached no real Collector; no Auth0 tenant has issued a token to the skeleton.
+- The lint config has run on no real project; `tparallel`, `copyloopvar` and `gocritic` were not provoked.
+
+**Follow-ups, outside §8 (not done here):**
+- B7 ran `golangci-lint` over B2–B6's scratch code and reported 37 findings (B2 11, B3 2, B4 5, and the rest in B5/B6;
+  B7's As built lists them), none a lint-config fault. The skills' Go code was not changed, and the scratch modules
+  were not kept. The affected snippets (`decodeProblem`, the `thelper` table-row closures, `errcheck` on
+  `Body.Close`, the package `var`s) should be reshaped or given a reasoned `//nolint` the next time a skill's code is
+  touched.
+- `docs/skills-catalog.md:345,350` describe devops without a stack. Neither is wrong; they do not name Go.
 
 **Test design:** none. The plan serves no stories. It adds skill text and manifest entries, and changes one
 check script. The checks are the scripts that already exist (`tools/plugin-surface-check.py`,
@@ -2003,6 +1994,21 @@ the commands in §8.
   settle. The user restarts, types `/be-go`, and installs it in the first Go project.
 - **Not in G1:** new content. A finding outside §8 goes into Status as a follow-up.
 
+- **As built (2026-12-17):**
+  - §8 saved to a scratchpad file and run with `bash`. Run 1: `plugin-surface-check` `OK`; `skill-lint | tail -1`
+    `0 findings`; `token-audit --violations-only | tail -2` `1  be-java` (the baseline); `pytest tools/test_skill_lint.py -q`
+    `95 passed`; `qa-version-check` `OK`; the `be-python` grep printed one line, `README.md:145`, the "Frozen lanes" row
+    (a non-routing mention, M1's As built); the `be-dotnet\` · \`be-python` and `observability-engineer-{dotnet,java,node}`
+    greps printed nothing; the translated-.NET grep printed nothing; `paths:` count `9`; the manifest script `OK`.
+  - **One failure:** the `emit_interface|BeforeAcquire|…` grep printed
+    `backend/go/skills/standards-audit/references/conformance-checklist.md:138` (row F3: "`PrepareConn`, not
+    `BeforeAcquire`"), a correct negative statement that §8's filter does not match. Fixed at that row: "not" became
+    "never" (1 insertion, 1 deletion). Rerun of the grep: nothing.
+  - Run 2 (the whole of §8 once more): every line as in run 1, with the fifth grep now empty.
+  - `git rev-list --count HEAD..master` is `0`: `master` has nothing the branch lacks, so close-out step 6 had no
+    merge to make.
+  - Status rewritten as the final one. The plan has no `docs/plans/implemented/README.md` to add a row to.
+
 ## Close-out — every task
 
 Before you stop, in this order, in this file. Another task may be running in this working tree:
@@ -2064,42 +2070,4 @@ session that runs the task; the Docker runs are local containers.
 | G1 | `docs` | `general-purpose` | M1 | — | ~95k |
 | — | restart, type `/be-go`, then install it in the first Go project | **the user** | G1 | — | — |
 
-B1, B2, B3, B4, B5, B6, B7, B8, O1, R1, R2, R3 and M1 have landed; every other prompt below is live.
-
----
-
-### G1 — The whole sweep, and filing the plan (general-purpose, docs)
-
-````
-Depends on: M1
-Agent: general-purpose · Stack: docs
-
-Task G1 of docs/plans/020-be-go-lane.md: run §8 on the whole tree, fix what fails, and file the plan.
-
-Deliverable: every command in §8 passes on the merged tree, and the plan is filed.
-
-Read, in this order:
-1. CLAUDE.md.
-2. The plan: §3's "Not verified at plan time" table, §8, every task's As built notes, ## Decisions (anything
-   dated after 2026-12-17), task G1, and "Close-out — every task".
-
-Gate (this is the last runnable task, so it runs the whole set once more across the plan, in order): the
-commands in §8, saved to a scratchpad file and run with bash.
-
-Fix loop: run §8 once. Fix each failure at the narrowest file, rerun only what failed, then run §8 once more
-to close. Merge master into the plan's branch (close-out step 6) when the plan ran on one.
-
-Then:
-- Status: what the plan delivered; as unverified, that no session has loaded be-go or run /be-go:rules, that
-  no service has been built from the skills, and each row of §3's "not verified" table no task settled. The
-  user restarts, types /be-go, and installs it in the first Go project.
-- You are the last task. Deleting your block files the plan: git mv it to docs/plans/implemented/ in the same
-  follow-up commit.
-
-Traps:
-- git grep, not grep. A grep that "prints nothing" under ugrep proves nothing.
-- A finding outside §8 is a Status follow-up, not new content.
-
-Commit: `docs: 020 sweep green, As built and final Status (020 G1)`.
-Close out per the plan's "Close-out — every task" before you stop.
-````
+All fourteen tasks have landed; no prompt blocks remain.
