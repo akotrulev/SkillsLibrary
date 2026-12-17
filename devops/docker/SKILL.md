@@ -1,18 +1,18 @@
 ---
 name: docker
-description: Use when writing or improving Dockerfiles for .NET/Java/Node services (multi-stage, base image, non-root). Triggers "write a Dockerfile", "shrink this image". Not for orchestration (kubernetes).
+description: Use when writing or improving Dockerfiles for .NET/Go/Java/Node services (multi-stage, base image, non-root). Triggers "write a Dockerfile", "shrink this image". Not for orchestration (kubernetes).
 disable-model-invocation: true
 ---
 
 # DevOps — Docker
 
-Authors production-grade Dockerfiles for the library's three backend stacks (.NET 10 primary, 8/9 supported / Java 21 / Node 24 LTS) and for SPA frontends. Standardizes on multi-stage builds, distroless or minimal base images, pinned versions, non-root execution, OCI labels, `HEALTHCHECK`, and image-level CVE scanning.
+Authors production-grade Dockerfiles for the library's backend stacks (.NET 10 primary, 8/9 supported / Go 1.27 primary, 1.26 supported / Java 21 / Node 24 LTS) and for SPA frontends. Standardizes on multi-stage builds, distroless or minimal base images, pinned versions, non-root execution, OCI labels, `HEALTHCHECK`, and image-level CVE scanning.
 
-**Version policy:** .NET 10 is primary (noble-based images); .NET 8/9 remain supported — detect the project's `TargetFramework` and match the base-image channel (`8.0-jammy-*` / `9.0-*` / `10.0-noble-*`). Never put a project on a newer runtime image than its TFM. Node 20 is EOL (Apr 2026) — use 24 (active LTS) or 22.
+**Version policy:** .NET 10 is primary (noble-based images); .NET 8/9 remain supported — detect the project's `TargetFramework` and match the base-image channel (`8.0-jammy-*` / `9.0-*` / `10.0-noble-*`). Never put a project on a newer runtime image than its TFM. Node 20 is EOL (Apr 2026) — use 24 (active LTS) or 22. Go 1.27 primary, 1.26 supported: the `golang` image is `go.mod`'s `go` line, never newer.
 
 ## Inputs needed
 
-1. **Stack**: .NET 8/9/10 (match the TFM) / Java 21 + Gradle / Node 24 + pnpm / static SPA
+1. **Stack**: .NET 8/9/10 (match the TFM) / Go / Java 21 + Gradle / Node 24 + pnpm / static SPA
 2. **Architecture**: linux/amd64 (default) and/or linux/arm64 (often cheaper on AWS Graviton / Azure ARM)
 3. **Where the image runs**: ECS Fargate, Container Apps, Kubernetes — all are fine, the Dockerfile is the same
 4. **Image registry**: ECR / ACR / GHCR / Docker Hub
@@ -81,6 +81,65 @@ Alternatives:
 
 - `*-alpine` (pin the current alpine suffix, e.g. `10.0-alpine3.22`) for the smallest image (~80 MB), but musl quirks can bite (look up `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT` and ICU)
 - Full Ubuntu (`10.0-noble` / `8.0-jammy`) when you need shell access / extra tooling — these CAN carry an exec-form `HEALTHCHECK`
+
+### Go — 1.27 primary, 1.26 supported
+
+```dockerfile
+# syntax=docker/dockerfile:1
+
+# ---- Build stage ----
+FROM golang:1.27-trixie AS build
+ARG TARGETOS
+ARG TARGETARCH
+
+WORKDIR /src
+
+COPY go.mod go.sum ./
+RUN --mount=type=cache,id=gomod,target=/go/pkg/mod \
+    go mod download
+
+COPY . .
+RUN --mount=type=cache,id=gomod,target=/go/pkg/mod \
+    --mount=type=cache,id=gobuild,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath -o /out/app ./cmd/app
+
+# ---- Runtime stage ----
+FROM gcr.io/distroless/static-debian13:nonroot AS runtime
+
+ARG VERSION="0.0.0"
+ARG REVISION="dev"
+LABEL org.opencontainers.image.title="orders" \
+      org.opencontainers.image.description="Orders service" \
+      org.opencontainers.image.source="https://github.com/yourco/orders" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${REVISION}" \
+      org.opencontainers.image.licenses="UNLICENSED"
+
+COPY --from=build /out/app /app
+
+# :nonroot is already 65532; say it so a tag swap cannot run as root
+USER 65532:65532
+EXPOSE 8080
+# ~90% of the memory limit (512 MiB here)
+ENV GOMEMLIMIT=460MiB
+
+# No HEALTHCHECK: distroless has no shell; the orchestrator probes /health/live and /health/ready
+ENTRYPOINT ["/app"]
+```
+
+Notes:
+- **The `golang` image is the `go` line** (`go 1.27.5` → `golang:1.27-trixie`; `go 1.26` → `1.26-trixie`); it sets `GOTOOLCHAIN=local`, so a newer `go` line fails the build. Never `latest`.
+- `CGO_ENABLED=0`: `static` has no libc.
+- **`GOMEMLIMIT` is not derived from the memory limit** (`--memory=512m` left it unlimited): set ~90% of the limit where the limit is set. **No `GOMAXPROCS`**: from 1.25 it follows the CPU limit; setting it turns that off.
+- **Migrations are a one-shot before the rollout, never app start** (a `Job`, a `run-task`); goose ignores `embed.go`:
+
+  ```bash
+  docker run --rm --network net -v "$PWD/migrations":/migrations \
+    ghcr.io/pressly/goose:v3.30.2 -dir /migrations postgres "$MIGRATE_URL" up
+  ```
+
+- Built over the `be-go` skeleton on 2026-12-17 (9 MB, `/health/live` answers `204`). Read: `golang` tags (1.27 = go1.27.5, 1.26 = go1.26.12), distroless `static-debian13`, goose v3.30.2.
 
 ### Java 21 + Spring Boot 3
 
@@ -300,6 +359,7 @@ Pin the scanner to an exact version (`aquasec/trivy:<current release>` — check
 | Stack | Realistic target |
 |---|---|
 | .NET 8/9/10 chiseled | 100–150 MB |
+| Go on distroless static | 10–30 MB |
 | Java 21 layered Spring Boot | 200–280 MB |
 | Node 22/24 production runtime | 120–180 MB |
 | Static SPA via nginx | 25–40 MB |
@@ -313,7 +373,7 @@ The standards this skill's output must meet are the devops rule files, not a lis
 ## Generation steps
 
 1. Confirm stack + version (detect the TFM / `engines` / toolchain — never assume), target architecture, and registry.
-2. Pick the base image (chiseled .NET matched to the TFM / temurin JRE noble / node 24-alpine or distroless / nginx-unprivileged).
+2. Pick the base image (chiseled .NET matched to the TFM / `golang` + distroless static / temurin JRE noble / node 24-alpine or distroless / nginx-unprivileged).
 3. Write the multi-stage Dockerfile from the template.
 4. Add `.dockerignore`.
 5. Pin the base image tag (and ideally digest).

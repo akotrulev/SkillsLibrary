@@ -44,8 +44,8 @@ corrected. R1 has landed: routing in kept files outside `qa/` names `be-dotnet` 
 and `plan-format.md` has the Go gate example and the statement-coverage row. R2 has landed: `qa-dotnet` has
 `non-dotnet-service.md` (a Testcontainers fixture that starts a service image with its Postgres, migrates by exit code, waits on
 readiness and exports `API_BASE_URL`; a `Process.Start` variant; what a black-box suite cannot do and who does it, D27), and the
-other R2 rows route the backend agent as `be-dotnet` or `be-go`. Next: R3. Built but
-unverified: no real Go image has been started by the R2 fixture (a fake image stood in), no audit has been run on a Go project, the checklist's tool-run leads were not executed, `numeric[]`, `CopyFrom` and `pgx.Batch` with a decimal, the lease-row SQL, the Green Tea and PGO gains, no session has loaded `be-go` or `observability-engineer-go`, `Setup` with export on has reached no real Collector, no project has run `/be-go:rules`, no Auth0 tenant has issued a token to the skeleton, the lint config has run on no real project, `tparallel`, `copyloopvar` and `gocritic` were not provoked,
+other R2 rows route the backend agent as `be-dotnet` or `be-go`. R3 has landed: `devops/docker` has a Go template (`golang:1.27-trixie` build, distroless static `:nonroot` runtime, `GOMEMLIMIT`, no `GOMAXPROCS`, the goose one-shot) that built a 9 MB image over the skeleton, ran as uid 65532 and answered `/health/live`, and the three CI skills have a Go job set beside .NET (D28); `aws-deployment` names Go. Next: M1. Built but
+unverified: no real Go image has been started by the R2 fixture (a fake image stood in), no pipeline block has run on a GitHub, GitLab or Azure runner, no audit has been run on a Go project, the checklist's tool-run leads were not executed, `numeric[]`, `CopyFrom` and `pgx.Batch` with a decimal, the lease-row SQL, the Green Tea and PGO gains, no session has loaded `be-go` or `observability-engineer-go`, `Setup` with export on has reached no real Collector, no project has run `/be-go:rules`, no Auth0 tenant has issued a token to the skeleton, the lint config has run on no real project, `tparallel`, `copyloopvar` and `gocritic` were not provoked,
 `PrepareConn`'s rejecting branch and the `40P01` retry have not run, and Gremlins' command is from its
 documentation, not run. The Go code the skills show is compiled
 and tested in Docker by the task that writes it (§7), but no service has been built from the skills. The first
@@ -903,6 +903,24 @@ both log streams on a non-zero one; the same migration failed in ~4 s, and the s
 its author. Cost: one class in `TestCore/Hosting/`. Also: `ServiceHost` is `CreateAsync` then `StartAsync`, not one call,
 so `[OneTimeTearDown]` can dispose a half-started host; and the reference tells the reader to pin `Microsoft.Bcl.Cryptography`
 because NuGet audit flags the transitive 10.0.2 under `TreatWarningsAsErrors`.
+
+**D28 — Four points of R3 differ from the plan's wording (2026-12-17, R3).**
+1. §6 lists `go test -race -shuffle=on` for the three CI blocks. GitLab and Azure run it through `gotestsum` v1.13.0
+   (`go run gotest.tools/gotestsum@v1.13.0 --junitfile … -- -race -shuffle=on ./...`), because their MR and test-results
+   views read JUnit and the .NET blocks feed them; GitHub's block runs plain `go test`, as its .NET block uploads no
+   report. The reading "plain `go test` everywhere" was rejected: those two views would be empty. Cost: one pinned tool
+   downloaded per test job.
+2. §6 says "the integration tag as its own job with Docker". GitHub and Azure start `postgres:18` from the agent's
+   Docker; GitLab uses the `docker:29-dind` service (testcontainers-go's documented setup), not the socket mount B3
+   ran, because GitLab's shared runners mount none; the socket form is written as the self-hosted alternative. The dind
+   job did not run. Cost: one untested job shape, named as such in the skill.
+3. Azure's `golangci-lint` runs from its pinned image (`docker run … golangci/golangci-lint:v2.16.0`), not an installer
+   script or `go install`: its install page says `go install` is not guaranteed to work, and a `curl | sh` is an unpinned
+   download. GitHub uses the vendor action, GitLab the image as the job's `image:`.
+4. The prompt's gate `docker run --rm <image> id -u` cannot run: a distroless static image has no `id`. The non-root
+   proof is `docker image inspect --format '{{.Config.User}}'` (`65532:65532`) and `docker top` (uid `65532`). The
+   template also dropped a `-ldflags -X main.version` build arg (it is ignored without a `var version`, and the
+   skeleton has none) and names `-trixie` on the build image so it matches the runtime's `-debian13`.
 
 ## Open questions
 
@@ -1842,6 +1860,47 @@ shell.
 - Each block sits beside the `.NET` one under the same heading, in that skill's own format.
 - **Not in R3:** a Go section in the frozen-stack blocks' place: Java and Node blocks stay as they are.
 
+- **As built (2026-12-17):**
+  - Every R3 row of §6 holds, edited by hand: `devops/docker/SKILL.md:85` (`### Go`, beside the .NET block; the
+    description, intro, Version policy line, Inputs item 1, the size-budget row and Generation step 2 name Go),
+    `devops/github-actions/SKILL.md:89`, `devops/gitlab-ci/SKILL.md:88`, `devops/azure-pipelines/SKILL.md:119`
+    (each under "Per-stack build/test jobs", after .NET; the intro, Version policy and Inputs lines name Go) and
+    `devops/aws-deployment/SKILL.md:16` ("Go 1.27 (1.26 supported)" beside .NET). The Java and Node blocks are
+    untouched. `devops/docker/SKILL.md` is 16,000 chars or under again: it grew past the body budget and the Go
+    notes were compressed to fit, no reference file added.
+  - **The Dockerfile, built and run.** The template's text, extracted from the skill, built with `docker build
+    --no-cache -t be-go-scratch` over a scratch copy of B2's skeleton (rebuilt from `service-skeleton.md`'s set-up
+    commands on `golang:1.27-trixie`, `go 1.27.5`, plus B3's two migrations and `embed.go`): `docker image inspect
+    --format '{{.Config.User}}'` → `65532:65532`; size 9,129,743 bytes. Run with `--memory=512m`: the container
+    answers `GET /health/live` `204`, `docker top` shows uid `65532`, the environment holds `GOMEMLIMIT=460MiB`;
+    `docker run --entrypoint sh` fails (`"sh": executable file not found`). The goose one-shot from the template
+    (`ghcr.io/pressly/goose:v3.30.2`, `postgres:18` on a Docker network) applied both migrations and ignored
+    `embed.go`: `goose: successfully migrated database to version: 2`. The plan's `docker run --rm <image> id -u`
+    cannot run (no `id` in the image), so the non-root proof is the inspect line and `docker top`.
+  - **The CI commands, run** in Docker over the same scratch module (`golang:1.27-trixie`, a `git init` copy):
+    `go mod tidy -diff`, `go generate ./...` then `git diff --exit-code`, `go vet ./...` and `go test -race
+    -shuffle=on ./...` pass; `go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...` → "Your code is affected by 0
+    vulnerabilities"; gotestsum v1.13.0 wrote the JUnit file (21 tests); the `go.mod` guard (`awk` → `1.27`) and
+    the Azure `##vso[task.setvariable]` line printed `1.27`; `golangci/golangci-lint:v2.16.0` (built with go1.27.4)
+    ran, wrote the code-climate file, and reports **one** `errcheck` finding on B2's skeleton
+    (`internal/inventory/client.go:53`, `defer response.Body.Close()`) with default linters: B7's config, not these
+    skills, decides it, and G1's sweep already counts the skeleton among its findings. The YAML blocks parse
+    (`yaml.safe_load`); none ran on a GitHub, GitLab or Azure runner. `sqlc diff` was not run (the scratch module has
+    no `sqlc.yaml`; B3 ran it). The integration command is B3's (`go test -race -tags integration -count=1 ./...`,
+    31 tests on `postgres:18` from inside a `golang` container with only the socket mounted); the GitLab `docker:29-dind`
+    service is testcontainers-go's documented setup, unrun.
+  - Read and cited (2026-12-17): `golang` image tags (`1.27-trixie` go1.27.5, `1.26-trixie` go1.26.12; `GOTOOLCHAIN=local`),
+    the distroless `static-debian13` README (`:nonroot` is 65532), `actions/setup-go` v7.1.0 README (`go-version-file`,
+    the `toolchain` line, `cache-dependency-path`), `golangci/golangci-lint-action` v9.3.0, golangci-lint v2.16.0,
+    govulncheck v1.11.0 (`proxy.golang.org`; exit codes from pkg.go.dev), gotestsum v1.13.0, `GoTool@0` v0.283 source,
+    testcontainers-go's GitLab CI page, `docker:29-dind`.
+  - Gate: `plugin-surface-check` `OK`; `skill-lint | tail -1` `0 findings`; `token-audit --violations-only | tail -2`
+    `1  be-java` (the baseline); `pytest tools/test_skill_lint.py -q` `95 passed`; `qa-version-check` `OK`.
+  - Built but unverified: no pipeline has run on a real runner; the GitLab dind job and the Azure `container:` socket
+    note are from the vendors' pages; `GOMEMLIMIT=460MiB` is a default for a 512 MiB limit and the template cannot see
+    the real one. Not done: a commit (the queue commits). For M1: `docs/skills-catalog.md:345` says devops is "not
+    stack-triplicated" and `:350` lists `docker` without a stack; neither names Go, and neither is wrong.
+
 ### M1 — The catalog, README, CONTRIBUTING and `CLAUDE.md` describe Go and the seventh frozen plugin
 
 **Stack:** `docs` · **Agent:** `general-purpose`
@@ -1963,64 +2022,9 @@ session that runs the task; the Docker runs are local containers.
 | G1 | `docs` | `general-purpose` | M1 | — | ~95k |
 | — | restart, type `/be-go`, then install it in the first Go project | **the user** | G1 | — | — |
 
-B1, B2, B3, B4, B5, B6, B7, B8, O1, R1 and R2 have landed; every other prompt below is live.
+B1, B2, B3, B4, B5, B6, B7, B8, O1, R1, R2 and R3 have landed; every other prompt below is live.
 
 ---
-
-### R3 — `devops` builds, images and pipes a Go service (general-purpose, docs)
-
-````
-Depends on: R2
-Agent: general-purpose · Stack: docs
-
-Task R3 of docs/plans/020-be-go-lane.md: give the devops skills a Go block wherever they have a .NET one.
-
-Deliverable: every R3 row of §6 holds: a Go template in devops/docker/SKILL.md and a Go job block in each of
-devops/github-actions/SKILL.md, devops/gitlab-ci/SKILL.md and devops/azure-pipelines/SKILL.md. The Dockerfile
-builds a scratch copy of the service skeleton with docker build, and the image runs as a non-root user.
-
-Read, in this order:
-1. CLAUDE.md ("Version policy": DevOps; "Stack defaults").
-2. The plan: §6 (the R3 table), §4.6, D6, task R3, the As built notes of B2, B3 and B5, and "Close-out —
-   every task".
-3. devops/docker/SKILL.md "Stack templates"; "Per-stack build/test jobs" in devops/github-actions/SKILL.md,
-   devops/gitlab-ci/SKILL.md and devops/azure-pipelines/SKILL.md; devops/aws-deployment/SKILL.md "Stack";
-   devops/rules/docker.md.
-4. backend/go/skills/pattern-writer/references/service-skeleton.md: the skeleton files you rebuild in the
-   scratchpad (set-up commands at its top) to build an image of.
-5. The official golang image page, the distroless static image, actions/setup-go, golangci-lint's CI
-   install docs, govulncheck. Cite each, with versions.
-
-Build:
-- The Docker template: a golang:<go line> build stage with CGO_ENABLED=0, -trimpath, `go mod download` as its
-  own layer and the caches mounted; a distroless static runtime stage, non-root, no shell; GOMEMLIMIT set
-  to about 90% of the memory limit (B5 ran it: the runtime does not read the container's limit; D22), and no
-  GOMAXPROCS (the runtime follows the CPU limit from 1.25); the goose one-shot for migrations (B3 ran `docker run --rm --network net -v
-  "$PWD/migrations":/migrations ghcr.io/pressly/goose:v3.30.2 -dir /migrations postgres "$URL" up`, and the
-  migrations folder holds an `embed.go` it ignores). Build it over the scratch skeleton.
-- One job block per CI system, in that skill's own format: the Go version read from go.mod,
-  `go mod tidy -diff`, `go vet ./...`, golangci-lint pinned, `go test -race -shuffle=on ./...`, the
-  integration tag as its own job with Docker (B3: testcontainers-go started `postgres:18` from inside a
-  `golang` container with only `/var/run/docker.sock` mounted), govulncheck, and the generated-code checks (`sqlc diff`,
-  `go generate ./...` then `git diff --exit-code`).
-- Go named beside .NET in the Backends line of aws-deployment's "Stack" section (line 16).
-
-Traps:
-- Each block sits beside the .NET one under the same heading. The Java and Node blocks stay as they are.
-- The Go version comes from the project's go.mod: never a newer one than its go line.
-- A distroless static image has no shell: the health check is the orchestrator's HTTP probe, not a CMD.
-- devops/rules/docker.md governs the image: read it before you write the template, and contradict none of it.
-
-Not in R3: deploying anything; Go content in a frozen stack's block.
-
-Gate (local):
-  B1's four scripts
-  docker build -t be-go-scratch "$S"                 ($S: the scratch skeleton with the template as its Dockerfile)
-  docker image inspect be-go-scratch --format '{{.Config.User}}'    (prints a non-root user)
-
-Commit: `docs(devops): Go image template and pipeline jobs (020 R3)`.
-Close out per the plan's "Close-out — every task" before you stop.
-````
 
 ### M1 — The catalog, README, CONTRIBUTING and `CLAUDE.md` describe Go and the seventh frozen plugin (general-purpose, docs)
 
