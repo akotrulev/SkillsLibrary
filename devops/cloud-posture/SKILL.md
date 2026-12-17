@@ -196,4 +196,4 @@ Posture scans run as a **scheduled job in the deploy pipeline** (`devops/github-
 - `devops-auditor` — static conformance on repo files; it never authenticates to the account, and this skill never opens the repo's conformance rule set.
 - `infra-security-tester` (agent) — runs this as its **Step-4 cloud-posture & IAM** pass. `devops-engineer` applies every fix.
 - `data-architect` — owns the cross-tenant leak test that proves data isolation, which the CSPM scan cannot see.
-- `observability-engineer-{dotnet,java,node}` — whether the logging controls this scan reports as *enabled* are wired to a backend (a CloudTrail logging to a bucket nobody queries is a posture pass and a detection gap).
+- `observability-engineer-<stack>` (`dotnet` or `go`) — whether the logging controls this scan reports as *enabled* are wired to a backend (a CloudTrail logging to a bucket nobody queries is a posture pass and a detection gap).

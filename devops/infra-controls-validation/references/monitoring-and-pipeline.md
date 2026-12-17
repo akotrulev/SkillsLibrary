@@ -137,7 +137,7 @@ the fix worked. A control that can't be re-asserted the same way twice isn't val
 
 - `../SKILL.md` — the harness and the control-family matrix; this reference is Families 3 and 4 in depth.
 - `secrets-and-encryption.md` — Families 1 and 2.
-- `observability-engineer-{dotnet,java,node}` + the `queries`/`dashboards` skills — own the telemetry backend
+- `observability-engineer-<stack>` (`dotnet` or `go`) + the `queries`/`dashboards` skills — own the telemetry backend
   and rules Family 3 asserts against; a `SKIP` when no backend exists routes here.
 - `detection-validation` (the purple-team lane, `security/` domain) — continuous, scheduled detection assertion; this lane
   proves a specific control fires on demand.

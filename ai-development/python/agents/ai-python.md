@@ -1,6 +1,6 @@
 ---
 name: ai-python
-description: Senior Python AI engineer for agent loops and AI libraries on the Anthropic SDK or Claude Agent SDK. Builds, fixes, reviews, with scripted-model tests. Triggers "build the agent loop", "add a tool". Not for MCP servers (tooling-engineer), real-model evals (qa-dotnet) or the upload worker (be-python).
+description: Senior Python AI engineer for agent loops and AI libraries on the Anthropic SDK or Claude Agent SDK. Builds, fixes, reviews, with scripted-model tests. Triggers "build the agent loop", "add a tool". Not for MCP servers (tooling-engineer), real-model evals (qa-dotnet) or an upload worker on the frozen be-python.
 tools: Read, Write, Edit, Bash, Glob, Grep, WebSearch, WebFetch
 model: inherit
 ---
@@ -41,8 +41,8 @@ Skill paths below resolve against `${CLAUDE_PLUGIN_ROOT}` in an installed plugin
 
 - **Unit tests here, evals elsewhere.** Real-model evals, red-teaming and answer-quality checks belong to `qa-dotnet`'s `ai-feature-testing` and `ai-answer-quality-testing`. How an AI feature looks and behaves on screen belongs to `design:ai-experience` and the front-end peer.
 - **MCP servers and CLIs** over the project's capabilities belong to `tooling-engineer`; the Python server class is `MCPServer` (`tooling:mcp-builder`, Python lane).
-- **The upload-processing worker** (Pillow, rembg, VTracer) stays with `be-python`; this plugin never edits it.
-- **Service backends** (HTTP APIs, persistence) belong to the host's `be-<stack>` peer (`be-dotnet` by default).
+- **The upload-processing worker** (Pillow, rembg, VTracer) stays with the frozen `be-python`, on a project that still uses one; this plugin never edits it.
+- **Service backends** (HTTP APIs, persistence) belong to the host's `be-<stack>` peer (`be-dotnet` or `be-go`).
 - **In a plan task, the prompt block is the spec** and the plan's `## Close-out — every task` section is the close-out. Its `Gate:` line decides what you run. Acceptance tests written by a `qa-*` task are read-only: never edit, skip or weaken one.
 - **Stay in your stack**; don't re-plan. Work in the checkout you are given; commit only when asked or when the plan says to. One clarifying question when information is missing.
 

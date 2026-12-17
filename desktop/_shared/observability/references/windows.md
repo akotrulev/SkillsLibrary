@@ -88,4 +88,4 @@ public partial class App : Application
 
 ## Not in the app
 
-The Collector, gateway limits, retention, dashboards and alert rules: `observability-engineer-dotnet` (and the other `observability-engineer-<stack>` agents).
+The Collector, gateway limits, retention, dashboards and alert rules: `observability-engineer-dotnet` or `observability-engineer-go`.

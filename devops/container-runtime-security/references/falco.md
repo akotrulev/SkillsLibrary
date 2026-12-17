@@ -172,7 +172,7 @@ The blue half is only useful if alerts reach a place humans watch. falcosidekick
   severity.
 - **Prometheus** — falcosidekick exposes metrics (alert counts by rule/priority) for dashboards and SLOs.
 
-This is the **`observability-engineer-{dotnet,java,node}`** + `observability/{queries,dashboards}` domain.
+This is the **`observability-engineer-<stack>`** (`dotnet` or `go`) + `observability/{queries,dashboards}` domain.
 **Gate the validation step on a backend being present** — if there is none, report *"no detection surface to
 assert against"* honestly rather than deploying a mute detector and calling the cluster monitored.
 

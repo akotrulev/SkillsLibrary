@@ -40,7 +40,8 @@ leads ran without error; D25), and `/be-go:audit` is registered. O1 has landed: 
 `/be-go:observability` are registered in `be-go` with the four shared observability skills (27 plugins); the SDK setup,
 the slog handler with `trace_id`, the chi route bridge (chi v5.5.0 sets no `Request.Pattern`, so bare `otelhttp` names every
 span `GET`, D26) and 24 tests passed in Docker on go1.27.5 under `-race -shuffle=on`; the checklist's N8, N9 and N11 are
-corrected. Next: R1. Built but
+corrected. R1 has landed: routing in kept files outside `qa/` names `be-dotnet` and `be-go`, `be-python` only as frozen,
+and `plan-format.md` has the Go gate example and the statement-coverage row. Next: R2. Built but
 unverified: no audit has been run on a Go project, the checklist's tool-run leads were not executed, `numeric[]`, `CopyFrom` and `pgx.Batch` with a decimal, the lease-row SQL, the Green Tea and PGO gains, no session has loaded `be-go` or `observability-engineer-go`, `Setup` with export on has reached no real Collector, no project has run `/be-go:rules`, no Auth0 tenant has issued a token to the skeleton, the lint config has run on no real project, `tparallel`, `copyloopvar` and `gocritic` were not provoked,
 `PrepareConn`'s rejecting branch and the `40P01` retry have not run, and Gremlins' command is from its
 documentation, not run. The Go code the skills show is compiled
@@ -1723,6 +1724,38 @@ Go gate example. B1's gate passes.
   cases names Go's statement floor.
 - **Not in R1:** files under `qa/` (R2) and the Go build content in `devops/` (R3); README, catalog and the
   rest of `CLAUDE.md` (M1).
+- **As built (2026-12-17):**
+  - Every R1 row of §6 holds, edited by hand: `solution-blueprint/SKILL.md:112,118,125` (Backend `be-dotnet` · `be-go`;
+    Observability `observability-engineer-dotnet` · `-go`; the frozen-lane line adds `be-python` and the three frozen
+    `observability-engineer-*`), `writing-plans/SKILL.md:137-138` and `plan-format.md:138` (`be-go` in the agent list,
+    `be-python` beside `be-node` among frozen agents), `data/redis/references/operations.md:97`,
+    `data/mongodb/references/performance.md:94`, `devops/cloud-posture/SKILL.md:199`,
+    `devops/container-runtime-security/references/falco.md:175`, `devops/infra-controls-validation/SKILL.md:34,149,209`
+    and `references/monitoring-and-pipeline.md:140` (`observability-engineer-<stack>` (`dotnet` or `go`)),
+    `desktop/_shared/observability/references/windows.md:91`, `devops/rules/docker.md:13`,
+    `ai-development/python/agents/ai-python.md:3,44` (frozen `be-python`, "on a project that still uses one"),
+    `backend/dotnet/agents/be-dotnet.md` Boundaries (`be-go` is the peer backend), `CLAUDE.md:304` (D9's fence and
+    D3's exception; the rest of `CLAUDE.md` is M1's).
+  - Beyond the rows, found by reading each hit's paragraph and the `be-dotnet`-only lists: `devops/rules/SKILL.md:37`,
+    `ai-development/python/skills/rules/SKILL.md:30` and `rules/ai-python.md:10` (the upload worker is a frozen
+    `be-python` project's), and `ai-development/{python,typescript}/agents/*.md` "service backends" peer line
+    (`be-dotnet` or `be-go`).
+  - `plan-format.md`: a Go example in the filtered-command list (`go build ./internal/orders/...`,
+    `go test -race ./internal/orders/...`), a `Go — go test -cover` coverage row (`go test -race -covermode=atomic
+    -coverprofile=cover.out ./...`, the `head -1`/`grep -E '/internal/orders/(quantity|order)\.go:'` filter with the D21
+    pattern, `go tool cover -func=changed.out | tail -1` → `total: (statements)`; 80% of statements, 90% for money,
+    authorization and deletion; no `-coverpkg`, no `-tags integration`), and a sentence naming the line floor
+    (Swift, Rust without nightly) and the statement floor (Go).
+  - Non-routing mentions §8's first grep still prints: **none** — every remaining `be-python` line outside M1's four
+    files and the never-rewritten folders says "frozen" or "still uses". Left as they are on purpose:
+    `prompts-section-template.md`, `agent-orientation-cache/references/file-template.md`, `example-skeleton.md`,
+    `system-plan-format.md` (worked examples using `be-dotnet`), `plan-format.md`'s `be-node` worked example,
+    `engineering/standards-audit-engine/SKILL.md:50` (a list of example plugin names), and `tooling/skills/{cli,mcp}-builder`
+    (`be-java` named as frozen).
+  - Gate: `plugin-surface-check` `OK`; `skill-lint | tail -1` `0 findings`; `token-audit --violations-only | tail -2`
+    `1  be-java` (the baseline); `pytest tools/test_skill_lint.py -q` `95 passed`; `qa-version-check` `OK`; §8's three
+    `git grep` lines with M1's four files left out print nothing.
+  - Built but unverified: no session has loaded the edited agents.
 
 ### R2 — `qa-dotnet` starts and drives a service that is not .NET
 
@@ -1896,63 +1929,6 @@ session that runs the task; the Docker runs are local containers.
 B1, B2, B3, B4, B5, B6, B7, B8 and O1 have landed; every other prompt below is live.
 
 ---
-
-### R1 — Every routing reference names `be-go` beside `be-dotnet`, and `be-python` as frozen (general-purpose, docs)
-
-````
-Depends on: O1
-Agent: general-purpose · Stack: docs
-
-Task R1 of docs/plans/020-be-go-lane.md: make every kept file outside qa/ route backend work to be-dotnet or
-be-go, name be-python only as frozen, and give plans for Go projects a coverage row.
-
-Deliverable: every R1 row of §6 holds. With M1's four files left out (README.md, CLAUDE.md, CONTRIBUTING.md,
-docs/skills-catalog.md), §8's second and third git grep print nothing, and every line the first prints is a
-non-routing mention (a file glob, a description of what a frozen lane's project may hold) listed in your As
-built. plan-format.md has a Go coverage row and a Go gate example. B1's gate passes.
-
-Read, in this order:
-1. CLAUDE.md ("Backend code rules", "Test code rules").
-2. The plan: §6 (the R1 table and the never-rewritten list), §8, D1, D2, D3, D5, D9, task R1, and
-   "Close-out — every task".
-3. docs/plans/implemented/019-freeze-legacy-lanes-and-ai-lanes.md §4 (the routing rule) only.
-4. Run §8's first three git grep lines (save the block to a scratchpad file and run it with bash), with
-   ':!README.md' ':!CLAUDE.md' ':!CONTRIBUTING.md' ':!docs/skills-catalog.md' added to the X array: those
-   four files are M1's. Then read each hit's paragraph.
-5. product/skills/writing-plans/references/plan-format.md §4 and §5.
-
-Build:
-- Each R1 row of §6, edited by hand. Every grep hit outside qa/, not only the rows.
-- plan-format.md: `be-go` in the agent list at :138; a Go example in the filtered-command list
-  (`go build ./internal/orders/...`, `go test -race ./internal/orders/...`); a Go row in the coverage table
-  with D5's three commands and "statements" (as backend/go/skills/unit-testing/references/coverage-measure.md
-  prints them: D5's second command as printed repeats `<changed-file>.go:`, a typo, D21); Go named beside Swift
-  and Rust where the line-floor cases are.
-- CLAUDE.md line 304, the unit-test fence: the Go clause as D9's table states it, and D3's exception. This
-  one line is yours; the rest of CLAUDE.md is M1's.
-- backend/dotnet/agents/be-dotnet.md: be-go as the peer backend, one clause in its boundaries.
-
-Traps:
-- Search with git grep; grep on this Mac misses lines. The shell is zsh: the pathspec list is an array.
-- Never rewrite the frozen plugins' folders (019 §4 plus backend/python/), docs/plans/implemented/,
-  docs/audits/, tools/fixtures/ or product/skills/business-documentation/evals/.
-- A worked example that uses be-dotnet is not a route: leave prompts-section-template.md and the
-  orientation-cache file template as they are.
-- A list of current backend agents names be-dotnet and be-go. be-python appears only after "on a project
-  that still uses one" or in a frozen-lanes line.
-
-Not in R1: files under qa/ (R2), Go build content in devops/ (R3), README, catalog and the rest of CLAUDE.md
-(M1).
-
-Gate (local):
-  B1's four scripts
-  python3 tools/qa-version-check.py
-  §8's first three git grep lines, M1's four files left out (the second and third print nothing; each line
-  of the first is in As built)
-
-Commit: `docs(routing): be-go beside be-dotnet, be-python frozen, a Go coverage row (020 R1)`.
-Close out per the plan's "Close-out — every task" before you stop.
-````
 
 ### R2 — `qa-dotnet` starts and drives a service that is not .NET (general-purpose, docs)
 

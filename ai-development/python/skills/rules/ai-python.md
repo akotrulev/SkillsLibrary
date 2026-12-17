@@ -7,7 +7,7 @@ paths:
 
 # Python AI code standards
 
-Apply these to every Python file that builds an agent loop, a tool or a model call. The tag after a rule is the review severity: **blocker** ships a bug, a leak or an uncapped spend, **major** is a design or correctness problem, **minor** is style. Tests and config have their own files. The loop design is `ai-development/_shared/agent-design/SKILL.md`, read by the `ai-python` agent; SDK syntax is in its `agent-runtime` skill. The upload-processing worker is `be-python`'s and is not governed here.
+Apply these to every Python file that builds an agent loop, a tool or a model call. The tag after a rule is the review severity: **blocker** ships a bug, a leak or an uncapped spend, **major** is a design or correctness problem, **minor** is style. Tests and config have their own files. The loop design is `ai-development/_shared/agent-design/SKILL.md`, read by the `ai-python` agent; SDK syntax is in its `agent-runtime` skill. On a project that still uses the frozen `be-python`, its upload-processing worker is not governed here.
 
 **The codebase wins.** Where the project consistently does something another way, follow it. Detect `requires-python` (3.13 primary, 3.12 and 3.14 supported) and each model SDK's version before writing, and never use an API newer than the installed one. Never raise `requires-python` as a side effect.
 
