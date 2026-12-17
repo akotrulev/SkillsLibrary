@@ -1169,6 +1169,7 @@
         "./backend/go/skills/unit-testing",
         "./backend/go/skills/concurrency",
         "./backend/go/skills/performance",
+        "./backend/go/skills/money",
         "./backend/_shared/pattern-guide",
         "./backend/_shared/code-review"
       ],

@@ -27,8 +27,11 @@ floor and its three commands, CRAP) and its module passed under `-race -shuffle=
 `context`, channels, shared state, the clamped and jittered job loop with a lock, and the ordered shutdown;
 `performance` holds the benchmark loop, pprof on an internal listener, the flight recorder, the container runtime
 and the build; both modules passed under `-race -shuffle=on` on Go 1.27 and, in part, 1.26, the three Postgres
-tests passed on `postgres:18`, and the benchmark went from 802 to 1 allocation (D22). Next: B6. Built but
-unverified: the lease-row SQL, the Green Tea and PGO gains, no session has loaded `be-go`, no project has run `/be-go:rules`, no Auth0 tenant has issued a token to the skeleton,
+tests passed on `postgres:18`, and the benchmark went from 802 to 1 allocation (D22). B6 has landed: `money` holds
+§5's table and thirteen rules, with the `Money` type and its tests (`internal/money`: 100.0% of statements, 26
+hand-made mutants each killed, a fuzz target, `-race -shuffle=on`) and the `NUMERIC`/`BIGINT` round trip through
+pgx and sqlc on `postgres:18`; three points of §5 differ from what ran (D23). Next: B7. Built but
+unverified: `numeric[]`, `CopyFrom` and `pgx.Batch` with a decimal, the lease-row SQL, the Green Tea and PGO gains, no session has loaded `be-go`, no project has run `/be-go:rules`, no Auth0 tenant has issued a token to the skeleton,
 `PrepareConn`'s rejecting branch and the `40P01` retry have not run, and Gremlins' command is from its
 documentation, not run. The Go code the skills show is compiled
 and tested in Docker by the task that writes it (§7), but no service has been built from the skills. The first
@@ -799,6 +802,27 @@ skill says both, and R3's template sets `GOMEMLIMIT` explicitly. The second read
 `GOMEMLIMIT`", was rejected because it was run and is false. Cost: a reader opens a second file for a whole
 module, and the Docker template carries one more environment variable.
 
+**D23 — Three points of §5 differ from what ran, and `Money` refuses `MinInt64` (2026-12-17, B6).**
+1. §5 rule 11: "`SUM(bigint)` returns `numeric` … a total is `COALESCE(SUM(amount_minor), 0)::bigint`" and "two
+   overrides". Both stand; what the plan did not say is that sqlc v1.31.1 types **every** `SUM` as `int64` (of a
+   `bigint`, of a `numeric`, and under a `::bigint` cast with no `COALESCE`), so an uncast or un-coalesced sum compiles
+   and fails at run time, and that the override's `db_type` must be `pg_catalog.numeric` (bare `numeric` is not
+   matched and `pgtype.Numeric` stays, no warning). The skill and the rule rows say it. The reading that the cast is
+   only about `NULL` was rejected: `SUM(rate)` over a `numeric` column is `int64` and fails on any fraction.
+2. §5 rule 10: a decimal is `type: string` with a `pattern` and `x-go-type: decimal.Decimal`. Built: a **required**
+   decimal is `x-go-type: '*decimal.Decimal'`, because the plain form generates a non-pointer `Decimal` and a missing or
+   `null` field decodes to `0` with no error (run), which turns an absent rate into a zero fee. `Money` needs nothing:
+   its `UnmarshalJSON` requires both fields and a missing `Money` is the zero value, which every operation refuses.
+   Cost: the handler and constructor take a pointer and report a `nil` as a field error. §5 is left as written; the
+   skill, B7's `go-contracts.md` row and B8's checklist carry the pointer form.
+3. §5 rule 3 is silent on `math.MinInt64`, the one `int64` whose negation and magnitude overflow. Built: `New` and
+   every result refuse it (`ErrOverflow`), so `Neg` and the 128-bit helpers never need a special case. The reading that
+   accepts the whole `int64` range and special-cases the minimum in each operation was rejected: more branches, each
+   needing a test, to represent one amount no business holds. Cost: the amount `-92233720368547758.08` EUR cannot exist.
+4. §4.8's `forbidigo` row bans `NewFromFloat*`, `InexactFloat64` and `Div`. `Decimal.IntPart()` wraps silently on a value
+   past `int64` (run: `9223372036854775808` gives `-9223372036854775808`) and `Decimal.Float64()` is a float too, so B7's
+   prompt adds both to the row. Cost: a conversion from a decimal goes through `money.FromDecimal`, which checks the range.
+
 ## Open questions
 
 None.
@@ -1270,6 +1294,76 @@ Postgres round trip.
 - The skill's worked examples use figures stated in the text (a fee tier, a three-way split of 100 minor
   units, a JPY amount, a negative refund), and the tests assert those literals.
 - **Not in B6:** the rule file and lint rows (B7), the audit rows (B8), money in telemetry (O1).
+- **As built (2026-12-17):**
+  - Files: `backend/go/skills/money/SKILL.md` (`name: money`, hidden; body 13,263 of 16,000 chars; description 197 of
+    200) with `references/money-type.md` (1,492 lines: the type, `moneytest` and every test file verbatim, the
+    commands, the mutants) and `references/decimal-postgres.md` (839 lines: the migration, `sqlc.yaml`, the queries,
+    the store, the trimmed fixture, the integration tests, the contract with its generated structs, the wire tests).
+    The manifest diff is one line: `./backend/go/skills/money` after `performance` in `be-go`'s `skills`
+    (`git diff .claude-plugin/marketplace.json`: 1 insertion). B1's scripts: `plugin-surface-check` `OK`,
+    `skill-lint | tail -1` `0 findings`, `token-audit --violations-only | tail -2` `1  be-java` (the baseline),
+    `pytest tools/test_skill_lint.py -q` `95 passed`, `qa-version-check` `OK`.
+  - **The scratch module and its gate**: `/tmp/b6scratch` (outside the repo; `example.com/ledger`, `go 1.27`;
+    `shopspring/decimal` v1.6.0, `x/text` v0.45.0, rapid v1.3.0, testify v1.12.1, pgx v5.13.0, goose v3.30.2,
+    testcontainers-go v0.45.0; `sqlc` v1.31.1 and `oapi-codegen` v2.9.0 as `tool` directives). `internal/money`
+    (seven files, 431 lines), `moneytest`, `internal/ledger` (store, queries, the generated `ledgerdb`),
+    `internal/api` (generated structs and wire tests), the trimmed `postgrestest`. `docker run … golang:1.27`:
+    `gofmt -l` empty; `go vet ./...` and `go vet -tags integration ./...`; `go test -race -shuffle=on -count=1 ./...`
+    `ok` for `internal/api` and `internal/money` (51 tests and 211 passing tests and subtests in `money`); D5's three commands
+    over `/internal/money/[a-z]+\.go:` printed `total: (statements) 100.0%` (148 profile lines; the support package is
+    left out by name); `go test -race -tags integration -count=1 ./...` `ok  example.com/ledger/internal/ledger 4.87s`
+    (15 tests) beside `postgres:18` (18.7); `go mod tidy -diff` and `go tool sqlc diff` clean; the `sqlc/sqlc:1.31.1`
+    image's output is identical to `go tool sqlc`'s; `golangci-lint run` (v2.16.0, default linters) `0 issues` with and
+    without `--build-tags integration`; the money package on `golang:1.26` (go1.26.12, `GOTOOLCHAIN=local`, `go 1.26`
+    line) `ok`. `go test -fuzz FuzzParse -fuzztime 20s`: 1,518,150 executions, no finding.
+  - **Asked for in the prompt, answered by running.**
+    - *Does pgx read `NUMERIC` into `decimal.Decimal` with no codec module?* **Yes**, and into `decimal.NullDecimal`
+      (a `NULL` gives `Valid: false`), and a wide parameter (`12345678901234567890.123456789`) goes out and back intact:
+      through `sql.Scanner` and `driver.Valuer`, with no `pgx-shopspring-decimal`. A `NULL` into a plain `Decimal` fails
+      with a message that says to use `NullDecimal`; `NaN` is refused. pgx also scans `numeric` into a `float64` if
+      the target asks (`0.0125`, no error) and into an `int64` only when the value is whole. So §5 rule 11 stands as
+      written on this point.
+    - *What sqlc generates for `SUM(bigint)`.* **`int64`, with and without the cast, and with or without `COALESCE`**:
+      `SUM(amount_minor)`, `SUM(amount_minor)::bigint` and `COALESCE(SUM(amount_minor), 0)::bigint` all generate
+      `(int64, error)`; so does `SUM(rate)` over a `numeric` column, where Postgres returns `numeric` (`pg_typeof` of
+      `SUM(bigint)` is `numeric`, of `SUM(int)` `bigint`). The first two compile and fail at run time on no rows
+      (`cannot scan NULL into *int64`); `SUM(rate)` fails on a fraction (`cannot convert … to integer`). With rows,
+      `SUM(bigint)` into an `int64` works when the total is whole. A `numeric` sum is right only as
+      `COALESCE(SUM(rate), 0)::numeric(18,6)`, which generates `decimal.Decimal` (D23).
+    - *What `big.Int.Divide` offers on 1.27.* `func (z *Int) Divide(x, y, r *Int, mode RoundingMode) (*Int, *Int)` with
+      the modes `Trunc`, `Floor`, `Round` (an alias of `ToNearestEven`: half to even) and `Ceil`; it sets the
+      remainder `r = x - y*q` and panics on `y == 0`. Run on `5/2`, `-5/2`, `7/2`, `-7/2`, `5/3`, `-5/3`: `Round` gives
+      `2, -2, 4, -4, 2, -2` (ties to even), `Floor` rounds `-5/2` to `-3`. **There is no half away from zero**, which
+      is why `DivInt` is written over `uint64` and not on `Divide`.
+  - **Settled by running, now in the skill or the references:** a bare `db_type: numeric` is **not** matched by sqlc
+    v1.31.1 (`pgtype.Numeric` stays, no warning) and `pg_catalog.numeric` is (the opposite of `timestamptz`, B3);
+    `emit_pointers_for_null_types: true` leaves the nullable override as `decimal.NullDecimal`; shopspring `Round` is
+    half away (`2.5` → `3`, `-2.5` → `-3`), `RoundBank` half to even (`2.5` → `2`), `DivRound` half away,
+    `1.0 == 1.00` is `false` and `Equal` `true`, `Div` by zero panics with `decimal division by 0`, `Div` after
+    `DivisionPrecision = 3` gave `0.333` (the global, restored at once), `IntPart()` of `9223372036854775808` is
+    `-9223372036854775808`, `NewFromString("1e999999")` is refused by `MaxDecodeExponent` (10,000); Go's `-5 / 3` is
+    `-1` and `-5 % 3` is `-2`; `int64(price * 100)` on a variable is `1998` and on the constant `19.99 * 100` is `1999`
+    (D18); `currency.ParseISO` accepts `"eur"` and `XXX`, `Kind.Rounding` gives EUR 2, JPY 0, KWD 3 and for
+    `currency.Cash` CHF `(2, 5)` and DKK `(2, 50)`; Postgres `round(2.5)`, `round(-2.5)` and `round(0.125, 2)` give
+    `3`, `-3`, `0.13`, and a `NUMERIC(18,6)` column stores `0.0000005` as `0.000001`; a `BIGINT` total of
+    `9007199254740993 + 2` reads back as `9007199254740995`; oapi-codegen v2.9.0 maps `type: number` to `float32` (a
+    `16777217` body becomes `16777216`), `format: double` to `float64`, `integer` without `format` to `int`, and emits
+    only the schemas a path uses; `x-go-type: money.Money` on an object schema generates `type Money = money.Money`;
+    `x-go-type: '*decimal.Decimal'` on a required property generates a pointer; shopspring's `UnmarshalJSON` reads a
+    bare JSON number from its text (`0.1234567890123456789` survives), and a missing required decimal is `0`.
+  - Built beyond §5: `DivInt` (rule 4 needs a division that names its mode), `Neg`, `ApplyRate`, `Rounding` (zero
+    value invalid), `RequireCurrency`, `Currency.MarshalText` and `UnmarshalText`, and `moneytest` (`Of`, `Parts`,
+    `Total`, `Spread`). `Money` refuses `math.MinInt64` (D23). Tests the plan did not list: the shopspring and float
+    pins (`shopspring_test.go`), the wire tests, and the sqlc and pgx pins.
+  - Found, for B7, B8 and G1, not changed here: `unit-testing`'s selection matrix says amounts are "compared with the
+    type's `Equal`": `Money` compares with `==` and `assert.Equal`, `decimal.Decimal` with `Equal`; the money skill
+    says so. `persistence`'s sentence about the `pg_catalog.` prefix not matching is true for `timestamptz` only; a
+    reader could generalise it, and `numeric` needs the prefix. B7 and B8 prompts carry the new rows (D23).
+  - Built but unverified: `numeric[]` into `[]decimal.Decimal`, `CopyFrom` and `pgx.Batch` with a decimal, `UNNEST` over
+    decimals; the `x-go-type: '*decimal.Decimal'` form through oapi-codegen's strict server (only the models were
+    generated and decoded); the `Schedule.Fee` sketch in `SKILL.md` (it names a project type and is not compiled); a
+    Postgres below 18.7; the type on a `go` line below 1.26; Gremlins over the type; no session has loaded `money` and
+    no service has used it.
 
 ### B7 — `/be-go:rules` installs nine rule files, and the reviewer reads them
 
@@ -1565,80 +1659,9 @@ session that runs the task; the Docker runs are local containers.
 | G1 | `docs` | `general-purpose` | M1 | — | ~95k |
 | — | restart, type `/be-go`, then install it in the first Go project | **the user** | G1 | — | — |
 
-B1, B2, B3, B4 and B5 have landed; every other prompt below is live.
+B1, B2, B3, B4, B5 and B6 have landed; every other prompt below is live.
 
 ---
-
-### B6 — `money`: the skill, the type and its tests (general-purpose, docs)
-
-````
-Depends on: B5
-Agent: general-purpose · Stack: docs
-
-Task B6 of docs/plans/020-be-go-lane.md: write be-go's money skill, with a Money type and tests that prove it.
-
-Deliverable: backend/go/skills/money/SKILL.md with references/money-type.md (the Money type and its table,
-property and fuzz tests) and references/decimal-postgres.md (columns, sqlc.yaml overrides, the SUM cast, the
-wire shapes) holds §5 and is registered in be-go. In Docker: the type's tests pass with -race, its statement
-coverage is ≥ 90%, and a NUMERIC value and a BIGINT total round-trip through pgx and sqlc against postgres:18
-without a float.
-
-Read, in this order:
-1. CLAUDE.md ("Test code rules": the expected-value-is-a-literal rule; "Code quality rules").
-2. The plan: §5, §7, D13, task B6, the As built notes of B3 and B4, and "Close-out — every task".
-3. backend/go/skills/database-code/SKILL.md (B3) with its references/persistence-module.md (the migrations,
-   sqlc.yaml, the `postgrestest` fixture: testcontainers on a mounted Docker socket, one snapshot, an app role
-   that is not the owner) and backend/go/skills/unit-testing/SKILL.md (B4): the setup you extend and the test
-   form you follow.
-4. backend/dotnet/skills/rules/dotnet.md line 44 and backend/rust/skills/rules/rust.md lines 26–27: the one
-   line each other lane gives money, for parity of the wire and column shapes.
-5. pkg.go.dev for github.com/shopspring/decimal (the constructors, Div/DivRound/QuoRem, the Round* methods,
-   the package variables), golang.org/x/text/currency (ParseISO, Kind.Rounding), math/bits, math/big (1.27's
-   Divide); go.dev/ref/spec "Integer overflow" and "Arithmetic operators"; pgx's pgtype numeric; sqlc's
-   overrides howto; oapi-codegen's extensions doc (x-go-type); the Postgres aggregate-functions page. Cite
-   each.
-
-Build:
-- A scratch module with internal/money: Money (unexported int64 minor units and Currency), New, Parse,
-  String, Add, Sub, MulInt (checked), Allocate, Split, Cmp, the conversion to and from decimal.Decimal with a
-  named rounding mode, JSON marshalling. Tests: table tests on stated figures (a fee tier, a three-way split
-  of 100 minor units, a JPY amount, a negative refund, an overflow, a currency mismatch), a rapid property
-  that any allocation sums to the whole, a fuzz target on Parse. Run with -race; measure coverage with D5's
-  commands; it is ≥ 90%.
-- In the same module, against postgres:18: a table with BIGINT minor units, CHAR(3) currency and a
-  NUMERIC(18,6) rate; sqlc.yaml with the two numeric overrides; a SUM query with and without the cast; an
-  integration test that writes and reads each.
-- The skill: §5's table and thirteen rules, each with its trap in one line and a pointer into a reference.
-  The references carry the code, taken from the scratch module after it is green.
-- Record in As built: whether pgx reads NUMERIC into decimal.Decimal with no codec module, what sqlc
-  generates for SUM(bigint) with and without the cast, and what big.Int.Divide offers on 1.27.
-- Register the skill in be-go through a scratchpad script; diff the manifest.
-
-Traps:
-- An expected value in a test is a literal from the worked example. The tests never recompute a fee, a split
-  or a rounding with their own formula.
-- shopspring: Round is half away from zero, RoundBank is half to even, RoundHalfUp does not exist; Div reads
-  a mutable global; division by zero panics; == on two Decimals is wrong.
-- sqlc needs two overrides for numeric, nullable and not. oapi-codegen turns `type: number` into float32.
-  B3 found that `db_type: timestamptz` matches in sqlc v1.31.1 and `pg_catalog.timestamptz` does not: try
-  `numeric` the same way and check by generating. `go tool sqlc generate` works from a `tool` directive.
-- The scale comes from x/text/currency, never a hard-coded 100.
-- §5 rule 1's `int64(19.99 * 100)` is `1999`: a constant expression is exact (D18). Show the trap with a
-  `float64` variable (`price := 19.99; int64(price * 100)` is `1998`) and test that form.
-- If pgx cannot read NUMERIC into decimal.Decimal without a codec, that is a D<n> with what does work, and
-  you rewrite §5 rule 11 and B7's prompt before you stop. jackc/pgx-shopspring-decimal is not the answer
-  unless nothing else works: it has no release since 2022 and accepts floats.
-
-Not in B6: go-money.md and the lint rows (B7), the audit rows (B8), money in telemetry (O1).
-
-Gate (local): B1's four scripts, plus the scratch module's
-  go test -race -shuffle=on ./...                              (the type)
-  D5's three commands over internal/money                      (≥ 90.0%)
-  go test -race -tags integration ./...                        (beside postgres:18)
-
-Commit: `feat(be-go): money: minor units, decimals, Postgres and the wire (020 B6)`.
-Close out per the plan's "Close-out — every task" before you stop.
-````
 
 ### B7 — `/be-go:rules` installs nine rule files, and the reviewer reads them (general-purpose, docs)
 
@@ -1659,7 +1682,8 @@ Read, in this order:
 3. backend/dotnet/skills/rules/ (SKILL.md and all eight rule files) and
    backend/dotnet/skills/code-review/SKILL.md: the shape (frontmatter, the version comment, one rule per
    bullet with its severity, the procedure steps).
-4. The "Rules" section of each backend/go/skills/*/SKILL.md (B1–B6): the rule files restate them, as rules.
+4. The "Rules" section of each backend/go/skills/*/SKILL.md (B1–B6): the rule files restate them, as rules. For
+   money read backend/go/skills/money/SKILL.md whole (its thirteen-rule table and its Validation list) and D23.
 5. golangci-lint v2's configuration reference and the settings of every linter §4.8 names, for the pinned
    version. Cite it.
 
@@ -1682,12 +1706,30 @@ Build:
 - go-persistence.md carries the rules of backend/go/skills/database-code/SKILL.md: one pool built in one
   package, `PrepareConn` not `BeforeAcquire`, `RuntimeParams` for `statement_timeout`, no `emit_interface`,
   zero-padded versions, named constraints mapped at the store, `InTx` and transaction-local `set_config`,
-  `COPY FROM` never on a row-secured table, the integration tag.
+  `COPY FROM` never on a row-secured table, the integration tag. Money columns (B6, D23): `BIGINT` minor units
+  beside `CHAR(3)` with a `CHECK`, `NUMERIC(p,s)` with both numbers stated, never `money`, `real` or `double
+  precision`; the two sqlc overrides are on `pg_catalog.numeric` (a bare `numeric` matches nothing); every `SUM(` in
+  a `.sql` file is `COALESCE(SUM(x), 0)` and cast, `::bigint` or `::numeric(p,s)`, because sqlc types a `SUM` as
+  `int64` and the failure is at run time (major; a total over a `numeric` column cast to `bigint` or left bare is a
+  blocker); no scan target is a float.
+- go-contracts.md carries the contract rules of money: an amount is `type: integer, format: int64` or the `Money`
+  object mapped with `x-go-type: money.Money`; a decimal is a `string` with a `pattern`; a **required** decimal is
+  `x-go-type: '*decimal.Decimal'` (the plain form decodes a missing or `null` field to `0`); a `type: number` money
+  field is a blocker, raised with the contract's owner (oapi-codegen maps it to `float32`).
 - go-tests.md: D3, D5, D9 and D10 as rules, word for word with the decisions, plus what B4 built
   (backend/go/skills/unit-testing/SKILL.md and its As built): tests in `package foo_test`; support packages
   named for their role (`orderstest`, `goldentest`); `-update` after the package; no `-coverpkg=./...`; the
-  seam table and D21's `go 1.26` form; `t.Setenv` never with `t.Parallel`; Gremlins as the mutation tool.
-  go-money.md: §5's thirteen rules with severities; float money is a blocker.
+  seam table and D21's `go 1.26` form; `t.Setenv` never with `t.Parallel`; Gremlins as the mutation tool. Money
+  tests (B6): the expected value is a literal from the worked example, never a second formula; table rows per tier,
+  branch, boundary and sign; a `rapid` property for "a split sums to the whole" and for parse and JSON round trips; a
+  fuzz target on `Parse`; 90% of statements over the money files; a `moneytest` package builds `Money` from literals;
+  a `Money` compares with `==`, a `decimal.Decimal` with `Equal` or `Cmp`.
+  go-money.md: §5's thirteen rules with severities (float money, a hard-coded `100`, an unchecked total and a
+  rounding that is not named are the findings), as the money skill states them, plus D23's three points and the
+  skill's Validation list. The lint rows for money: `forbidigo` bans `decimal.NewFromFloat`, `NewFromFloat32`,
+  `NewFromFloatWithExponent`, `InexactFloat64`, `Float64` and `IntPart` (it wraps silently) outside tests, and
+  `Div(` in favour of `DivRound` or `QuoRem` (it reads `DivisionPrecision`); `reassign` already catches an
+  assignment to `decimal.DivisionPrecision`; `depguard` allows one decimal library.
 - code-review/SKILL.md: "the checklist is the rule file", the project's copies first; the walk order for Go:
   error handling, goroutine ownership and context, authorization and row ownership, money, persistence, the
   rest; the house findings table.
@@ -1754,7 +1796,14 @@ Build:
 Traps:
 - A "find it with" lead uses git grep with a Go pattern (`float64` beside an amount name, `go func(` with no
   errgroup or WaitGroup in the function, `_ = ` on an error), never rg flags copied from the .NET checklist.
-- The money section's first row is float money, a blocker.
+- The money section's first row is float money, a blocker. Its rows follow backend/go/skills/money/SKILL.md's
+  thirteen rules and Validation list and D23: float types or `NewFromFloat*` on a money path
+  (`git grep -nE 'float(32|64)' -- '*.go'` beside an amount name), `IntPart()`, a bare `100` or `1e2` beside a price,
+  `Div(` on a decimal, `==` between two decimals, an unchecked `+` or `*` on a `minor` value, a division with no
+  `Rounding`; in `.sql` files `git grep -nE 'SUM\(' -- '*.sql'` where the line has no `COALESCE` and no `::bigint` or
+  `::numeric(`; `git grep -n 'db_type: "\?numeric' -- '*sqlc*.yaml'` where the value lacks `pg_catalog.`; in the
+  contract `git grep -nE 'type: number' -- '*.yaml'` on a money field (a blocker), and a required decimal with no
+  `x-go-type: '*decimal.Decimal'`; a column typed `money`, `real` or `double precision`.
 - The observability rows cite observability/opentelemetry-go and structured-logging-go by path; O1 writes
   those files after you.
 
