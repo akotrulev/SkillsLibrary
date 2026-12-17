@@ -1167,6 +1167,8 @@
         "./backend/go/skills/pattern-writer",
         "./backend/go/skills/database-code",
         "./backend/go/skills/unit-testing",
+        "./backend/go/skills/concurrency",
+        "./backend/go/skills/performance",
         "./backend/_shared/pattern-guide",
         "./backend/_shared/code-review"
       ],

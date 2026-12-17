@@ -23,8 +23,12 @@ reads, the outbox and the integration lane; its module (31 integration tests on 
 testcontainers-go) passed, alone and merged into B2's skeleton (D20). B4 has landed: `unit-testing` holds the
 house test rules in Go's form (the fence, table tests as the only loop, the seams with `synctest`, the statement
 floor and its three commands, CRAP) and its module passed under `-race -shuffle=on` on Go 1.27 and, in part, 1.26
-(D21); a maintained Go mutation tool exists (Gremlins). Next: B5. Built but unverified: no session
-has loaded `be-go`, no project has run `/be-go:rules`, no Auth0 tenant has issued a token to the skeleton,
+(D21); a maintained Go mutation tool exists (Gremlins). B5 has landed: `concurrency` holds ownership,
+`context`, channels, shared state, the clamped and jittered job loop with a lock, and the ordered shutdown;
+`performance` holds the benchmark loop, pprof on an internal listener, the flight recorder, the container runtime
+and the build; both modules passed under `-race -shuffle=on` on Go 1.27 and, in part, 1.26, the three Postgres
+tests passed on `postgres:18`, and the benchmark went from 802 to 1 allocation (D22). Next: B6. Built but
+unverified: the lease-row SQL, the Green Tea and PGO gains, no session has loaded `be-go`, no project has run `/be-go:rules`, no Auth0 tenant has issued a token to the skeleton,
 `PrepareConn`'s rejecting branch and the `40P01` retry have not run, and Gremlins' command is from its
 documentation, not run. The Go code the skills show is compiled
 and tested in Docker by the task that writes it (§7), but no service has been built from the skills. The first
@@ -782,6 +786,19 @@ retry test exercises the client over a stub transport, and its server-side behav
 tested in tests that do not sleep. Also: D5's printed second command repeats `<changed-file>.go:` twice (a
 typo); the skill's form is `grep -E '/internal/orders/(quantity|order)\.go:'`, with a git-derived file list.
 
+**D22 — Both skills carry their module in a reference, and two runtime facts differ from the plan (2026-12-17, B5).**
+§4.5 and §4.6 say the skills hold their bullets "with code from the scratch module". Built: `SKILL.md` holds
+every bullet with the excerpts that carry a decision (15,830 and 12,240 chars of the 16,000 budget), and
+`references/concurrency-module.md` and `performance-module.md` hold every file verbatim with a contents list, as
+D19 and D21 did for the skeleton and the unit tests. The reading that keeps all of it in `SKILL.md` was rejected:
+the concurrency module alone is 46,000 chars. §4.6 says "`GOMEMLIMIT` is set from the memory limit" and
+"`GOMAXPROCS` follows the cgroup CPU limit from 1.25". Run in Docker: the Go runtime does **not** read the memory
+limit (`--memory=512m` left `GOMEMLIMIT` unlimited), so the project sets it, to about 90% of the limit (the gc
+guide says to leave 5–10%); `GOMAXPROCS` follows the CPU limit and **rounds up** (`--cpus=1.5` gives `2`). The
+skill says both, and R3's template sets `GOMEMLIMIT` explicitly. The second reading, "the runtime derives
+`GOMEMLIMIT`", was rejected because it was run and is false. Cost: a reader opens a second file for a whole
+module, and the Docker template carries one more environment variable.
+
 ## Open questions
 
 None.
@@ -1148,6 +1165,81 @@ job loop and one benchmark compile and run in Docker; the shutdown and job tests
 **Gate: own tests.** B1's four scripts, plus §7's Docker run.
 
 - **Not in B5:** telemetry and continuous profiling backends (O1), load tests (`qa-performance-dotnet`).
+- **As built (2026-12-17):**
+  - Files: `backend/go/skills/concurrency/SKILL.md` (`name: concurrency`, hidden; body 15,830 of 16,000 chars;
+    description 190 of 200) with `references/concurrency-module.md` (1,836 lines: the scratch module's files
+    verbatim, with a contents list), and `backend/go/skills/performance/SKILL.md` (`name: performance`, hidden;
+    body 12,240; description 187) with `references/performance-module.md` (263 lines). The manifest diff is two
+    lines, `./backend/go/skills/concurrency` and `./backend/go/skills/performance` after `unit-testing` in
+    `be-go`'s `skills` (`git diff .claude-plugin/marketplace.json`: 2 insertions). B1's scripts:
+    `plugin-surface-check` `OK`, `skill-lint | tail -1` `0 findings`, `token-audit --violations-only | tail -2`
+    `1  be-java` (the baseline), `pytest tools/test_skill_lint.py -q` `95 passed`, `qa-version-check` `OK`.
+  - **The scratch module and its gate**: `/tmp/b5scratch` (outside the repo; `example.com/jobs`, `go 1.27`,
+    `golang.org/x/sync` v0.25.0, pgx v5.13.0, testify v1.12.1): `lifecycle` (an errgroup-owned set of servers and
+    workers, ordered shutdown, `guarded`), `job` (`Loop`: clamp, first-run jitter, `Ticker`, `Locker`, recover per
+    run), `outbox` (the relay over a `Store` and a `Publisher`, a pgx store, `Render` and its benchmark pair),
+    `pglock` (the Postgres advisory-lock `Locker`), `fanout` (`Fetch` with `SetLimit`, `Stream`), `audit` (the
+    `WithoutCancel` owner), `stats` (mutex, atomic, `OnceValues`), `pprofserver` (internal mux, flight snapshot),
+    `pgfixture`, and `cmd/jobs`. `docker run … golang:1.27` → `gofmt -l` empty, `go mod tidy -diff` clean,
+    `go vet ./...`, `go test -race -shuffle=on ./...` `ok` for all seven packages with tests (the shutdown and job
+    tests run in `synctest` bubbles), `go test -bench . -benchmem -run '^$' ./...` (below), `golangci-lint run`
+    (v2.16.0, default linters) `0 issues`, and `go test -race -shuffle=on -count=20 ./internal/...` `ok`. With
+    `-tags integration` and `DATABASE_URL` on `postgres:18` (18.7, on a Docker network) the three Postgres tests
+    pass under `-race`. A copy on `go 1.26` ran on `golang:1.26` (go1.26.12, `GOTOOLCHAIN=local`): everything
+    passes, and the `goroutineleak` endpoint test fails with `404 Unknown profile` until `GOEXPERIMENT=goroutineleakprofile`
+    is set (then it passes).
+  - **The benchmark** (`BenchmarkRenderNaive` against `BenchmarkRender`, 200 events, `linux/arm64`, 10 CPUs):
+    `246345 ns/op 1317350 B/op 802 allocs/op` against `5338 ns/op 16384 B/op 1 allocs/op`;
+    `benchstat` (x/perf `v0.0.0-20261209194708-331cfee220ce`, `go run`, `-count=6`): `sec/op -97.52% (p=0.002 n=6)`,
+    `B/op -98.76%`, `allocs/op -99.88%`. `-memprofile` with `-sample_index=alloc_space` puts 98.74% of 6,032 MB on
+    `renderNaive`. `benchstat` printed each file as its own table when the file held `go: downloading` lines
+    (stderr in the file); the skill tells the reader to send stderr away.
+  - **Settled by running, now in the skills:** `go vet` reports `Copy passes lock by value`, `WaitGroup.Add called
+    from inside new goroutine` and `the cancel function is not used on all paths`; `-race` prints `WARNING: DATA
+    RACE` with both stacks; the `goroutineleak` profile prints `goroutineleak profile: total 1` and the blocked
+    frame; `errgroup`'s `Go` still starts the next call after a failure, with a cancelled context (limit 1, the
+    second of four fails: three calls, one refused); two errgroups over one channel hang when the consumer's fails
+    (the sender's context is never cancelled), so `Stream` is one group; a worker on the errgroup's own context
+    stops before the servers drain when `Serve` fails to listen, so workers get `workersCtx`, cancelled only
+    after the servers are down; `pool.Close` blocks while a connection from `Acquire` is held (the first
+    integration test hung); `t.Context()` is already cancelled when `t.Cleanup` runs (the drop-schema cleanup
+    failed `context canceled`); a failed `pg_advisory_unlock` is handled by hijacking and closing the connection
+    (a `pg_terminate_backend` test, then another locker takes the key); `sync.OnceValues` caches the first error
+    for every later call; `cmd/jobs` built, sent `TERM`, exits `0`, the public mux answers `404` on `/debug/pprof/`,
+    the internal one `200` on `/debug/pprof/goroutineleak?debug=1` and `/debug/flight` (43,686 bytes three seconds
+    in; `go tool trace -d=parsed` read it); `net/http/pprof` registers on `http.DefaultServeMux` whatever the import
+    name (`200`); the Go 1.27.5 `net/http/pprof` source extends the write deadline by `?seconds=`, so a `?seconds=1`
+    profile against a `500ms` `WriteTimeout` returned `200` (the common advice that `WriteTimeout` must exceed the
+    profile length is out of date on 1.27, and the skill says so); `GOMAXPROCS` under `docker run --cpus=2` is `2`,
+    under `--cpus=1.5` is `2` (rounded up), with no limit `10` (`NumCPU`), `GOMAXPROCS=3` wins, and
+    `GODEBUG=containermaxprocs=0` restores `10`; `--memory=512m` leaves `GOMEMLIMIT` unlimited, `GOMEMLIMIT=460MiB`
+    is `482344960`; `GOEXPERIMENT=nogreenteagc` is still accepted by go1.27.5 (an unknown experiment is a build
+    error); `go version -m` shows `build -pgo=default.pgo` and `-trimpath=true`, and `-ldflags "-X main.version=1.4.2"`
+    reached the log line.
+  - Built beyond §4.5 and §4.6: the whole scratch module in two references (D22); a lease-row row beside the
+    advisory lock, with PgBouncer's features page as the reason (session-level advisory locks: `Never` under
+    transaction pooling); the `fanout`, `audit`, `stats` and `pprofserver` packages as the worked code for the
+    channel, `WithoutCancel`, shared-state and profile bullets.
+  - **For B7 (rule files).** `go.md`: `ctx` first and never a struct field; every outbound call under
+    `context.WithTimeout` with `cancel` called; `context.WithoutCancel` only with a named owner that waits and a
+    timeout of its own; no bare `go f()` in a handler; a `recover` at the top of every goroutine the code starts;
+    the sender closes a channel; every blocking send and receive sits in a `select` with `ctx.Done()`; a mutex above
+    the fields it guards, never held across I/O; typed atomics; no copying a struct that holds a lock; no
+    package-level mutable state. `go-jobs.md`: one owner per loop, the interval clamped and jittered, `Ticker`
+    stopped, the failure or panic of one run never ends the loop, once per cluster (an advisory lock on a dedicated
+    connection that is released or dropped, or a lease row behind PgBouncer), items idempotent and consumers
+    deduplicate on the id, a run stopped by the signal is not an error. `go-api.md`: `net/http/pprof` never on the
+    public server, never `http.ListenAndServe(addr, nil)`. `go-lint.md`: `go vet`'s `copylocks`, `lostcancel`
+    and `waitgroup` analyzers stay on. `go-tests.md`: a fake a goroutine writes uses a mutex or an atomic;
+    `-race -shuffle=on` is the gate; cleanup that needs a context uses `context.WithoutCancel(t.Context())`.
+  - **For R3 (the Docker template).** The runtime does not read the container's memory limit: the template sets
+    `GOMEMLIMIT` to about 90% of it explicitly. `GOMAXPROCS` follows the CPU limit by itself on 1.25 and later
+    (rounded up), so no `automaxprocs` and no setting unless the limit is unset. The template names an internal
+    debug port that no `EXPOSE`, Service or Ingress publishes.
+  - Built but unverified: the lease-row SQL (never run); `go-jobs.md`'s clamp bounds (1 s, 24 h) are this
+    module's choice, not measured; the Green Tea gain (the release notes' 10–40%) and PGO's 2–14% (as of 1.22,
+    `go.dev/doc/pgo`) were not measured; the `goroutineleak` profile ran on a one-goroutine leak, not on a
+    service under load; no session has loaded either skill and no service has been built from them.
 
 ### B6 — `money`: the skill, the type and its tests
 
@@ -1473,54 +1565,9 @@ session that runs the task; the Docker runs are local containers.
 | G1 | `docs` | `general-purpose` | M1 | — | ~95k |
 | — | restart, type `/be-go`, then install it in the first Go project | **the user** | G1 | — | — |
 
-B1, B2, B3 and B4 have landed; every other prompt below is live.
+B1, B2, B3, B4 and B5 have landed; every other prompt below is live.
 
 ---
-
-### B5 — `concurrency` and `performance` (general-purpose, docs)
-
-````
-Depends on: B4
-Agent: general-purpose · Stack: docs
-
-Task B5 of docs/plans/020-be-go-lane.md: write be-go's concurrency and performance skills.
-
-Deliverable: backend/go/skills/concurrency/SKILL.md holds §4.5 and backend/go/skills/performance/SKILL.md
-holds §4.6; both are registered in be-go. The shutdown sequence, the job loop and one benchmark compile and
-run in Docker; the shutdown and job tests pass in a synctest bubble.
-
-Read, in this order:
-1. CLAUDE.md ("Code quality rules", "Backend code rules").
-2. The plan: §4.5, §4.6, §7, D8, D11, task B5, the As built notes so far, and "Close-out — every task".
-3. backend/rust/skills/async-concurrency/SKILL.md and backend/rust/skills/performance/SKILL.md: the shape of
-   these two skills in another lane. The content is Go's.
-4. backend/go/skills/pattern-writer/SKILL.md (shutdown order; `run` in references/service-skeleton.md) and
-   unit-testing/SKILL.md (synctest).
-5. The context, sync, golang.org/x/sync/errgroup and runtime/pprof docs, go.dev/doc/diagnostics,
-   go.dev/doc/gc-guide, go.dev/doc/pgo, and the 1.25–1.27 release notes on GOMAXPROCS, the collector and the
-   goroutineleak profile. Cite each.
-
-Build:
-- A scratch module: an errgroup-owned server and worker with ordered shutdown, a ticker job with jitter, a
-  clamped interval and an advisory-lock guard behind an interface, synctest tests of both, and one benchmark
-  with b.Loop and -benchmem. Run it with §7's Docker command plus `go test -bench . -benchmem -run '^$'`.
-- concurrency: every bullet of §4.5. performance: every bullet of §4.6. Code from the scratch module.
-- Both skills: name each, set disable-model-invocation: true, register through a scratchpad script, diff.
-
-Traps:
-- A data race is a blocker and -race is the gate; say so once, in Rules.
-- context is never stored in a struct, and context.WithoutCancel needs a named owner for the work.
-- net/http/pprof goes on an internal listener only.
-- performance's exit is a before and after number, not a diff.
-
-Not in B5: telemetry and profiling backends (O1), load tests (qa-performance-dotnet).
-
-Gate (local): B1's four scripts, plus the scratch module's
-  go vet ./... && go test -race -shuffle=on ./... && go test -bench . -benchmem -run '^$' ./...
-
-Commit: `feat(be-go): concurrency and performance (020 B5)`.
-Close out per the plan's "Close-out — every task" before you stop.
-````
 
 ### B6 — `money`: the skill, the type and its tests (general-purpose, docs)
 
@@ -1644,6 +1691,11 @@ Build:
 - code-review/SKILL.md: "the checklist is the rule file", the project's copies first; the walk order for Go:
   error handling, goroutine ownership and context, authorization and row ownership, money, persistence, the
   rest; the house findings table.
+- go.md, go-jobs.md, go-api.md, go-lint.md and go-tests.md also carry the rules B5's skills state
+  (backend/go/skills/concurrency/SKILL.md and performance/SKILL.md; the list is in B5's As built): `ctx`
+  first and never a field, `WithoutCancel` only with a named owner, no bare `go f()` in a handler, a `recover`
+  at the top of each goroutine, the clamped and jittered loop with a lock and idempotent items,
+  `net/http/pprof` never on the public server, the vet analyzers `copylocks`, `lostcancel` and `waitgroup` on.
 - Register both skills through a scratchpad script; diff the manifest.
 
 Traps:
@@ -1692,6 +1744,10 @@ Build:
   concurrency and context, state and zero values, layering and module boundaries, persistence, API,
   contracts, jobs, money, tests, config, lint, and the two observability invariants. One row per rule; each
   "find it with" is a git grep, a go vet or linter run, or a file to read.
+  The concurrency, context and jobs rows find with: `git grep -nE 'go func\(|go [a-z]+\('` (each needs an owner),
+  `git grep -nE 'ctx +context\.Context' -- '*.go'` on a struct field, `git grep -n 'WithoutCancel'` (a named
+  owner beside it), `git grep -nE 'time\.(Tick|After)\('` in a loop, `git grep -n 'net/http/pprof'` beside a
+  public listener, `go vet ./...` for `copylocks`, `lostcancel` and `waitgroup`, and `go test -race`.
 - commands/audit.md: be-dotnet's command, pointed at this skill, disable-model-invocation: true.
 - Register the skill and the command through a scratchpad script; diff the manifest.
 
@@ -1753,12 +1809,13 @@ Traps:
 - The otelslog bridge exports log records through the OTel Logs SDK. It puts nothing on stdout, so it is not
   how a stdout log line gets its trace id (D15).
 - The contrib modules are v0.x and versioned one by one: pin them from one contrib release, and say so.
-- Telemetry shutdown runs on a fresh timeout context, never the cancelled one.
+- Telemetry shutdown runs on a fresh timeout context, never the cancelled one: backend/go/skills/concurrency
+  shows it (`Service.Run` flushes last, on its own 5 s budget, so a slow drain cannot starve it).
 - A span name and http.route are the route pattern, never the raw path. A per-record id or an amount is never
   a metric attribute.
 - The skill names are opentelemetry and structured-logging: check 4 bans the -go suffix.
 
-Not in O1: routing text (R1).
+Not in O1: routing text (R1), the internal pprof listener and the flight recorder (`performance`, B5).
 
 Gate (local): B1's four scripts, plus the scratch module's
   go vet ./... && go test -race -shuffle=on ./...
@@ -1904,8 +1961,9 @@ Read, in this order:
 
 Build:
 - The Docker template: a golang:<go line> build stage with CGO_ENABLED=0, -trimpath, `go mod download` as its
-  own layer and the caches mounted; a distroless static runtime stage, non-root, no shell; GOMEMLIMIT from
-  the memory limit; the goose one-shot for migrations (B3 ran `docker run --rm --network net -v
+  own layer and the caches mounted; a distroless static runtime stage, non-root, no shell; GOMEMLIMIT set
+  to about 90% of the memory limit (B5 ran it: the runtime does not read the container's limit; D22), and no
+  GOMAXPROCS (the runtime follows the CPU limit from 1.25); the goose one-shot for migrations (B3 ran `docker run --rm --network net -v
   "$PWD/migrations":/migrations ghcr.io/pressly/goose:v3.30.2 -dir /migrations postgres "$URL" up`, and the
   migrations folder holds an `embed.go` it ignores). Build it over the scratch skeleton.
 - One job block per CI system, in that skill's own format: the Go version read from go.mod,
