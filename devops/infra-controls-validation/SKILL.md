@@ -31,7 +31,7 @@ Read each row left to right: the third column is what this skill adds over the s
 | **1b** | **Rotation** | A rotation policy is attached | The last rotation actually **happened** within the window, and a rotated value is **picked up** by the app without a manual redeploy | `describe-secret` / `rotation-policy show` for `LastRotatedDate`; then rotate in a lower env and re-probe the app's `/health` | `devops:environment-config` |
 | **2** | **Encryption in transit** | A TLS listener / cert exists | The plaintext path is **closed or redirected**, HSTS is served, and internal service-to-service hops are TLS/mTLS too — not just the public edge | `curl -sI http://…` for a 301, `nc -z :80`, listener `SslPolicy`, mesh `PeerAuthentication STRICT` | `devops:{aws,azure}-deployment` · `devops:kubernetes` |
 | **2b** | **TLS quality** | — | *(handshake, protocol, cipher, chain, expiry)* | **Not here** — `qa-<stack>:certificate-scan` (sslyze / testssl.sh) | `qa-<stack>:certificate-scan` |
-| **3** | **Monitoring & audit logging** | Audit logging is enabled; alert rules exist | A **synthetic event actually reaches** the log store, and the alert rule it should match **actually fires** and reaches a live notification channel | Emit a canary event → query Loki/CloudWatch/Log Analytics for it → force the alarm state / fire the rule → assert the notification landed | `observability-engineer-{dotnet,java,node}` |
+| **3** | **Monitoring & audit logging** | Audit logging is enabled; alert rules exist | A **synthetic event actually reaches** the log store, and the alert rule it should match **actually fires** and reaches a live notification channel | Emit a canary event → query Loki/CloudWatch/Log Analytics for it → force the alarm state / fire the rule → assert the notification landed | `observability-engineer-<stack>` (`dotnet` or `go`) |
 | **4** | **CI/CD hardening** | A pipeline exists and deploys | It authenticates by **OIDC/WIF with no long-lived key anywhere**, actions are **SHA-pinned**, job `permissions:` are least-privilege, untrusted input never reaches a `run:` block, and prod is behind a protected branch + reviewed environment | Static parse of the workflow files **plus** an API read of the repo's secrets, rulesets, and environments — the config and the platform state must agree | `devops:{github-actions,gitlab-ci,azure-pipelines}` |
 
 ## Authorization — two tiers, and they are not the same
@@ -146,7 +146,7 @@ Audit-log-enabled probes, alert-rule inventory vs firing state, the notification
 the deliberate `SKIP` when there is no telemetry backend: **`references/monitoring-and-pipeline.md`**.
 
 > **Prerequisite.** A target with no log/alert store has nothing to assert against: report
-> `MON-* SKIP — no detection surface` and hand off to `observability-engineer-{dotnet,java,node}`.
+> `MON-* SKIP — no detection surface` and hand off to `observability-engineer-<stack>` (`dotnet` or `go`).
 
 ## Family 4 — CI/CD pipeline hardening
 
@@ -206,7 +206,7 @@ The harness, authorization and retest sections above are the hard constraints: e
 - `devops:environment-config` — the **authoring half of family 1**: it writes the control, this validates it. Its rule files `config.md` and `devops.md` are this skill's `SEC-*` check list.
 - `qa-<stack>:secrets-scan` — secrets *committed* to the repo and its history; this finds a secret *live in a running workload's environment*.
 - `qa-<stack>:certificate-scan` — **TLS quality** (protocol, cipher, chain, expiry); this skill hands it the endpoint list family 2 enumerates.
-- `observability-engineer-{dotnet,java,node}` + `observability/{logs-traces-setup,metrics-setup,queries}` — the telemetry backend family 3 asserts against, and the owner of the fix when there is no detection surface; `queries` owns the LogQL/PromQL the canary runs.
+- `observability-engineer-<stack>` (`dotnet` or `go`) + `observability/{logs-traces-setup,metrics-setup,queries}` — the telemetry backend family 3 asserts against, and the owner of the fix when there is no detection surface; `queries` owns the LogQL/PromQL the canary runs.
 - `devops-engineer` applies every fix; `devops:{github-actions,gitlab-ci,azure-pipelines}` own the pipeline this skill hardens and the deploy pipeline the gate runs in.
 - `devops:iac-security` · `devops:kubernetes-security` · `devops:container-runtime-security` · `devops:supply-chain-security` · `devops:threat-modeling` — the infra-security siblings; threat-modeling supplies *which* controls matter, supply-chain owns signing and provenance (family 4's pinning checks stop at the reference, not the attestation).
 - `engineering/standards-audit-engine` — the Mode A/B round vocabulary the retest workflow borrows.

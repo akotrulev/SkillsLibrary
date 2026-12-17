@@ -135,7 +135,7 @@ the chat route's request shape and stream ~10k, writes ~40k, test output ~15k.
 | Line | Rule |
 |---|---|
 | `**Stack:**` | **Exactly one** of `be` (backend, database, migrations) · `fe` (the web client) · `mobile` (the native or React Native client app) · `desktop` (the native desktop client app: macOS or Windows) · `ts` (shared TypeScript packages — CLI, MCP, generated clients) · `data` · `infra` · `qa` · `docs` · `human`. **A task that touches both the API tree and the web tree is two tasks** — at any size, for any reason. No estimate justifies a mixed task |
-| `**Agent:**` | **Exactly one** exact catalog name — `be-dotnet`, `be-python`, `ai-typescript`, `ai-python`, `fe-react`, `data-architect`, `devops-engineer`, `tooling-engineer`, `qa-api-<stack>`, … and, on a project that still uses one, a frozen lane's agent such as `be-node`. An invented agent name is the most damaging defect in a plan, because it is what an executing session binds on. A task whose agent you cannot name is a task whose stack you have not decided. `human` tasks name the person or role in an `**Owner:**` line |
+| `**Agent:**` | **Exactly one** exact catalog name — `be-dotnet`, `be-go`, `ai-typescript`, `ai-python`, `fe-react`, `data-architect`, `devops-engineer`, `tooling-engineer`, `qa-api-<stack>`, … and, on a project that still uses one, a frozen lane's agent such as `be-node` or `be-python`. An invented agent name is the most damaging defect in a plan, because it is what an executing session binds on. A task whose agent you cannot name is a task whose stack you have not decided. `human` tasks name the person or role in an `**Owner:**` line |
 | `**Deliverable:**` | **One** observable thing that exists when the task is done, stated as a fact about the world rather than as an activity, and checkable by someone who did not do the work. It is what `Done` means. Two deliverables is two tasks; no statable deliverable is a fragment of one |
 | `**Depends on:**` | The ids this task needs that are not immediately above it, each with what it provides — or `—`. Backwards only. **It also names every earlier task whose `Files` overlap this task's or that builds the same tree** — one .NET solution, one Gradle build or one pnpm package graph shares build output — with the overlap as the reason: once the prompts carry `Depends on:` lines (§6), position orders nothing, and a task that leaves an overlapping predecessor out runs beside it in the same working tree |
 | `**Budget:**` | `~<n>k` plus the **itemized drivers** — what the session actually loads: `CLAUDE.md`, the plan sections it reads, the files it must read as patterns, the files it writes, and the output it reads back. A bare `~140k` is unfalsifiable |
@@ -299,7 +299,8 @@ it is a test the task believes wrong, a dated `D<n>` with both readings, and it 
 
 - **The planner writes the commands, filtered by file or class**, never the unfiltered suite:
   `dotnet build src/Orders`, `dotnet test tests/Orders.AcceptanceTests --filter "FullyQualifiedName~Orders"`,
-  `./gradlew :orders:assemble test --tests '*OrdersApiTest'`, `npx vitest run src/orders`,
+  `./gradlew :orders:assemble test --tests '*OrdersApiTest'`, `go build ./internal/orders/...`,
+  `go test -race ./internal/orders/...`, `npx vitest run src/orders`,
   `npx playwright test e2e/booking.spec.ts`. A few commands on one line are normal; the unfiltered whole
   suite never is.
 - **A `Q` task's commands run the tests it writes and expect red for the recorded reason** (a `Q` task
@@ -335,7 +336,7 @@ It measures those files with each stack's tool and **writes the missing tests un
 — never by lowering the number, excluding a file that has logic, or marking code as excluded. Files the
 stack's selection matrix does not test (DTOs, configuration, DI registration, migrations, generated
 code) stay out of the measured list. The `As built` note records the figure per stack and names every
-file left out.
+file left out. Where the toolchain reports no branches, the floor is 80% of the changed lines (Swift, Rust without nightly) or statements (Go).
 
 | Stack | Collect, then read branch coverage for the changed files |
 |---|---|
@@ -346,6 +347,7 @@ file left out.
 | React Native — Jest | `npx jest --coverage --collectCoverageFrom='{<file>,<file>}'` → `% Branch` |
 | Python — pytest-cov | `uv run pytest --cov=src --cov-branch --cov-report=`, then `uv run coverage json --include="<file>,<file>"` → `totals.covered_branches ÷ totals.num_branches` |
 | Rust — cargo-llvm-cov | `cargo +nightly llvm-cov nextest --branch --lib --summary-only` (branch coverage is nightly-only; the shipped build stays on the pinned stable) → the **Branches** cover column on the changed files' rows, summed covered ÷ total. **Without nightly, measure lines on stable (`cargo llvm-cov nextest --lib --summary-only`) and the floor is 80% of the changed lines**, stated in `As built` |
+| Go — `go test -cover` | `go test -race -covermode=atomic -coverprofile=cover.out ./...`, then `{ head -1 cover.out; grep -E '/internal/orders/(quantity\|order)\.go:' cover.out; } > changed.out`, then `go tool cover -func=changed.out \| tail -1` → `total: (statements)`. **Go reports statements, not branches, so the Go floor is 80% of the changed statements** (90% for money, authorization and deletion); no `-coverpkg`, no `-tags integration` |
 | Swift — Xcode | `xcodebuild test … -enableCodeCoverage YES -resultBundlePath build/Unit.xcresult`, then `xcrun xccov view --report --json build/Unit.xcresult` → `lineCoverage` per file. **Xcode reports no branches, so the Swift floor is 80% of the changed lines** |
 
 Each stack's testing skill carries the one-time setup its row needs, under `## Coverage floor`. For a

@@ -38,7 +38,7 @@ workflow-authoring
 
 BANNED_PREFIXES = ("be-shared-", "mobile-shared-", "ep-", "ba-", "td-", "tool-", "secgov-",
                    "pentest-", "purpleteam-", "auth-")
-BANNED_SUFFIXES = ("-java", "-dotnet", "-typescript", "-node", "-python", "-shared")
+BANNED_SUFFIXES = ("-java", "-dotnet", "-typescript", "-node", "-python", "-shared", "-go")
 STACK_CATEGORIES = ("qa", "fe", "be", "mobile", "desktop", "ai")
 
 FRONT_DOORS = {

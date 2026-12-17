@@ -6,13 +6,13 @@ disable-model-invocation: true
 
 # DevOps — GitLab CI/CD
 
-Authors `.gitlab-ci.yml` pipelines for build, test, and deploy across the project's stacks (Java 21 / .NET 10 primary with 8/9 supported / Node 24 LTS) and target clouds (AWS, Azure). Standardizes on `extends:` templates, `include:` reuse, OIDC for cloud auth (`id_tokens`), and protected-environment gates.
+Authors `.gitlab-ci.yml` pipelines for build, test, and deploy across the project's stacks (Java 21 / .NET 10 primary with 8/9 supported / Go 1.27 primary with 1.26 supported / Node 24 LTS) and target clouds (AWS, Azure). Standardizes on `extends:` templates, `include:` reuse, OIDC for cloud auth (`id_tokens`), and protected-environment gates.
 
-**Version policy:** detect the project's versions (TFM / `engines` / toolchain) and match — never assume. .NET 10 is primary, 8/9 supported (8 LTS ends Nov 2026). Node 20 is EOL (Apr 2026) — 24 is active LTS, 22 maintenance. Java 21 LTS is the default. Never put a job on a newer SDK/runtime than the project targets.
+**Version policy:** detect the project's versions (TFM / `engines` / toolchain) and match — never assume. .NET 10 is primary, 8/9 supported (8 LTS ends Nov 2026). Node 20 is EOL (Apr 2026) — 24 is active LTS, 22 maintenance. Java 21 LTS is the default. Go 1.27 is primary, 1.26 supported: the `golang` image is the `go` line of `go.mod`. Never put a job on a newer SDK/runtime than the project targets.
 
 ## Inputs needed
 
-1. **Stack(s)**: .NET 10 (8/9 supported) / Java 21 + Gradle / Node 24 (22 maintenance) + which package manager
+1. **Stack(s)**: .NET 10 (8/9 supported) / Go (the `go` line) / Java 21 + Gradle / Node 24 (22 maintenance) + which package manager
 2. **Target cloud**: AWS (ECS, Lambda, S3+CloudFront, EKS) or Azure (App Service, Container Apps, AKS, Static Web Apps)
 3. **Runner model**: GitLab.com SaaS runners, self-hosted runners (which tags?), Kubernetes executor
 4. **Environments**: dev / staging / prod, and which are *protected* + need manual approval
@@ -84,6 +84,81 @@ test:dotnet:
 ```
 
 `reports: junit:` makes test results show up inline in the MR — non-negotiable for code review velocity.
+
+### Go (1.27 primary, 1.26 supported — the image is `go.mod`'s `go` line)
+
+```yaml
+.go-cache:
+  variables:
+    GOMODCACHE: $CI_PROJECT_DIR/.go/pkg/mod
+    GOCACHE: $CI_PROJECT_DIR/.go/build
+  cache:
+    key:
+      files: [go.sum]
+    paths: [.go/pkg/mod/, .go/build/]
+
+.go:
+  extends: .go-cache
+  variables:
+    GO_VERSION: "1.27"               # major.minor of the go line in go.mod; "1.26" for a go 1.26 project
+  image: golang:${GO_VERSION}-trixie
+  before_script:
+    - |
+      GO_MOD_LINE=$(awk '/^go /{split($2,v,"."); print v[1]"."v[2]}' go.mod)
+      test "$GO_MOD_LINE" = "$GO_VERSION" || { echo "go.mod is go $GO_MOD_LINE, the image is $GO_VERSION"; exit 1; }
+
+test:go:
+  stage: test
+  extends: .go
+  script:
+    - go mod tidy -diff
+    - go generate ./...
+    - git diff --exit-code
+    - go tool sqlc diff                # only where sqlc.yaml exists; sqlc is a `tool` in go.mod
+    - go vet ./...
+    - go run gotest.tools/gotestsum@v1.13.0 --junitfile report.xml -- -race -shuffle=on ./...
+  artifacts:
+    when: always
+    reports:
+      junit: report.xml
+
+lint:go:
+  stage: test
+  extends: .go-cache
+  image: golangci/golangci-lint:v2.16.0    # pinned: a linter release is a change to review
+  script:
+    - golangci-lint run --output.code-climate.path gl-code-quality-report.json
+  artifacts:
+    when: always
+    reports:
+      codequality: gl-code-quality-report.json
+
+test:go:integration:
+  stage: test
+  extends: .go
+  services:
+    - name: docker:29-dind
+      command: ["--tls=false"]
+  variables:
+    DOCKER_HOST: tcp://docker:2375
+    DOCKER_TLS_CERTDIR: ""
+    DOCKER_DRIVER: overlay2
+  script:
+    - go test -race -tags integration -count=1 ./...
+
+vulncheck:go:
+  stage: test
+  extends: .go
+  script:
+    - go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+```
+
+Notes:
+- **The image tag cannot read a file**, so `GO_VERSION` is a variable and `before_script` fails the job when it drifts from `go.mod` (a `go` line newer than the image already fails: the image sets `GOTOOLCHAIN=local`). `go mod init` writes the full patch (`go 1.27.5`); `golang:1.27-trixie` is the newest 1.27 patch, which satisfies it.
+- `go mod tidy -diff` prints the change and exits non-zero without touching the files; `go generate` then `git diff --exit-code` fails on a stale generated file (generated code is committed). `gotestsum` wraps `go test -race -shuffle=on ./...` only to write the JUnit file for the MR view.
+- **Integration is its own job** behind the `integration` build tag, so the unit job needs no Docker. testcontainers-go reaches the `docker:dind` service through `DOCKER_HOST` (its own documented GitLab setup); on a self-hosted runner that mounts `/var/run/docker.sock`, set `TESTCONTAINERS_HOST_OVERRIDE` instead and drop the service (that socket-mount form ran locally, `postgres:18` started from inside a `golang` container).
+- `govulncheck` fails the job on a vulnerability the code reaches; a standard-library finding is fixed by a newer patch of the same line, never by raising the `go` line. Run it on a pipeline schedule as well: new advisories land without a code change.
+- Sources read 2026-12-17: the official `golang` image tags, golangci-lint v2.16.0 (the `golangci/golangci-lint` image, `--output.code-climate.path`), govulncheck v1.11.0, gotestsum v1.13.0, and testcontainers-go's GitLab CI page. The commands ran in Docker over the Go service skeleton; the pipeline YAML did not run on a GitLab runner.
 
 ### Java 21 + Gradle
 

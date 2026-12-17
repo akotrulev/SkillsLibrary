@@ -177,6 +177,10 @@ public class TransactionsIntegrationTests : PostgresFixture
 }
 ```
 
+### A service that is not .NET
+
+There is no `WebApplicationFactory` for a service in another language: the service runs as a container on one network with its database, receives the connection string as an environment variable, and the suite reaches the database through the container's mapped port. The fixture, the migration and readiness waits and the log attachment are in [`api-project-setup/references/non-dotnet-service.md`](../../api-project-setup/references/non-dotnet-service.md).
+
 ### SQL Server variant
 
 ```csharp

@@ -188,6 +188,8 @@ public static class Env
 
 `ApiTests/appsettings.json` keys are the variable names: `{ "API_BASE_URL": "https://api.staging.example.test" }`. Add a key only with the getter that reads it.
 
+When the service under test is not .NET (a container image or a prebuilt binary), the suite starts it and exports its mapped port as `API_BASE_URL`: see [`references/non-dotnet-service.md`](references/non-dotnet-service.md).
+
 The one smoke test, `ApiTests/Tests/SmokeTests.cs`, proves the wiring. Point it at the service's health endpoint and delete the template's `UnitTest1.cs`:
 
 ```csharp

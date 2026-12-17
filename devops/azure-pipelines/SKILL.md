@@ -6,13 +6,13 @@ disable-model-invocation: true
 
 # DevOps — Azure Pipelines
 
-Authors Azure DevOps YAML pipelines for build, test, and deploy across the project's stacks (Java 21 / .NET 10 primary with 8/9 supported / Node 24 LTS) and target clouds (AWS, Azure). Standardizes on multi-stage pipelines, template reuse, environment approvals, and Azure Service Connections (Workload Identity Federation — OIDC, not service principal secrets).
+Authors Azure DevOps YAML pipelines for build, test, and deploy across the project's stacks (Java 21 / .NET 10 primary with 8/9 supported / Go 1.27 primary with 1.26 supported / Node 24 LTS) and target clouds (AWS, Azure). Standardizes on multi-stage pipelines, template reuse, environment approvals, and Azure Service Connections (Workload Identity Federation — OIDC, not service principal secrets).
 
-**Version policy:** detect the project's versions (TFM / `engines` / toolchain) and match — never assume. .NET 10 is primary, 8/9 supported (8 LTS ends Nov 2026). Node 20 is EOL (Apr 2026) — 24 is active LTS, 22 maintenance. Java 21 LTS is the default. Never put a job on a newer SDK/runtime than the project targets.
+**Version policy:** detect the project's versions (TFM / `engines` / toolchain) and match — never assume. .NET 10 is primary, 8/9 supported (8 LTS ends Nov 2026). Node 20 is EOL (Apr 2026) — 24 is active LTS, 22 maintenance. Java 21 LTS is the default. Go 1.27 is primary, 1.26 supported: the Go version is the `go` line of `go.mod`. Never put a job on a newer SDK/runtime than the project targets.
 
 ## Inputs needed
 
-1. **Stack(s)**: .NET 10 (8/9 supported) / Java 21 + Gradle / Node 24 (22 maintenance) + which package manager
+1. **Stack(s)**: .NET 10 (8/9 supported) / Go (the `go` line) / Java 21 + Gradle / Node 24 (22 maintenance) + which package manager
 2. **Target cloud**: Azure (App Service, Container Apps, AKS, Static Web Apps, Functions) or AWS (ECS, Lambda, S3+CloudFront, EKS)
 3. **Agent pool**: Microsoft-hosted (`ubuntu-latest`, `windows-latest`) or self-hosted (which pool/demands?)
 4. **Trigger model**: branch CI (`main`, `release/*`), PR validation, tag, scheduled, manual
@@ -115,6 +115,87 @@ Approval gates live on the **Environment** (Pipelines → Environments → Appro
 ```
 
 `--locked-mode` requires `packages.lock.json` to be committed — that's a feature, not friction. `condition: succeededOrFailed()` so test results publish even on a build failure.
+
+### Go (1.27 primary, 1.26 supported — the version is `go.mod`'s)
+
+The four jobs share one step template, which reads the `go` line, installs that Go and restores the module cache:
+
+```yaml
+# templates/go-setup.yml
+steps:
+- script: |
+    echo "##vso[task.setvariable variable=goVersion]$(awk '/^go /{split($2,v,"."); print v[1]"."v[2]}' go.mod)"
+  displayName: Read the go line from go.mod
+
+- task: GoTool@0
+  inputs: { version: '$(goVersion)' }        # major.minor resolves to the newest patch of that line
+
+- task: Cache@2
+  inputs:
+    key: 'go | "$(Agent.OS)" | go.sum'
+    path: $(GOMODCACHE)
+  displayName: Cache Go modules
+```
+
+```yaml
+variables:
+  GOMODCACHE: $(Pipeline.Workspace)/.gomod
+
+stages:
+- stage: Build
+  jobs:
+  - job: go_test
+    steps:
+    - template: templates/go-setup.yml
+
+    - script: go mod tidy -diff
+      displayName: Module files are tidy
+
+    - script: |
+        go generate ./...
+        git diff --exit-code
+      displayName: Generated code is current
+
+    - script: go tool sqlc diff               # only where sqlc.yaml exists; sqlc is a `tool` in go.mod
+      displayName: sqlc output is current
+
+    - script: go vet ./...
+      displayName: Vet
+
+    - script: go run gotest.tools/gotestsum@v1.13.0 --junitfile $(Agent.TempDirectory)/junit.xml -- -race -shuffle=on ./...
+      displayName: Test
+
+    - task: PublishTestResults@2
+      condition: succeededOrFailed()
+      inputs:
+        testResultsFormat: JUnit
+        testResultsFiles: $(Agent.TempDirectory)/junit.xml
+
+  - job: go_lint
+    steps:
+    - script: docker run --rm -v "$PWD":/src -w /src golangci/golangci-lint:v2.16.0 golangci-lint run
+      displayName: golangci-lint v2.16.0      # pinned: a linter release is a change to review
+
+  - job: go_integration
+    steps:
+    - template: templates/go-setup.yml
+    - script: go test -race -tags integration -count=1 ./...
+      displayName: Integration tests (testcontainers-go, Docker on the agent)
+
+  - job: go_vulncheck
+    steps:
+    - template: templates/go-setup.yml
+    - script: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+      displayName: govulncheck
+```
+
+Notes:
+- `GoTool@0` accepts `1.27` and installs the newest 1.27 patch; the version comes from `go.mod` through the `##vso[task.setvariable]` line, so a `go 1.26` project gets Go 1.26 with no edit here. `GOMODCACHE` is a pipeline variable and so an environment variable of every step: `go` reads it, and the `Cache@2` task keys on it.
+- `go mod tidy -diff` prints the change and exits non-zero without touching the files; `go generate` then `git diff --exit-code` fails on a stale generated file (generated code is committed). `gotestsum` wraps `go test -race -shuffle=on ./...` only to write the JUnit file `PublishTestResults@2` reads.
+- **golangci-lint runs from its pinned image**, not a `curl | sh` installer or `go install` (its docs: `go install` is not guaranteed to work); the config is the project's `.golangci.yml` (`be-go:rules`).
+- **The integration lane is its own job** behind the `integration` build tag; Microsoft-hosted `ubuntu-latest` agents have Docker, so testcontainers-go starts `postgres:18` itself. In a `container:` job, mount the socket (`options: -v /var/run/docker.sock:/var/run/docker.sock`): that form ran locally, from inside a `golang` container.
+- `govulncheck` fails the job on a vulnerability the code reaches; a standard-library finding is fixed by a newer patch of the same line, never by raising the `go` line. Add a `schedules:` trigger as well: new advisories land without a code change.
+- Sources read 2026-12-17: the `GoTool@0` task source (v0.283: `major.minor` and `major.minor.patch`), the golangci-lint v2.16.0 image, govulncheck v1.11.0, gotestsum v1.13.0. The commands ran in Docker over the Go service skeleton; the YAML did not run on an Azure agent.
 
 ### Java 21 + Gradle
 

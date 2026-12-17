@@ -6,13 +6,13 @@ disable-model-invocation: true
 
 # DevOps — GitHub Actions
 
-Authors GitHub Actions workflows for build, test, and deploy across the project's stacks (Java 21 / .NET 10 primary with 8/9 supported / Node 24 LTS) and target clouds (AWS, Azure). Standardizes on reusable workflows, OIDC-based cloud auth, matrix builds, and per-environment gates.
+Authors GitHub Actions workflows for build, test, and deploy across the project's stacks (Java 21 / .NET 10 primary with 8/9 supported / Go 1.27 primary with 1.26 supported / Node 24 LTS) and target clouds (AWS, Azure). Standardizes on reusable workflows, OIDC-based cloud auth, matrix builds, and per-environment gates.
 
-**Version policy:** detect the project's versions (TFM / `engines` / toolchain) and match — never assume. .NET 10 is primary, 8/9 supported (8 LTS ends Nov 2026). Node 20 is EOL (Apr 2026) — 24 is active LTS, 22 maintenance.
+**Version policy:** detect the project's versions (TFM / `engines` / toolchain) and match — never assume. .NET 10 is primary, 8/9 supported (8 LTS ends Nov 2026). Node 20 is EOL (Apr 2026) — 24 is active LTS, 22 maintenance. Go 1.27 is primary, 1.26 supported — the Go version is the project's `go.mod`, read by `setup-go`, never a newer one.
 
 ## Inputs needed
 
-1. **Stack(s)**: .NET 8/9/10 / Java 21+Gradle / Node 22/24 + which package manager (pnpm/npm/yarn)
+1. **Stack(s)**: .NET 8/9/10 / Go (the `go` line) / Java 21+Gradle / Node 22/24 + which package manager (pnpm/npm/yarn)
 2. **Target cloud** for deploy: AWS (which service: ECS, Lambda, S3+CloudFront, EKS) or Azure (App Service, Container Apps, AKS, Static Web Apps)
 3. **Trigger model**: push to `main` only, PR + push, manual `workflow_dispatch`, scheduled
 4. **Environments**: dev / staging / prod, and which require approval
@@ -85,6 +85,71 @@ jobs:
 ```
 
 NuGet caching is automatic via `setup-dotnet` when a `global.json` or `*.sln` is present. For larger solutions add `actions/cache@v4` on `~/.nuget/packages` keyed by `Directory.Packages.props` / `packages.lock.json`.
+
+### Go (1.27 primary, 1.26 supported — the version is `go.mod`'s)
+
+Four jobs that run in parallel; each is its own check on the PR.
+
+```yaml
+go-test:
+  runs-on: ubuntu-latest
+  steps:
+    - uses: actions/checkout@v6
+    - uses: actions/setup-go@v7
+      with:
+        go-version-file: go.mod          # the go line (or toolchain line) — never a newer Go
+        cache-dependency-path: go.sum
+
+    - name: Module files are tidy
+      run: go mod tidy -diff
+
+    - name: Generated code is current
+      run: |
+        go generate ./...
+        git diff --exit-code
+
+    - name: sqlc output is current       # only where sqlc.yaml exists; sqlc is a `tool` in go.mod
+      run: go tool sqlc diff
+
+    - run: go vet ./...
+
+    - name: Test
+      run: go test -race -shuffle=on ./...
+
+go-lint:
+  runs-on: ubuntu-latest
+  steps:
+    - uses: actions/checkout@v6
+    - uses: actions/setup-go@v7
+      with: { go-version-file: go.mod, cache-dependency-path: go.sum }
+    - uses: golangci/golangci-lint-action@v9
+      with:
+        version: v2.16.0                 # pinned: a linter release is a change to review, not a surprise
+
+go-integration:
+  runs-on: ubuntu-latest                 # Docker is on the runner; testcontainers-go starts postgres:18 itself
+  steps:
+    - uses: actions/checkout@v6
+    - uses: actions/setup-go@v7
+      with: { go-version-file: go.mod, cache-dependency-path: go.sum }
+    - run: go test -race -tags integration -count=1 ./...
+
+go-vulncheck:
+  runs-on: ubuntu-latest
+  steps:
+    - uses: actions/checkout@v6
+    - uses: actions/setup-go@v7
+      with: { go-version-file: go.mod, cache-dependency-path: go.sum }
+    - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+```
+
+Notes:
+- `go mod tidy -diff` (1.23+) prints the change and exits non-zero without touching the files; `go generate` then `git diff --exit-code` fails when a generated file (`*.gen.go`, sqlc output) is stale — generated code is committed, so a stale one shows as a diff.
+- **The integration lane is its own job**, behind the `integration` build tag, so the unit job stays free of Docker and fast. If the job must run inside a `golang` container, mount the host's socket (`options: -v /var/run/docker.sock:/var/run/docker.sock`): that is what ran locally, with `postgres:18` started from inside the container by testcontainers-go v0.45.0.
+- **golangci-lint**: the action installs the pinned release; the config is the project's `.golangci.yml` (`be-go:rules`). `-race` needs cgo on the runner, which `ubuntu-latest` has; the image build is the only `CGO_ENABLED=0` step.
+- **govulncheck** exits non-zero when it finds a vulnerability the code reaches. A standard-library finding is fixed by a newer patch of the same line (a `toolchain` directive, a newer image), never by raising the `go` line; run the job on a `schedule:` as well, since new advisories land without a code change. Add `-tags integration` to scan the integration code.
+- `setup-go` caches the module and build caches by default; `cache-dependency-path: go.sum` keys the cache on the lockfile (the default key is `go.mod`).
+- Sources read 2026-12-17: `actions/setup-go` v7.1.0 (`go-version-file` reads `go.mod`; the `toolchain` line wins over `go`), `golangci/golangci-lint-action` v9.3.0, golangci-lint v2.16.0, govulncheck v1.11.0 (`golang.org/x/vuln`). The commands ran in Docker over the Go service skeleton; the YAML itself did not run on a runner.
 
 ### Java 21 + Gradle
 

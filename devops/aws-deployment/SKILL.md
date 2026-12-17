@@ -13,7 +13,7 @@ Deploys services to AWS using the right primitive for the workload. Default for 
 ## Stack
 
 - **AWS**: ECS Fargate, Lambda, App Runner, S3, CloudFront, ECR, IAM, CloudWatch Logs, Secrets Manager / Parameter Store, AWS Certificate Manager
-- **Backends**: .NET 10 (8/9 supported) / Java 21 / Node 24 (22 maintenance) — all targets are Linux container images or Lambda runtimes
+- **Backends**: .NET 10 (8/9 supported) / Go 1.27 (1.26 supported) / Java 21 / Node 24 (22 maintenance) — all targets are Linux container images or Lambda runtimes
 - **Frontend**: React SPA → S3 + CloudFront; Blazor WASM → same; Blazor Server → ECS Fargate
 - IAM via **roles**, not users — services authenticate via IRSA (EKS), Task Role (ECS), or Execution Role (Lambda)
 - IaC via Terraform (preferred) or AWS CDK — see `devops/infrastructure-as-code`
