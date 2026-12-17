@@ -1172,11 +1172,13 @@
         "./backend/go/skills/money",
         "./backend/go/skills/rules",
         "./backend/go/skills/code-review",
+        "./backend/go/skills/standards-audit",
         "./backend/_shared/pattern-guide",
         "./backend/_shared/code-review"
       ],
       "commands": [
-        "./backend/go/commands/be-go.md"
+        "./backend/go/commands/be-go.md",
+        "./backend/go/commands/audit.md"
       ],
       "agents": [
         "./backend/go/agents/be-go.md"

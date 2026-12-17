@@ -34,8 +34,10 @@ pgx and sqlc on `postgres:18`; three points of §5 differ from what ran (D23). B
 `go-tests.md`, each with `paths:`) and the reviewer `conventions-review` are registered; the `.golangci.yml` in
 `go-lint.md` passes `golangci-lint config verify` on v2.16.0 and reports 19 `forbidigo` bans in a scratch
 module (all but `http.PostForm`, which shares `Post`'s pattern), `rowserrcheck` is in and `sqlclosecheck` out (D24). Run over B2–B6's code it reports 37 findings, which G1
-fixes or marks with a reasoned `//nolint`. Next: B8. Built but
-unverified: `numeric[]`, `CopyFrom` and `pgx.Batch` with a decimal, the lease-row SQL, the Green Tea and PGO gains, no session has loaded `be-go`, no project has run `/be-go:rules`, no Auth0 tenant has issued a token to the skeleton, the lint config has run on no real project, `tparallel`, `copyloopvar` and `gocritic` were not provoked,
+fixes or marks with a reasoned `//nolint`. B8 has landed: `standards-audit` holds a 268-row checklist in fifteen
+sections (A–O), one row per rule of the nine rule files, each with a `git grep`, tool or file-to-read lead (all 341 `git`
+leads ran without error; D25), and `/be-go:audit` is registered. Next: O1. Built but
+unverified: no audit has been run on a Go project, the checklist's tool-run leads were not executed, `numeric[]`, `CopyFrom` and `pgx.Batch` with a decimal, the lease-row SQL, the Green Tea and PGO gains, no session has loaded `be-go`, no project has run `/be-go:rules`, no Auth0 tenant has issued a token to the skeleton, the lint config has run on no real project, `tparallel`, `copyloopvar` and `gocritic` were not provoked,
 `PrepareConn`'s rejecting branch and the `40P01` retry have not run, and Gremlins' command is from its
 documentation, not run. The Go code the skills show is compiled
 and tested in Docker by the task that writes it (§7), but no service has been built from the skills. The first
@@ -850,6 +852,25 @@ module, and the Docker template carries one more environment variable.
    *minor* finding. The reading that bans every private test function was rejected: it would move B2's `harness` into
    a support package for no gain.
 
+**D25 — The checklist has fifteen sections, one more than the prompt listed, and `pprof` sits under the API (2026-12-17, B8).**
+1. B8's list names thirteen sections and the observability pair. Built: A–O, where **O is comments**, because `go.md`
+   holds four comment rules (no inline comments, a doc comment only where the name cannot carry it, no false claim,
+   `//nolint` with its reason) that fit none of the thirteen; the plan's "concurrency, context and jobs" is C and I, and
+   the observability pair is one section, N, whose rows N10 and N11 are the two invariants. The reading that folds the
+   comments into "layering" was rejected: be-dotnet gives them their own rows (N9–N12) for the same reason. Cost: one
+   more letter in the report's applicability matrix.
+2. The prompt lists `net/http/pprof` among the concurrency, context and jobs finds. The rule is in `go-api.md` (a
+   blocker for the public server), so the row is G24 with the `ListenAndServe(addr, nil)` and `DefaultServeMux` leads
+   beside it; the reading that repeats it under C would give one rule two IDs.
+3. Money on the wire is three bullets in `go-contracts.md` and four rows (J21–J24), and the money columns are
+   `go-persistence.md` bullets and rows J2, J3, J18–J20: the money section holds every money row, as the prompt asked,
+   and H and F do not repeat them. A rule that appears in two files (an enum's zero value in `go.md` and `exhaustive` in
+   `go-lint.md`; a package global in `go.md` and in `go-money.md`) has a row in each section (D5 and M9, D3 and J14),
+   because the two files are two rules.
+4. The checklist is 86.7k against be-dotnet's 42.7k: 268 rows against its 171, because Go's nine rule files hold more
+   rules than be-dotnet's eight. The audit reads it end to end once per round, so the cost is one read; the reading that
+   merges rows to fit be-dotnet's size was rejected, because "one row per rule" is the deliverable.
+
 ## Open questions
 
 None.
@@ -1523,6 +1544,42 @@ Every rule in B7's nine files has a checklist row with a "find it with" command.
   config, lint. Each "find it with" is a `git grep`, a `go vet` or linter run, or a file to read.
 - **Not in B8:** the two observability invariants' rows are written here but cite O1's skills by path; O1
   corrects them if a name differs.
+- **As built (2026-12-17):**
+  - Files: `backend/go/skills/standards-audit/SKILL.md` (`name: standards-audit`, hidden, description 185 of 200;
+    be-dotnet's skill step for step: engine first, the fence table with `conventions-review`, `qa-dotnet:standards-audit`,
+    `qa-security`, `data-architect` and the `be-go` agent as the one who fixes, a Go Step 0 that records the `go` and
+    `toolchain` line per module, and an applicability table), `references/conformance-checklist.md` (86.7k, 268 rows in
+    sections A–O, `| # | Check | Violation looks like | Find it with | Sev |`) and `backend/go/commands/audit.md`
+    (`disable-model-invocation: true`, be-dotnet's command pointed at this skill, report
+    `docs/audits/<NNN>-be-go-conformance-r<N>.md`). The manifest diff is three lines:
+    `./backend/go/skills/standards-audit` after `code-review` in `be-go`'s `skills`, and `./backend/go/commands/audit.md`
+    in its `commands` (`git diff --stat .claude-plugin/marketplace.json`: 3 insertions, 1 deletion for the comma).
+  - Gate: `plugin-surface-check` `OK`; `skill-lint | tail -1` `0 findings` (the first run said `R9`: the contents list
+    must repeat each `##` heading text, so the section name carries no backticks); `token-audit --violations-only | tail -2`
+    `1  be-java` (the baseline); `pytest tools/test_skill_lint.py -q` `95 passed`; `qa-version-check` `OK`.
+  - **Every rule has a row.** Checked file by file against B7's nine: `go.md` A–E, N, O (and F28, H9); `go-persistence.md`
+    F, with its money columns in J2, J3, J18–J20; `go-api.md` G; `go-contracts.md` H, its money on the wire in J21–J24;
+    `go-jobs.md` I; `go-money.md` J1–J32 (thirteen rules, the three traps, the six test bullets, the build-enforced
+    rows in M4, M13, M14, M16); `go-tests.md` K, with the lanes in F29–F32; `go-config.md` L; `go-lint.md` M (one row per
+    "Enforced by the build" row and per module-hygiene bullet). The sources the prompt named are in: C9 `go func(` with
+    an owner file check, C2 `ctx context.Context` on a struct field, C6 `WithoutCancel`, C17 and I10
+    `time.(Tick|After)(` in a loop, G24 `net/http/pprof` beside a public listener, C4/C14/C19 `go vet` (`lostcancel`,
+    `copylocks`, `waitgroup`), C15 `go test -race`; J1 first of the money rows, a blocker; J19 and J20 the `db_type` and
+    `SUM(` leads; J21 and J24 the contract rows; M12 `sqlclosecheck` with "none"; M4 the five `reassign` names; M11
+    `rowserrcheck` with `packages`; K14 the free-function lead (`^func [a-z]…testing.(T|TB)` with a router or builder in
+    the next lines, D24 point 5). The two observability invariants are N10 and N11; N1 and the owning-skills line cite
+    `observability/opentelemetry-go` and `observability/structured-logging-go` by path, in backticks and not as links,
+    because O1 writes them after this task.
+  - **Leads were run, not only written.** `python3 -I /tmp/b8scratch/run_spans.py` ran all 341 `git …` leads in this
+    repository (which holds no Go code) with `<prod>` and `<test>` expanded: 0 errors. It found five rows whose option
+    came after the pattern (`git grep -nE 'x' -A3 --` reads `-A3` as a revision) and one with a trailing `||` that is an
+    empty sub-expression; each is fixed. J20's pipe, C9's two commands and J19's `db_type` lead ran with `--no-index`
+    on a scratch tree and hit the lines they should and none they should not.
+  - Built but unverified: no audit has been run on a Go project, so no row's hit rate is known and some leads will be noisy
+    (D1, D12, D14, K2, K9, K30 are the loosest); every lead marked *opt-in run* (`go vet`, `go test -race`,
+    `golangci-lint run --enable-only <linter>`, `govulncheck`, `sqlc diff`, `go generate`) was written from the rule
+    files and not executed here; the `git grep -P` rows (D12, O1) need git built with PCRE; no session has loaded
+    `standards-audit` or run `/be-go:audit`.
 
 ### O1 — Go telemetry: `observability-engineer-go`, `opentelemetry`, `structured-logging`
 
@@ -1752,72 +1809,9 @@ session that runs the task; the Docker runs are local containers.
 | G1 | `docs` | `general-purpose` | M1 | — | ~95k |
 | — | restart, type `/be-go`, then install it in the first Go project | **the user** | G1 | — | — |
 
-B1, B2, B3, B4, B5, B6 and B7 have landed; every other prompt below is live.
+B1, B2, B3, B4, B5, B6, B7 and B8 have landed; every other prompt below is live.
 
 ---
-
-### B8 — `/be-go:audit` sweeps a Go service against the rules (general-purpose, docs)
-
-````
-Depends on: B7
-Agent: general-purpose · Stack: docs
-
-Task B8 of docs/plans/020-be-go-lane.md: write be-go's conformance audit and its command.
-
-Deliverable: backend/go/skills/standards-audit/SKILL.md, its references/conformance-checklist.md and
-backend/go/commands/audit.md exist and are registered in be-go. Every rule in B7's nine files has a checklist
-row with a "find it with" command.
-
-Read, in this order:
-1. CLAUDE.md ("Review behavior", "Backend code rules").
-2. The plan: §3, §5, task B8, B7's As built, D23, D24, and "Close-out — every task".
-3. backend/dotnet/skills/standards-audit/SKILL.md, its references/conformance-checklist.md (the row format:
-   check, violation looks like, find it with, severity) and backend/dotnet/commands/audit.md.
-4. engineering/standards-audit-engine/SKILL.md: the engine the audit runs on.
-5. backend/go/skills/rules/go*.md (B7), all nine.
-
-Build:
-- standards-audit/SKILL.md: be-dotnet's, pointed at the Go checklist, the be-go rule files and the be-go
-  agent as the one who fixes.
-- conformance-checklist.md: lettered sections that are Go's: build health and version lane, errors,
-  concurrency and context, state and zero values, layering and module boundaries, persistence, API,
-  contracts, jobs, money, tests, config, lint, and the two observability invariants. One row per rule; each
-  "find it with" is a git grep, a go vet or linter run, or a file to read.
-  The concurrency, context and jobs rows find with: `git grep -nE 'go func\(|go [a-z]+\('` (each needs an owner),
-  `git grep -nE 'ctx +context\.Context' -- '*.go'` on a struct field, `git grep -n 'WithoutCancel'` (a named
-  owner beside it), `git grep -nE 'time\.(Tick|After)\('` in a loop, `git grep -n 'net/http/pprof'` beside a
-  public listener, `go vet ./...` for `copylocks`, `lostcancel` and `waitgroup`, and `go test -race`.
-- commands/audit.md: be-dotnet's command, pointed at this skill, disable-model-invocation: true.
-- Register the skill and the command through a scratchpad script; diff the manifest.
-
-Traps:
-- A "find it with" lead uses git grep with a Go pattern (`float64` beside an amount name, `go func(` with no
-  errgroup or WaitGroup in the function, `_ = ` on an error), never rg flags copied from the .NET checklist.
-- The money section's first row is float money, a blocker. Its rows follow backend/go/skills/money/SKILL.md's
-  thirteen rules and Validation list and D23: float types or `NewFromFloat*` on a money path
-  (`git grep -nE 'float(32|64)' -- '*.go'` beside an amount name), `IntPart()`, a bare `100` or `1e2` beside a price,
-  `Div(` on a decimal, `==` between two decimals, an unchecked `+` or `*` on a `minor` value, a division with no
-  `Rounding`; in `.sql` files `git grep -nE 'SUM\(' -- '*.sql'` where the line has no `COALESCE` and no `::bigint` or
-  `::numeric(`; `git grep -n 'db_type: "\?numeric' -- '*sqlc*.yaml'` where the value lacks `pg_catalog.`; in the
-  contract `git grep -nE 'type: number' -- '*.yaml'` on a money field (a blocker), and a required decimal with no
-  `x-go-type: '*decimal.Decimal'`; a column typed `money`, `real` or `double precision`.
-- The observability rows cite observability/opentelemetry-go and structured-logging-go by path; O1 writes
-  those files after you.
-- The lint section's rows read the project's `.golangci.yml` against `go-lint.md`'s "Enforced by the build" table
-  (`golangci-lint config verify` for a v2 file; `version: "2"` missing is a v1 file, every row unenforced). Its
-  "find it with" for `sqlclosecheck` is none: B7 left that linter out (D24 point 3), and `rowserrcheck` needs
-  `packages: [github.com/jackc/pgx/v5]`. `reassign` needs the `decimal` package variables listed (D24 point 1).
-- A test fixture is an object named for its role; a free function that drives the app or builds data is a finding
-  (D24 point 5), so the tests row greps `^func [a-z][A-Za-z]*\(` in `*_test.go` files that take a `*testing.T` and
-  call a router or build data, not every private function.
-
-Not in B8: fixing anything a checklist row finds, and the observability skills themselves (O1).
-
-Gate (local): B1's four scripts.
-
-Commit: `feat(be-go): standards audit and /be-go:audit (020 B8)`.
-Close out per the plan's "Close-out — every task" before you stop.
-````
 
 ### O1 — Go telemetry: `observability-engineer-go`, `opentelemetry`, `structured-logging` (general-purpose, docs)
 
@@ -1854,6 +1848,9 @@ Build:
 - opentelemetry-go and structured-logging-go: every bullet of §4.7, code from the scratch module.
 - observability-engineer-go.md: mirrors the .NET agent. It owns the telemetry base and deploy/local/, and
   be-go adds signals onto it.
+- B8's checklist (backend/go/skills/standards-audit/references/conformance-checklist.md) section N cites your two
+  skills by path (`observability/opentelemetry-go`, `observability/structured-logging-go`) and restates §4.7 in rows
+  N1–N12 (N10 and N11 are the two invariants). Correct a row where a name or a rule differs from what you wrote.
 - The command, pointed at the agent. The Go row in logs-traces-setup's table, and its lead sentence's count
   of stacks. Register everything through a scratchpad script; diff the manifest.
 - Record in As built what otelhttp names a span under chi v5.5 and how the route pattern gets there.
