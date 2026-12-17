@@ -15,8 +15,11 @@ performance, money, rules, a self-audit, telemetry), not `be-dotnet`'s list tran
 
 **Status:** Written 2026-12-17 and revised the same day after review (D3–D7 rewritten, D8–D17 added, tasks
 renumbered from 7 to 14, D17). B1 has landed: `be-go` is registered (agent, command, `patterns`), `be-python`
-is marked frozen, the name check bans `-go`, and the manifest has 27 plugins. Next: B2. Built but unverified:
-no session has loaded `be-go`, and no project has run `/be-go:rules`. The Go code the skills show is compiled
+is marked frozen, the name check bans `-go`, and the manifest has 27 plugins. B2 has landed: `patterns-apply`
+holds the contract-first skeleton (strict server, one error mapper, auth, outbound client, `## Module
+boundaries`), compiled and tested in Docker, with its files in a reference (D19). Next: B3. Built but
+unverified: no session has loaded `be-go`, no project has run `/be-go:rules`, and no Auth0 tenant has issued a
+token to the skeleton. The Go code the skills show is compiled
 and tested in Docker by the task that writes it (§7), but no service has been built from the skills. The first
 user of the lane is the agentic-shop .NET-vs-Go rewrite race. Its plans name the agents `be-go` and
 `observability-engineer-go`, and they run only after this plan is filed and the user restarts.
@@ -741,6 +744,15 @@ They are fixed from here.
 tests use the variable form. §5 rule 1 is left as written and B6 reads this decision (its prompt carries the
 correction). Cost: none; the rule's point stands.
 
+**D19 — The skeleton's files live in `references/service-skeleton.md`, not in `SKILL.md` (2026-12-17, B2).** The
+plan has the skill hold §4.2 "with the code taken from the scratch module". The body budget is 16,000 chars
+(`tools/token-audit.py`) and the whole skeleton is 34,605 chars with its tests, so `SKILL.md` holds every bullet of §4.2 with
+the excerpts that carry a decision (the stub, the mapper, the hooks, the middleware order, deny-by-default,
+`serviceClient`, shutdown), and the reference holds every file verbatim, as `backend/rust/skills/pattern-writer`
+holds its crate-per-module reference. Cost: a reader who wants a whole file opens a second file, and the
+reference is 1,167 lines, so it carries a contents list (R9). The reading that keeps all of it in `SKILL.md`
+was rejected: it is more than twice the budget.
+
 ## Open questions
 
 None.
@@ -868,6 +880,73 @@ server with its `501` stub, the error mapper, one outbound client) compiles and 
 - Settle the retry choice and the `encoding/json/v2` question (§3's unverified table); As built records both.
 - `## Module boundaries` is the section `architecture-style.md:20` cites: keep that heading.
 - **Not in B2:** queries and transactions (B3), tests of the skeleton beyond what proves it compiles (B4).
+- **As built (2026-12-17):**
+  - Files: `backend/go/skills/pattern-writer/SKILL.md` (`name: patterns-apply`, hidden; body 15,938 of 16,000
+    chars; `## Module boundaries` at the heading the plan cites; description 178 of 200) and
+    `backend/go/skills/pattern-writer/references/service-skeleton.md` (1,167 lines: every file of the scratch
+    module, verbatim, plus the set-up commands). The manifest diff is one line: `./backend/go/skills/pattern-writer`
+    after `pattern-guide` in `be-go`'s `skills` (`git diff .claude-plugin/marketplace.json`: 1 insertion).
+  - The skeleton and its gate: scratch module `/tmp/b2scratch` (outside the repo; module `example.com/orders`,
+    `go 1.27`, `tool` directive for `oapi-codegen` v2.9.0, never raised by any `go get`). Two operations
+    (`checkAvailability` implemented, `getOrder` stubbed), `cmd/app` with `run(ctx, getenv, stdout)`,
+    `internal/{orders,httpapi,auth,inventory}`. Gate, with the plan's exact command on a cold module cache:
+    `docker run --rm -v "$S":/w -w /w golang:1.27 sh -c 'go vet ./... && go test -race -shuffle=on ./...'` →
+    `ok` for `example.com/orders`, `cmd/app`, `internal/httpapi`, `internal/inventory`, `internal/orders`;
+    `gofmt -l .` empty; `go mod tidy -diff` clean; `go generate ./...` leaves `api/api.gen.go` byte-identical.
+    Statement coverage: httpapi 96.2%, orders 92.3%, inventory 90.0%, cmd/app 76.1%. Not a gate here; B4 owns it.
+    B1's scripts: `plugin-surface-check` `OK`, `skill-lint | tail -1` `0 findings`, `token-audit
+    --violations-only | tail -2` `1  be-java` (the baseline), `pytest tools/test_skill_lint.py -q` `95 passed`,
+    `qa-version-check` `OK`.
+  - **How a strict handler's error reaches the mapper (settled by the README and by tests).** The generated
+    `strictHandler` calls `ResponseErrorHandlerFunc(w, r, err)` for an error returned by the handler or by a
+    strict middleware, for a failed `Visit…Response`, and for an unexpected response type;
+    `RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))` for a body that does not
+    bind, so a tripped `http.MaxBytesReader` still matches `*http.MaxBytesError` (the `413` test passes); a
+    path or query parameter that does not bind goes to `ChiServerOptions.ErrorHandlerFunc`. All three
+    defaults write `text/plain` through `http.Error`, so the skeleton sets every hook to one `ErrorMapper`
+    (`Write`, and `Request`, which wraps `ErrBadRequest`). The smallest stub is one method per operation,
+    `return nil, fmt.Errorf("task B3: %w", ErrNotImplemented)`; the mapper answers it `501
+    application/problem+json`, `type` `…/problems/not-implemented`, `detail` `task B3: not implemented`.
+    An error nothing maps is a `500` with no `detail` and no cause in the body (tested with an error that
+    carries a password string); a panic reaches the same case through `Recoverer`.
+  - **Retry choice: `cenkalti/backoff/v5` v5.0.3.** Tested: a 503 is retried and the third answer returns, the
+    fourth is never asked for (`WithMaxTries(3)`), a 404 wrapped in `backoff.Permanent` is called once, and a
+    client `Timeout` surfaces as `ErrUnavailable` with `context.DeadlineExceeded` still in the chain (the
+    `504` case). Why: it honours the context, jitters by default and the bound and the permanent exit are
+    options; a hand-written loop re-implements the timer, the jitter and the cancellation; `failsafe-go`
+    v0.9.8 is pre-1.0 and a policy engine, named in the skill as the choice where a breaker is needed.
+  - **`encoding/json/v2` imports without `GOEXPERIMENT` on go1.27.5**: `go env GOEXPERIMENT` is empty and a test
+    importing `encoding/json/v2` and calling `Marshal` passed. The skill says so and keeps the house on
+    `encoding/json`. Whether v1's API runs on the v2 engine is B1's reading of the 1.27 notes; B2 did not
+    re-test it.
+  - Also settled by running or reading, and written into the skill: `go-jwt-middleware` v3.4.1's validator
+    accepts a `*rsa.PublicKey` from the key function (the tests sign RS256 tokens with an in-memory key), its
+    default error handler writes its own JSON (so `WithErrorHandler` routes to the mapper), `jwks`'s default
+    client times out at 30 s (`main` passes one at 5 s); Auth0's Go quickstart (read 2026-12-17) uses
+    go-jwt-middleware v3 and a custom `scope` string claim, which the skeleton reads (the plan's wording left
+    the claim open); `oauth2.NewClient` copies `Timeout`, `Jar` and `CheckRedirect` from the context's
+    `oauth2.HTTPClient`, so one client carries the timeout and the `otelhttp` transport for the token request
+    and every call (tested: one token fetch for two calls, `Authorization: Bearer abc` on both);
+    `caarlos0/env` v11.4.2's `GetFieldParams` plus `Options.Environment` lets `run` keep an injected `getenv`;
+    the generated binder ignores unknown body fields; a package under `internal/orders/internal/` imported from
+    `internal/other` fails with `use of internal package … not allowed`, while `internal/orders` builds (tried
+    in a throwaway copy).
+  - **Deny by default is two layers**: the router group runs the JWT middleware (`401`), and one strict
+    middleware looks each `operationID` up in a table of permission constants, so an operation missing from
+    it is a `403` (`GetOrder` and `CheckAvailability` both appear; a token without `read:stock` gets `403`).
+  - Built beyond §4.2: `NotFound` and `MethodNotAllowed` answer problems, `/health/ready` answers `503
+    not-ready` through the mapper, an `orders.NewHold(query, id, now)` seam example (compiled, tested, not
+    wired to a handler: persistence adds the call site), a `serviceClient` that builds the outbound client
+    from `clientcredentials.Config`.
+  - **For later tasks:** `run` is the composition root B3's pool and stores plug into: the pool is built
+    before `httpapi.NewHandler`, `Dependencies.Ready` becomes `pool.Ping`, and its `defer Close` sits after
+    the server's shutdown. O1's telemetry slots in the same way (before the handler, a `defer` flush on the
+    fresh shutdown context). The problem's `traceId` is the 32-hex trace id, the value `trace_id` carries in
+    the logs. The skeleton's code lives in `references/service-skeleton.md`; R3's task block (§10, which
+    names `SKILL.md`) is read as that file, and its prompt block says so.
+  - Built but unverified: no run against a real Auth0 tenant or JWKS endpoint (the key function is an
+    in-memory key); `golangci-lint` was not run over the skeleton (B7 writes the config); `run`'s
+    `jwks.NewCachingProvider` is built but no test fetches a key set; no project has used the skill.
 
 ### B3 — `persistence`: pgx, sqlc, goose, and the integration lane
 
@@ -1262,62 +1341,9 @@ session that runs the task; the Docker runs are local containers.
 | G1 | `docs` | `general-purpose` | M1 | — | ~95k |
 | — | restart, type `/be-go`, then install it in the first Go project | **the user** | G1 | — | — |
 
-B1 has landed; every other prompt below is live.
+B1 and B2 have landed; every other prompt below is live.
 
 ---
-
-### B2 — `patterns-apply`: a Go service skeleton that compiles (general-purpose, docs)
-
-````
-Depends on: B1
-Agent: general-purpose · Stack: docs
-
-Task B2 of docs/plans/020-be-go-lane.md: write be-go's scaffolding skill, and prove its skeleton compiles.
-
-Deliverable: backend/go/skills/pattern-writer/SKILL.md (name: patterns-apply) holds §4.2, with a
-`## Module boundaries` section, and is registered in be-go. The skeleton it shows (main, a generated strict
-server with its 501 stub, the error mapper, one outbound client) compiles and its tests pass in Docker.
-
-Read, in this order:
-1. CLAUDE.md ("Simplicity", "Backend code rules", "Planning": the test-first paragraph).
-2. The plan: §3, §4.2, §7, D4, D7, D14, task B2, B1's As built, and "Close-out — every task".
-3. backend/go/agents/be-go.md and backend/go/skills/pattern-guide/SKILL.md (B1): what this skill must agree
-   with.
-4. backend/rust/skills/pattern-writer/SKILL.md and backend/dotnet/skills/pattern-writer/SKILL.md: the shape
-   (inputs needed, generation steps, rules, outputs, validation). Not the content.
-5. qa/_shared/test-first/SKILL.md lines 45–70: what a stub must answer.
-6. product/skills/solution-blueprint/references/architecture-style.md lines 10–30: what "Module boundaries"
-   is cited for.
-7. The oapi-codegen v2 README (strict server, the config file, `go tool`), chi v5, net/http (Server, Client,
-   MaxBytesReader), auth0/go-jwt-middleware v3 and its quickstart, golang.org/x/oauth2/clientcredentials.
-   Cite each.
-
-Build:
-- A scratch module: api/openapi.yaml with two operations, the oapi-codegen config (models, chi-server,
-  strict-server), cmd/app/main.go with run(ctx, getenv, stdout), the stub server, the error mapper, one
-  outbound client, and tests that prove a stubbed operation answers 501 application/problem+json with the
-  not-implemented slug and that an unmapped error is a 500 with no detail. Run it with §7's Docker command.
-- The skill: every bullet of §4.2, with the code taken from the scratch module after it is green.
-- Record in As built: how a strict handler's error reaches the mapper, the retry choice (cenkalti/backoff/v5,
-  failsafe-go or a bounded loop) with why, and whether encoding/json/v2 imports without GOEXPERIMENT on 1.27.
-- Register the skill in be-go through a scratchpad script; diff the manifest.
-
-Traps:
-- `## Module boundaries` is a heading another plugin cites. In Go the compiler enforces it through
-  internal/<module>/internal/, and depguard states the rest: write no architecture test.
-- http.DefaultClient and http.Get have no timeout. The skill never shows them.
-- Shutdown uses a fresh timeout context. The one signal.NotifyContext cancelled is already done.
-- No DI container, no validator library, no problem-details library: §3's table says what does that work.
-
-Not in B2: queries and transactions (B3), test doctrine (B4), goroutine patterns beyond shutdown order (B5).
-
-Gate (local): B1's four scripts (plugin-surface-check, skill-lint | tail -1, token-audit --violations-only |
-tail -2, pytest tools/test_skill_lint.py -q), plus
-  docker run --rm -v "$S":/w -w /w golang:1.27 sh -c 'go vet ./... && go test -race -shuffle=on ./...'
-
-Commit: `feat(be-go): patterns-apply, a contract-first service skeleton (020 B2)`.
-Close out per the plan's "Close-out — every task" before you stop.
-````
 
 ### B3 — `persistence`: pgx, sqlc, goose, and the integration lane (general-purpose, docs)
 
@@ -1335,7 +1361,8 @@ Read, in this order:
 1. CLAUDE.md ("Backend code rules").
 2. The plan: §3, §4.3, §7, D3, D4, D16, task B3, the As built notes of B1 and B2, and "Close-out — every
    task".
-3. backend/go/skills/pattern-writer/SKILL.md (B2): the composition root the pool and stores plug into.
+3. backend/go/skills/pattern-writer/SKILL.md (B2) and its references/service-skeleton.md: the composition root
+   (`cmd/app/main.go` `run`, `httpapi.Dependencies.Ready`) the pool and stores plug into.
 4. backend/rust/skills/database-code/SKILL.md and backend/dotnet/skills/database-code/SKILL.md: the shape.
 5. pgx v5 (pgxpool.Config hooks, BeginTxFunc, Batch, CopyFrom, CollectRows, pgconn.PgError), sqlc (config
    reference, the DDL howto for goose, overrides), goose v3 (NewProvider), the testcontainers-go postgres
@@ -1437,7 +1464,8 @@ Read, in this order:
 2. The plan: §4.5, §4.6, §7, D8, D11, task B5, the As built notes so far, and "Close-out — every task".
 3. backend/rust/skills/async-concurrency/SKILL.md and backend/rust/skills/performance/SKILL.md: the shape of
    these two skills in another lane. The content is Go's.
-4. backend/go/skills/pattern-writer/SKILL.md (shutdown order) and unit-testing/SKILL.md (synctest).
+4. backend/go/skills/pattern-writer/SKILL.md (shutdown order; `run` in references/service-skeleton.md) and
+   unit-testing/SKILL.md (synctest).
 5. The context, sync, golang.org/x/sync/errgroup and runtime/pprof docs, go.dev/doc/diagnostics,
    go.dev/doc/gc-guide, go.dev/doc/pgo, and the 1.25–1.27 release notes on GOMAXPROCS, the collector and the
    goroutineleak profile. Cite each.
@@ -1824,7 +1852,8 @@ Read, in this order:
 3. devops/docker/SKILL.md "Stack templates"; "Per-stack build/test jobs" in devops/github-actions/SKILL.md,
    devops/gitlab-ci/SKILL.md and devops/azure-pipelines/SKILL.md; devops/aws-deployment/SKILL.md "Stack";
    devops/rules/docker.md.
-4. backend/go/skills/pattern-writer/SKILL.md: the skeleton you rebuild in the scratchpad to build an image of.
+4. backend/go/skills/pattern-writer/references/service-skeleton.md: the skeleton files you rebuild in the
+   scratchpad (set-up commands at its top) to build an image of.
 5. The official golang image page, the distroless static image, actions/setup-go, golangci-lint's CI
    install docs, govulncheck. Cite each, with versions.
 
