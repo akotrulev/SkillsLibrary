@@ -20,7 +20,7 @@
 
 The audit's spine. Section letters and check numbers are **permanent** — a finding is `<letter><n>` (`D1`, `F3`) and keeps that ID across every round, forever. Never renumber; append new checks at the end of a section with the next free number.
 
-**Every row is about TEST CODE.** If a row tempts you toward the application under test, stop — that belongs to `be-dotnet:standards-audit` / the `fe-*` audits (see the skill's scope fence).
+**Every row is about TEST CODE.** If a row tempts you toward the application under test, stop — that belongs to `be-dotnet:standards-audit` / `be-go:standards-audit` / the `fe-*` audits (see the skill's scope fence).
 
 **How to read a row.** *Check* = the invariant. *Violation looks like* = what disqualifies it. *Find it with* = a mechanical lead (a hit is never a finding — read the code). *Sev* = the default severity; adjust for real impact and say why.
 

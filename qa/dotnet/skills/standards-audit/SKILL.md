@@ -14,7 +14,7 @@ State the mode — Mode A (baseline) or Mode B (re-audit) — the `<repo/path>` 
 
 ## The scope fence — this audits the test suite, not the application
 
-Every finding must be about **test code**: the suite's own structure, layering, waits, data, assertions, reporting, and CI wiring. The application under test is owned by `be-dotnet` / `fe-blazor` / `fe-react` and their conformance audits.
+Every finding must be about **test code**: the suite's own structure, layering, waits, data, assertions, reporting, and CI wiring. The application under test is owned by `be-dotnet` or `be-go` (whichever the service is written in) / `fe-blazor` / `fe-react` and their conformance audits.
 
 - A brittle locator is a **suite** finding (section F) — even when the root cause is a missing `data-testid`. Report the suite's locator strategy, and hand the missing-testid list to the `fe-*` peer via `missing-testids.md`.
 - A failing test that reveals an application bug is **not** a conformance finding — it's a bug report (`qa/manual/bug-report-writer`).
@@ -57,7 +57,7 @@ Report path: `docs/audits/<NNN>-qa-dotnet-conformance-r<N>.md`.
 | Job | Owner |
 |---|---|
 | Review one test file / one diff, inline severity table | [`api-test-author/review`](../api-test-author/review/SKILL.md) (+ [`api-test-author/playwright`](../api-test-author/playwright/SKILL.md) § Review) · [`ui-test-author/review`](../ui-test-author/review/SKILL.md) · [`bdd-reviewer`](../bdd-reviewer/SKILL.md) — this skill **rolls their checklists up to suite scale** |
-| Audit the **application** the suite tests | **peers** `be-dotnet:standards-audit` · `fe-blazor`/`fe-react` conformance audits |
+| Audit the **application** the suite tests | **peers** `be-dotnet:standards-audit` · `be-go:standards-audit` · `fe-blazor`/`fe-react` conformance audits |
 | Test-case design coverage from requirements | **peer** `qa-test-case-designer` (+ `qa/manual/requirements-breakdown`) — section N reports *suite shape*, not requirement coverage |
 | Filing a defect the suite exposed | `qa/manual/bug-report-writer` |
 | Running a security scan | **peer** `qa-security` — section K inventories secret hygiene in test code only |

@@ -41,8 +41,11 @@ leads ran without error; D25), and `/be-go:audit` is registered. O1 has landed: 
 the slog handler with `trace_id`, the chi route bridge (chi v5.5.0 sets no `Request.Pattern`, so bare `otelhttp` names every
 span `GET`, D26) and 24 tests passed in Docker on go1.27.5 under `-race -shuffle=on`; the checklist's N8, N9 and N11 are
 corrected. R1 has landed: routing in kept files outside `qa/` names `be-dotnet` and `be-go`, `be-python` only as frozen,
-and `plan-format.md` has the Go gate example and the statement-coverage row. Next: R2. Built but
-unverified: no audit has been run on a Go project, the checklist's tool-run leads were not executed, `numeric[]`, `CopyFrom` and `pgx.Batch` with a decimal, the lease-row SQL, the Green Tea and PGO gains, no session has loaded `be-go` or `observability-engineer-go`, `Setup` with export on has reached no real Collector, no project has run `/be-go:rules`, no Auth0 tenant has issued a token to the skeleton, the lint config has run on no real project, `tparallel`, `copyloopvar` and `gocritic` were not provoked,
+and `plan-format.md` has the Go gate example and the statement-coverage row. R2 has landed: `qa-dotnet` has
+`non-dotnet-service.md` (a Testcontainers fixture that starts a service image with its Postgres, migrates by exit code, waits on
+readiness and exports `API_BASE_URL`; a `Process.Start` variant; what a black-box suite cannot do and who does it, D27), and the
+other R2 rows route the backend agent as `be-dotnet` or `be-go`. Next: R3. Built but
+unverified: no real Go image has been started by the R2 fixture (a fake image stood in), no audit has been run on a Go project, the checklist's tool-run leads were not executed, `numeric[]`, `CopyFrom` and `pgx.Batch` with a decimal, the lease-row SQL, the Green Tea and PGO gains, no session has loaded `be-go` or `observability-engineer-go`, `Setup` with export on has reached no real Collector, no project has run `/be-go:rules`, no Auth0 tenant has issued a token to the skeleton, the lint config has run on no real project, `tparallel`, `copyloopvar` and `gocritic` were not provoked,
 `PrepareConn`'s rejecting branch and the `40P01` retry have not run, and Gremlins' command is from its
 documentation, not run. The Go code the skills show is compiled
 and tested in Docker by the task that writes it (§7), but no service has been built from the skills. The first
@@ -890,6 +893,16 @@ module, and the Docker template carries one more environment variable.
    an SDK error as one JSON `ERROR` line. The default handler prints a text line through the `log` package, which breaks
    "JSON on stdout only" for the one line that says telemetry is failing. Cost: `Setup` takes the logger, so it is built
    before telemetry in `main`.
+
+**D27 — The one-shot migration waits on its exit code, and the host is created before it is started (2026-12-17, R2).**
+§6 says "migrations applied by the service's own one-shot verb or image before it starts" and names no wait. Two readings
+were built. (a) `UntilMessageIsLogged` in the one-shot mode: a migration that exits non-zero before printing the message
+hung for the whole three-minute budget and ended in a bare `TimeoutException` with no logs. (b) **Chosen:** a six-line
+`IWaitUntil` (`ExitedSuccessfully`) that waits for the exit, reads `GetExitCodeAsync`, and throws with the exit code and
+both log streams on a non-zero one; the same migration failed in ~4 s, and the service needs no completion message from
+its author. Cost: one class in `TestCore/Hosting/`. Also: `ServiceHost` is `CreateAsync` then `StartAsync`, not one call,
+so `[OneTimeTearDown]` can dispose a half-started host; and the reference tells the reader to pin `Microsoft.Bcl.Cryptography`
+because NuGet audit flags the transitive 10.0.2 under `TreatWarningsAsErrors`.
 
 ## Open questions
 
@@ -1780,6 +1793,30 @@ in a scratch project (`-p:AspectInjector_Enabled=false` if it references Allure.
 - The reference is black-box: nothing Go-specific beyond the image or binary. Package versions are the ones
   `tools/qa-version-check.py` pins.
 - **Not in R2:** any change to how a .NET service is hosted in tests.
+- **As built (2026-12-17):**
+  - Every R2 row of §6 holds, edited by hand. New: `qa/dotnet/skills/api-project-setup/references/non-dotnet-service.md`
+    (494 lines, nine-step table, five fixture classes in `TestCore/Hosting/`: `ServiceHost`, `ServiceHostFixture`,
+    `ServiceHostOptions`, `ServiceEndpoints`, `ExitedSuccessfully`, plus `ServiceProcess` for a host without Docker, and
+    the table of what a black-box suite cannot do and who does it). Linked from `api-project-setup/SKILL.md` (after
+    the `appsettings.json` line that sets `API_BASE_URL`), `db-testing/testcontainers/SKILL.md` (new `### A service that
+    is not .NET`, before the SQL Server variant) and `qa/dotnet/agents/qa-api-dotnet.md:37`. Edited: `qa-api-dotnet.md:37,45`
+    (the backend agent, `be-dotnet` or `be-go`), `time-and-concurrency-testing/SKILL.md` (Inputs item 2, the seam
+    order, the three hook requests and both Hard rules naming the backend agent, and the `be-go` `synctest` deferral),
+    `standards-audit/SKILL.md:17,60`, `references/conformance-checklist.md:23` and `commands/audit.md:15`
+    (`be-go:standards-audit` beside `be-dotnet:standards-audit`).
+  - The fixture was built in a scratch project (`/tmp`, net10.0, NUnit 4.3.2, RestSharp 112.1.0, Allure.NUnit 2.15.0,
+    Testcontainers and `Testcontainers.PostgreSql` 4.16.0, WireMock.Net 2.36.0, `TreatWarningsAsErrors`):
+    `dotnet build -p:AspectInjector_Enabled=false` → `Build succeeded`, 0 warnings. It also **ran** against a fake
+    service image (busybox: a migrate verb that checks the `db` alias and calls the WireMock stub through
+    `host.testcontainers.internal`, an `httpd` readiness path): 2 tests passed (health through `API_BASE_URL`, a query
+    through `DatabaseConnectionString`); a migration exiting `4` failed the setup at once with the exit code (D27); a
+    failed test's `[TearDown]` attached the logs without error; the `ServiceProcess` variant passed against `python3 -m
+    http.server`. The reference's code blocks are the scratch files byte for byte.
+  - Gate: `plugin-surface-check` `OK`; `skill-lint | tail -1` `0 findings`; `token-audit --violations-only | tail -2`
+    `1  be-java` (the baseline); `pytest tools/test_skill_lint.py -q` `95 passed`; `qa-version-check` `OK`.
+  - Built but unverified: no real Go image was started (the fake image stands in for one); `Allure` attachments were
+    written but no report was generated; `time-and-concurrency-testing`'s Go deferral points at `be-go`'s `unit-testing`
+    `synctest` text, which no session has loaded. Not done, by the task's own rule: a commit (the queue commits).
 
 ### R3 — `devops` builds, images and pipes a Go service
 
@@ -1926,63 +1963,9 @@ session that runs the task; the Docker runs are local containers.
 | G1 | `docs` | `general-purpose` | M1 | — | ~95k |
 | — | restart, type `/be-go`, then install it in the first Go project | **the user** | G1 | — | — |
 
-B1, B2, B3, B4, B5, B6, B7, B8 and O1 have landed; every other prompt below is live.
+B1, B2, B3, B4, B5, B6, B7, B8, O1, R1 and R2 have landed; every other prompt below is live.
 
 ---
-
-### R2 — `qa-dotnet` starts and drives a service that is not .NET (general-purpose, docs)
-
-````
-Depends on: R1
-Agent: general-purpose · Stack: docs
-
-Task R2 of docs/plans/020-be-go-lane.md: teach qa-dotnet to start, configure and drive a Go service from a C#
-suite, and to say what a black-box suite cannot do.
-
-Deliverable: every R2 row of §6 holds. qa/dotnet/skills/api-project-setup/references/non-dotnet-service.md
-exists and is linked from api-project-setup/SKILL.md, db-testing/testcontainers/SKILL.md and
-qa/dotnet/agents/qa-api-dotnet.md. Its fixture compiles with dotnet build in a scratch project. B1's gate
-passes.
-
-Read, in this order:
-1. CLAUDE.md ("Test code rules", "Backend code rules").
-2. The plan: §6 (the R2 table and the paragraph under it), D2, D3, D11, task R2, and "Close-out — every
-   task".
-3. qa/dotnet/skills/api-project-setup/SKILL.md, qa/dotnet/skills/db-testing/testcontainers/SKILL.md,
-   qa/dotnet/skills/time-and-concurrency-testing/SKILL.md, qa/dotnet/agents/qa-api-dotnet.md,
-   qa/dotnet/skills/standards-audit/SKILL.md lines 10–25 and 55–62.
-4. tools/qa-version-check.py: the package versions the QA lane pins.
-5. Testcontainers for .NET's docs: ContainerBuilder, networks, WithEnvironment, wait strategies. Cite them.
-
-Build:
-- non-dotnet-service.md, everything the paragraph under §6's R2 table lists: the service image and its
-  Postgres on one network, configuration by environment variable, migrations by the service's one-shot verb
-  or image before start, a wait on readiness, the mapped port as API_BASE_URL, the database reached for
-  verification queries, a downstream stubbed out of process, the service's logs attached on failure, the stop
-  in [OneTimeTearDown]; the Process.Start variant for a host without Docker; what a black-box suite cannot do
-  and who does it.
-- The fixture is a class with a role name (a service host), built in a scratch NUnit project to prove it
-  compiles.
-- Each other R2 row, edited by hand.
-
-Traps:
-- The reference is black-box: nothing Go-specific beyond the image or binary.
-- House QA rules hold: no try/catch in a test, teardown registered, no Thread.Sleep (a wait strategy), no
-  class named Helper.
-- time-and-concurrency-testing keeps its in-process seam for a .NET service; the change is what happens when
-  there is no in-process host.
-- Build with -p:AspectInjector_Enabled=false if the scratch project references Allure.NUnit.
-
-Not in R2: any change to how a .NET service is hosted in tests; Go code.
-
-Gate (local):
-  B1's four scripts
-  python3 tools/qa-version-check.py
-  dotnet build of the scratch project holding the fixture
-
-Commit: `docs(qa-dotnet): start and drive a service that is not .NET (020 R2)`.
-Close out per the plan's "Close-out — every task" before you stop.
-````
 
 ### R3 — `devops` builds, images and pipes a Go service (general-purpose, docs)
 

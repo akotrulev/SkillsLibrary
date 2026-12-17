@@ -11,7 +11,7 @@ Automates the case forms `qa/manual/test-case-writer` writes under **Temporal** 
 ## Inputs needed
 
 1. **The case's technique and its *Environment needs*** — from the test-case document. No document: ask which job, which instant and timezone, which invariant.
-2. **The host mode**, detected from the suite, not asked: **in-process** when tests boot the app themselves (a `WebApplicationFactory<Program>` — the host `feature-flag-testing` pins flags in); **deployed** when tests only call the configured base URL through the typed RestSharp clients.
+2. **The host mode**, detected from the suite, not asked: **in-process** when tests boot the app themselves (a `WebApplicationFactory<Program>` — the host `feature-flag-testing` pins flags in); **deployed** when tests only call the configured base URL through the typed RestSharp clients. A service that is not .NET (`api-project-setup/references/non-dotnet-service.md`) is always deployed: it has no in-process host.
 3. **The scheduler the product uses** — Hangfire, Quartz.NET, a `BackgroundService`, a Kubernetes `CronJob` — from the `.csproj` files and the job classes.
 4. **The invariant** the concurrency or duplicate case protects (`INV-…`), stated as a query the suite can run.
 
@@ -19,9 +19,9 @@ Automates the case forms `qa/manual/test-case-writer` writes under **Temporal** 
 
 ### 1. Pick the seam, in this order
 
-1. **In-process host** — call the job's handler, the scheduler's trigger API, or replace the `TimeProvider` the application injects.
+1. **In-process host** (a .NET service only; a service that is not .NET has none, so its order starts at 2) — call the job's handler, the scheduler's trigger API, or replace the `TimeProvider` the application injects.
 2. **Deployed environment** — a trigger or clock endpoint the environment exposes for tests (an admin endpoint enabled only in test environments, the scheduler's admin API, `kubectl create job --from=cronjob/<name>`).
-3. **Neither exists** — the case is **deferred**: name the missing hook in the report, hand a hook request to `be-dotnet` as a product change, and commit no `[Ignore]`, `[Explicit]` or commented-out test. QA does not change product code.
+3. **Neither exists** — the case is **deferred**: name the missing hook in the report, hand a hook request to the backend agent (`be-dotnet`, or `be-go` for a Go service) as a product change, and commit no `[Ignore]`, `[Explicit]` or commented-out test. QA does not change product code. For a service that is not .NET the deferral names `be-go`, whose `unit-testing` tests control the clock and the scheduler inside the service (Go's `synctest`) and so cover the timing this suite cannot reach.
 
 Never wait for the real schedule and never change the production schedule.
 
@@ -47,10 +47,10 @@ public async Task Should_ChargeAccruedCredits_When_MonthlyPostingRuns()
 }
 ```
 
-- **Plain job class or `IHostedService` with a public work method** — call that method, as above. A `BackgroundService` whose loop lives in `ExecuteAsync` is usually not invocable: do **not** start the host and wait for its timer. Ask `be-dotnet` to extract the work into a method the host registers (a hook request) and defer the case.
+- **Plain job class or `IHostedService` with a public work method** — call that method, as above. A `BackgroundService` whose loop lives in `ExecuteAsync` is usually not invocable: do **not** start the host and wait for its timer. Ask the backend agent (`be-dotnet`) to extract the work into a method the host registers (a hook request) and defer the case.
 - **Hangfire** — `IRecurringJobManager.TriggerJob(recurringJobId)` from the host's container (`RecurringJob.Trigger` is obsolete since 1.7.31). It enqueues a background job and the schedule is untouched, so a Hangfire **server** must be running in the host (not every test host starts one) and the observable is polled. With no server, call the job's method on the resolved class instead. Job ids can be case-sensitive.
 - **Quartz.NET** — `await scheduler.TriggerJob(new JobKey("monthly-posting", "billing"))` on the `ISchedulerFactory`'s scheduler, which must be started. It returns before the job has run, so poll the observable. The call is awaitable in 3.x and 4.x.
-- **The real schedule firing mid-test** — a cron read from configuration is overridden in the factory (`ConfigureAppConfiguration`) to a date that never fires. A literal cron that can fire inside the run is a request to `be-dotnet`.
+- **The real schedule firing mid-test** — a cron read from configuration is overridden in the factory (`ConfigureAppConfiguration`) to a date that never fires. A literal cron that can fire inside the run is a request to the backend agent.
 
 #### Job on demand — deployed
 
@@ -86,7 +86,7 @@ public async Task Should_ReturnCredits_When_CancellingAtTheCutOff(string cancelA
 - DST change and month end: the same pattern, instants either side of the transition.
 - Timers and `Task.Delay(delay, timeProvider)` inside the app fire when the test calls `Advance`; real time never moves them.
 
-**Deployed.** Use the environment's test clock endpoint through a typed client and reset it in `[TearDown]`. With none, seed data relative to the server's real "now" and make the boundary step larger than clock skew plus request latency, saying so in the test name (`Should_ForfeitCredits_When_CancellingFiveMinutesAfterTheCutOff`). If the application reads the system clock directly, the clock cannot be controlled: **defer** the case and hand the `TimeProvider` seam to `be-dotnet`.
+**Deployed.** Use the environment's test clock endpoint through a typed client and reset it in `[TearDown]`. With none, seed data relative to the server's real "now" and make the boundary step larger than clock skew plus request latency, saying so in the test name (`Should_ForfeitCredits_When_CancellingFiveMinutesAfterTheCutOff`). If the application reads the system clock directly, the clock cannot be controlled: **defer** the case and hand the `TimeProvider` seam to the backend agent (`be-dotnet`; for a service that is not .NET, a test-clock endpoint, else `be-go`'s own tests).
 
 **Never** `Thread.Sleep` or `Task.Delay` to reach a boundary, and never set the machine clock.
 
@@ -162,11 +162,11 @@ A `db-testing/verification-queries` query asserting the invariant's statement (`
 ## Hard rules
 
 - No sleeps and no waiting for the real schedule: jobs run on demand, effects are polled with the case's budget.
-- The clock is replaced in the in-process host or driven by an environment hook; code that reads the system clock directly is deferred to `be-dotnet`.
+- The clock is replaced in the in-process host or driven by an environment hook; code that reads the system clock directly is deferred to the backend agent.
 - Data is seeded relative to the controlled "now"; every instant states its offset or timezone.
 - A race test releases N requests behind a gate, repeats through `[Repeat]`, and asserts the invariant, never the winner.
 - A duplicate-delivery test uses a new broker message id with the same business id, and waits on a positive processed signal.
-- A missing seam is a **deferral**: named in the report with the hook, handed to `be-dotnet`, with no test body committed.
+- A missing seam is a **deferral**: named in the report with the hook, handed to the backend agent (`be-dotnet`, or `be-go` for a Go service), with no test body committed.
 - Cleanup runs in `[TearDown]`; failure messages carry the evidence (ids, the instant, the response body).
 
 ## APIs checked (2026-10-11)

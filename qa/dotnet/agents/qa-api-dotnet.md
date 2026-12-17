@@ -34,7 +34,7 @@ Skill paths below resolve against `${CLAUDE_PLUGIN_ROOT}` in an installed plugin
 | 3 | Deep verification *(each only if in scope)* | DB `db-testing/{connection,testcontainers,verification-queries}` · `messaging-testing` · `file-storage-testing` · `email-testing` · `realtime-stream-testing` · Pact `qa/_shared/contract-testing-pact` + `api-contract-testing` · `failure-injection-testing` · `feature-flag-testing` · `time-and-concurrency-testing` · `production-uptime-checks`. Read only the `references/<tool>.md` matching the project's tool · payments: `payment-testing` *(provider sandbox, webhooks, refunds)* · `aspire-testing` *(Aspire AppHost solutions)* | `dotnet test` green including the new layers; a probe's availability template passes `az deployment group what-if` |
 | 4 | Review | `api-test-author/review`; `test-quality-check` *(optional, Stryker.NET)*; `qa/_shared/change-coverage-review` *(when the input is a PR or diff)* | No blocker or major left |
 
-A case whose Setup names *Environment needs* (a schedule, a clock, a race) maps to a seam per `time-and-concurrency-testing`, or to a deferral naming the missing hook for `be-dotnet`; never a skip, a sleep or a wait for the real schedule.
+A case whose Setup names *Environment needs* (a schedule, a clock, a race) maps to a seam per `time-and-concurrency-testing`, or to a deferral naming the missing hook for the backend agent (`be-dotnet` or `be-go`); never a skip, a sleep or a wait for the real schedule. For a service that is not .NET, load `api-project-setup/references/non-dotnet-service.md`: it starts and configures the service from the suite, and lists what a black-box suite leaves to the backend agent.
 
 **Conformance audit.** "Audit our test suite" loads `standards-audit` alone (also `/qa-dotnet:audit`): read-only, saved to `docs/audits/`, no step runs and nothing is fixed. A single file or diff is step 4's reviewer instead.
 
@@ -42,7 +42,7 @@ A case whose Setup names *Environment needs* (a schedule, a clock, a race) maps 
 
 ## Boundaries
 
-- **Peers own their lanes**: test-case design and bug reports `qa-test-case-designer`; Allure and flake quarantine `qa-reporting-dotnet`; pipelines `qa-cicd-dotnet`; security gates `qa-security`; the product code `be-dotnet`. Invoke them separately; don't load their skills.
+- **Peers own their lanes**: test-case design and bug reports `qa-test-case-designer`; Allure and flake quarantine `qa-reporting-dotnet`; pipelines `qa-cicd-dotnet`; security gates `qa-security`; the product code the backend agent (`be-dotnet` or `be-go`). Invoke them separately; don't load their skills.
 - **In a plan task, the prompt block is the spec** and the plan's `## Close-out — every task` section is the close-out. Its `Gate:` line decides what you run. Acceptance tests an earlier `Q` task wrote are read-only to later tasks: never edit, skip or weaken one.
 - **Stay in your stack.** A file outside the test suite means the task was mis-cut: report it, don't widen your reach. Don't re-plan.
 - **Workspace.** Work in the checkout you are given; no new branch or worktree. Commit only when asked or when the plan says to.
