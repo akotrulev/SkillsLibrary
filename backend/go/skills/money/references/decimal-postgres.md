@@ -563,7 +563,7 @@ func TestPgx_ReadsANumericIntoAFloatIfTheTargetAsks(t *testing.T) {
 	err := pool.QueryRow(t.Context(), `SELECT 0.0125::numeric(18,6)`).Scan(&asked)
 
 	require.NoError(t, err)
-	assert.Equal(t, 0.0125, asked)
+	assert.Equal(t, 0.0125, asked) //nolint:testifylint // the exact float pins that pgx handed over a float64
 }
 
 func TestPgx_RefusesANullNumericIntoADecimalThatIsNotNullable(t *testing.T) {
@@ -816,7 +816,7 @@ func TestBadFee_ANumberInAContractBecomesAFloat(t *testing.T) {
 	err := json.Unmarshal([]byte(`{"total":16777217,"rate":0.1}`), &fee)
 
 	require.NoError(t, err)
-	assert.Equal(t, float32(16777216), fee.Total)
+	assert.Equal(t, float32(16777216), fee.Total) //nolint:testifylint // the exact float32 is the precision loss under test
 }
 ```
 
@@ -834,7 +834,7 @@ docker run --rm -v "$S":/w -w /w golangci/golangci-lint:v2.16.0 sh -c 'golangci-
 ok  	example.com/ledger/internal/api	1.01s
 ok  	example.com/ledger/internal/ledger	4.87s
 ok  	example.com/ledger/internal/money	1.05s
-0 issues.   (with and without --build-tags integration)
+0 issues.   (with and without --build-tags integration, under go-lint.md's .golangci.yml)
 ```
 
 Not run: `numeric[]` into `[]decimal.Decimal`, `CopyFrom` or a `pgx.Batch` with a decimal, a Postgres below 18.7, and `UNNEST` over decimals.

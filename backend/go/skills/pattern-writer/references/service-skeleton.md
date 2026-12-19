@@ -256,7 +256,7 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
-	listener, err := net.Listen("tcp", cfg.ListenAddr)
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.ListenAddr)
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", cfg.ListenAddr, err)
 	}
@@ -506,7 +506,7 @@ func fieldErrors(err error) map[string][]string {
 }
 
 func collectFieldErrors(err error) []orders.FieldError {
-	switch wrapped := err.(type) {
+	switch wrapped := err.(type) { //nolint:errorlint // the walk collects every FieldError of a joined error; errors.As stops at the first
 	case nil:
 		return nil
 	case orders.FieldError:
@@ -691,7 +691,7 @@ func Recoverer(mapper *ErrorMapper) func(http.Handler) http.Handler {
 				if recovered == nil {
 					return
 				}
-				if recovered == http.ErrAbortHandler {
+				if recovered == http.ErrAbortHandler { //nolint:errorlint // a handler aborts by panicking with this exact value, never a wrapped one
 					panic(recovered)
 				}
 				mapper.Write(w, r, fmt.Errorf("panic: %v\n%s", recovered, debug.Stack()))
@@ -837,7 +837,7 @@ func (c *Client) fetch(ctx context.Context, sku orders.Sku) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("get stock of %s: %w: %w", sku, ErrUnavailable, err)
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 
 	if response.StatusCode >= http.StatusInternalServerError {
 		return 0, fmt.Errorf("get stock of %s: status %d: %w", sku, response.StatusCode, ErrUnavailable)
@@ -998,7 +998,7 @@ func (h harness) do(t *testing.T, method, path, body, token string) *httptest.Re
 	return recorder
 }
 
-func decodeProblem(t *testing.T, recorder *httptest.ResponseRecorder) httpapi.Problem {
+func (harness) problem(t *testing.T, recorder *httptest.ResponseRecorder) httpapi.Problem {
 	t.Helper()
 	var problem httpapi.Problem
 	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &problem), "body: %s", recorder.Body.String())
@@ -1018,7 +1018,7 @@ func TestStubbedOperation(t *testing.T) {
 
 	response := h.do(t, http.MethodGet, "/orders/abc", "", h.issuer.Token(t, "read:orders"))
 
-	problem := decodeProblem(t, response)
+	problem := h.problem(t, response)
 	assert.Equal(t, http.StatusNotImplemented, response.Code)
 	assert.Equal(t, "application/problem+json", response.Header().Get("Content-Type"))
 	assert.Equal(t, "https://api.example.com/problems/not-implemented", problem.Type)
@@ -1030,7 +1030,7 @@ func TestUnmappedErrorIsAnInternalErrorWithoutDetail(t *testing.T) {
 
 	response := h.do(t, http.MethodPost, "/availability", `{"sku":"ABC-1","quantity":2}`, h.issuer.Token(t, "read:stock"))
 
-	problem := decodeProblem(t, response)
+	problem := h.problem(t, response)
 	assert.Equal(t, http.StatusInternalServerError, response.Code)
 	assert.Equal(t, "https://api.example.com/problems/internal-error", problem.Type)
 	assert.Empty(t, problem.Detail)
@@ -1081,7 +1081,7 @@ func TestEveryInvalidFieldIsReportedInOneProblem(t *testing.T) {
 
 	response := h.do(t, http.MethodPost, "/availability", `{"sku":"x","quantity":0}`, h.issuer.Token(t, "read:stock"))
 
-	problem := decodeProblem(t, response)
+	problem := h.problem(t, response)
 	assert.Equal(t, http.StatusBadRequest, response.Code)
 	assert.Equal(t, "https://api.example.com/problems/validation-failed", problem.Type)
 	assert.Equal(t, map[string][]string{
@@ -1096,25 +1096,48 @@ func TestRejectedRequests(t *testing.T) {
 		method string
 		path   string
 		body   string
-		token  func(*testing.T, tokenIssuer) string
+		token  string
 		status int
 		slug   string
 	}{
-		{"no token", http.MethodPost, "/availability", `{}`, func(*testing.T, tokenIssuer) string { return "" }, http.StatusUnauthorized, "unauthorized"},
-		{"garbage token", http.MethodPost, "/availability", `{}`, func(*testing.T, tokenIssuer) string { return "not.a.jwt" }, http.StatusUnauthorized, "unauthorized"},
-		{"token without the permission", http.MethodPost, "/availability", `{"sku":"ABC-1","quantity":1}`, func(t *testing.T, i tokenIssuer) string { return i.Token(t, "read:orders") }, http.StatusForbidden, "forbidden"},
-		{"malformed json", http.MethodPost, "/availability", `{"sku":`, func(t *testing.T, i tokenIssuer) string { return i.Token(t, "read:stock") }, http.StatusBadRequest, "malformed-request"},
-		{"body over the limit", http.MethodPost, "/availability", `{"sku":"` + strings.Repeat("a", 2048) + `","quantity":1}`, func(t *testing.T, i tokenIssuer) string { return i.Token(t, "read:stock") }, http.StatusRequestEntityTooLarge, "payload-too-large"},
-		{"unknown route", http.MethodGet, "/nowhere", "", func(*testing.T, tokenIssuer) string { return "" }, http.StatusNotFound, "not-found"},
-		{"wrong method", http.MethodDelete, "/health/live", "", func(*testing.T, tokenIssuer) string { return "" }, http.StatusMethodNotAllowed, "method-not-allowed"},
+		{"no token", http.MethodPost, "/availability", `{}`, "", http.StatusUnauthorized, "unauthorized"},
+		{"garbage token", http.MethodPost, "/availability", `{}`, "not.a.jwt", http.StatusUnauthorized, "unauthorized"},
+		{"unknown route", http.MethodGet, "/nowhere", "", "", http.StatusNotFound, "not-found"},
+		{"wrong method", http.MethodDelete, "/health/live", "", "", http.StatusMethodNotAllowed, "method-not-allowed"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t, stockOf(5), 1024)
 
-			response := h.do(t, tc.method, tc.path, tc.body, tc.token(t, h.issuer))
+			response := h.do(t, tc.method, tc.path, tc.body, tc.token)
 
-			problem := decodeProblem(t, response)
+			problem := h.problem(t, response)
+			assert.Equal(t, tc.status, response.Code)
+			assert.Equal(t, "https://api.example.com/problems/"+tc.slug, problem.Type)
+			assert.Equal(t, "application/problem+json", response.Header().Get("Content-Type"))
+		})
+	}
+}
+
+func TestRejectedRequestsWithAValidToken(t *testing.T) {
+	cases := []struct {
+		name       string
+		body       string
+		permission string
+		status     int
+		slug       string
+	}{
+		{"token without the permission", `{"sku":"ABC-1","quantity":1}`, "read:orders", http.StatusForbidden, "forbidden"},
+		{"malformed json", `{"sku":`, "read:stock", http.StatusBadRequest, "malformed-request"},
+		{"body over the limit", `{"sku":"` + strings.Repeat("a", 2048) + `","quantity":1}`, "read:stock", http.StatusRequestEntityTooLarge, "payload-too-large"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, stockOf(5), 1024)
+
+			response := h.do(t, http.MethodPost, "/availability", tc.body, h.issuer.Token(t, tc.permission))
+
+			problem := h.problem(t, response)
 			assert.Equal(t, tc.status, response.Code)
 			assert.Equal(t, "https://api.example.com/problems/"+tc.slug, problem.Type)
 			assert.Equal(t, "application/problem+json", response.Header().Get("Content-Type"))
@@ -1138,7 +1161,7 @@ func TestDependencyFailures(t *testing.T) {
 
 			response := h.do(t, http.MethodPost, "/availability", `{"sku":"ABC-1","quantity":2}`, h.issuer.Token(t, "read:stock"))
 
-			problem := decodeProblem(t, response)
+			problem := h.problem(t, response)
 			assert.Equal(t, tc.status, response.Code)
 			assert.Equal(t, "https://api.example.com/problems/"+tc.slug, problem.Type)
 			assert.Empty(t, problem.Detail)
@@ -1155,7 +1178,7 @@ func TestProblemCarriesTheTraceId(t *testing.T) {
 
 	h.handler.ServeHTTP(recorder, request)
 
-	assert.Equal(t, traceID.String(), decodeProblem(t, recorder).TraceID)
+	assert.Equal(t, traceID.String(), h.problem(t, recorder).TraceID)
 }
 
 func TestServerSpanIsNamedForTheRoutePattern(t *testing.T) {

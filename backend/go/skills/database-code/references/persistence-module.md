@@ -482,7 +482,9 @@ type Cursor struct {
 }
 
 // FirstPage is the cursor beyond the newest row: a keyset query needs a bound, never an absent one.
-var FirstPage = Cursor{CreatedAt: time.Date(9999, time.December, 31, 0, 0, 0, 0, time.UTC), ID: uuid.Max()}
+func FirstPage() Cursor {
+	return Cursor{CreatedAt: time.Date(9999, time.December, 31, 0, 0, 0, 0, time.UTC), ID: uuid.Max()}
+}
 
 func (o Order) Cursor() Cursor {
 	return Cursor{CreatedAt: o.CreatedAt, ID: o.ID}
@@ -1182,7 +1184,7 @@ func TestStore_InTx_LeavesNoTenantSettingOnTheConnectionAfterCommit(t *testing.T
 	err := pool.QueryRow(t.Context(), "SELECT coalesce(current_setting('app.tenant_id', true), 'unset')").Scan(&setting)
 
 	require.NoError(t, err)
-	require.Equal(t, "", setting)
+	require.Empty(t, setting)
 }
 
 func TestStore_InTx_LetsNoRowThroughOnAConnectionThatKeptNoTenant(t *testing.T) {
@@ -1261,7 +1263,7 @@ func TestStore_List_PagesByKeysetNewestFirst(t *testing.T) {
 	newest := placed(t, store, acme, "A-3", noon.Add(2*time.Hour))
 	statuses := []orders.Status{orders.StatusPlaced}
 
-	first, err := store.List(t.Context(), acme, statuses, orders.FirstPage, 2)
+	first, err := store.List(t.Context(), acme, statuses, orders.FirstPage(), 2)
 	require.NoError(t, err)
 	require.Len(t, first, 2)
 	second, err := store.List(t.Context(), acme, statuses, first[1].Cursor(), 2)
@@ -1276,7 +1278,7 @@ func TestStore_List_FiltersByAnArrayOfStatuses(t *testing.T) {
 	placed(t, store, acme, "A-2", noon.Add(time.Hour))
 	require.NoError(t, store.ChangeStatus(t.Context(), acme, paid.ID, 0, orders.StatusPaid))
 
-	got, err := store.List(t.Context(), acme, []orders.Status{orders.StatusPaid}, orders.FirstPage, 10)
+	got, err := store.List(t.Context(), acme, []orders.Status{orders.StatusPaid}, orders.FirstPage(), 10)
 
 	require.NoError(t, err)
 	require.Equal(t, []uuid.UUID{paid.ID}, ids(got))

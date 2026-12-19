@@ -206,7 +206,7 @@ One `*http.Client` per dependency, built in `main` with a `Timeout` and `otelhtt
 
 Retry only idempotent calls (a `GET` here), bounded, with backoff and jitter. **The choice is `cenkalti/backoff/v5`:** `Retry` honours the context, jitters by default, stops at `WithMaxTries`, and `backoff.Permanent` ends the loop (a `404` is never retried). A hand-written loop re-implements timer, jitter and cancellation; `failsafe-go` (v0.9.8, pre-1.0) is a policy engine with a circuit breaker, for the project that needs one.
 
-`Client.Available` calls `backoff.Retry` with `WithMaxTries(3)`; `Permanent` ends the loop on a status that will not change.
+`Client.Available` calls `backoff.Retry` with `WithMaxTries(3)`.
 
 ## `main`
 
@@ -220,7 +220,7 @@ server := &http.Server{
 	WriteTimeout:      30 * time.Second,
 	IdleTimeout:       60 * time.Second,
 }
-listener, err := net.Listen("tcp", cfg.ListenAddr)
+listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.ListenAddr)
 if err != nil {
 	return fmt.Errorf("listen on %s: %w", cfg.ListenAddr, err)
 }

@@ -164,7 +164,7 @@ func (m Money) String() string {
 
 func magnitude(x int64) uint64 {
 	if x < 0 {
-		return -uint64(x)
+		return -uint64(x) //nolint:gosec // G115: the wrap is the point, it yields the magnitude of a negative int64
 	}
 	return uint64(x)
 }
@@ -307,6 +307,7 @@ func (r Rounding) stepsAway(remainder, divisor uint64, oddQuotient bool) bool {
 		return twice >= divisor
 	case HalfToEven:
 		return twice > divisor || (twice == divisor && oddQuotient)
+	case TowardZero:
 	}
 	return false
 }
@@ -333,9 +334,13 @@ package money
 
 import "github.com/shopspring/decimal"
 
+func (c Currency) places() int32 {
+	return int32(c.scale) //nolint:gosec // G115: an ISO 4217 scale is 0 to 4
+}
+
 // Decimal is exact: minor units shifted by the currency's scale.
 func (m Money) Decimal() decimal.Decimal {
-	return decimal.New(m.minor, -int32(m.cur.scale))
+	return decimal.New(m.minor, -m.cur.places())
 }
 
 // FromDecimal rounds once, to the currency's scale, with the named mode. The decimal comes from
@@ -344,11 +349,11 @@ func FromDecimal(d decimal.Decimal, cur Currency, mode Rounding) (Money, error) 
 	if cur.IsZero() {
 		return Money{}, ErrInvalidCurrency
 	}
-	rounded, err := mode.round(d, int32(cur.scale))
+	rounded, err := mode.round(d, cur.places())
 	if err != nil {
 		return Money{}, err
 	}
-	minor := rounded.Shift(int32(cur.scale)).BigInt()
+	minor := rounded.Shift(cur.places()).BigInt()
 	if !minor.IsInt64() {
 		return Money{}, ErrOverflow
 	}
@@ -386,7 +391,7 @@ func (m Money) Allocate(ratios ...int) ([]Money, error) {
 	parts := make([]uint64, len(ratios))
 	assigned := uint64(0)
 	for i, ratio := range ratios {
-		high, low := bits.Mul64(whole, uint64(ratio))
+		high, low := bits.Mul64(whole, uint64(ratio)) //nolint:gosec // G115: sumRatios refused a negative ratio
 		parts[i], _ = bits.Div64(high, low, total)
 		assigned += parts[i]
 	}
@@ -398,7 +403,7 @@ func (m Money) Allocate(ratios ...int) ([]Money, error) {
 	}
 	result := make([]Money, len(parts))
 	for i, part := range parts {
-		result[i] = Money{minor: int64(part), cur: m.cur}
+		result[i] = Money{minor: int64(part), cur: m.cur} //nolint:gosec // G115: a part never exceeds the whole, which came from an int64
 		if m.minor < 0 {
 			result[i].minor = -result[i].minor
 		}
@@ -605,7 +610,7 @@ func TestCurrency_ZeroValueHasNoCodeAndNoText(t *testing.T) {
 
 	require.ErrorIs(t, err, money.ErrInvalidCurrency)
 	assert.True(t, none.IsZero())
-	assert.Equal(t, "", none.String())
+	assert.Empty(t, none.String())
 }
 
 func TestCurrency_UnmarshalTextRejectsALowerCaseCode(t *testing.T) {
@@ -1438,7 +1443,7 @@ func TestDecimal_EqualIsNotIdentity(t *testing.T) {
 	one, onePointZero := decimal.RequireFromString("1.0"), decimal.RequireFromString("1.00")
 
 	assert.True(t, one.Equal(onePointZero))
-	assert.False(t, one == onePointZero)
+	assert.False(t, one == onePointZero) //nolint:testifylint // the trap under test is the == operator itself
 }
 
 func TestDecimal_DivReadsThePackageGlobalAndDivRoundDoesNot(t *testing.T) {
@@ -1476,7 +1481,7 @@ docker run --rm -v "$S":/w -w /w golang:1.27 sh -c '
   { head -1 cover.out; grep -E "/internal/money/[a-z]+\.go:" cover.out; } > changed.out
   go tool cover -func=changed.out | tail -1'
 docker run --rm -v "$S":/w -w /w golang:1.27 go test -run '^$' -fuzz FuzzParse -fuzztime 20s ./internal/money
-docker run --rm -v "$S":/w -w /w golangci/golangci-lint:v2.16.0 golangci-lint run ./...
+docker run --rm -v "$S":/w -w /w golangci/golangci-lint:v2.16.0 golangci-lint run ./...   # with go-lint.md's .golangci.yml in "$S"
 ```
 
 ```text

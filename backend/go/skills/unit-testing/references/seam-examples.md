@@ -357,7 +357,7 @@ func TestNewOrder_ReportsEveryFailureOfALine(t *testing.T) {
 
 	_, err := orders.NewOrder("ord-1", cmd, placedAt)
 
-	assert.ErrorIs(t, err, orders.ErrInvalidSKU)
+	require.ErrorIs(t, err, orders.ErrInvalidSKU)
 	assert.ErrorIs(t, err, orders.ErrQuantityTooLarge)
 }
 
@@ -1281,16 +1281,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var update = flag.Bool("update", false, "rewrite the golden files under testdata")
+var update = flag.Bool("update", false, "rewrite the golden files under testdata") //nolint:gochecknoglobals // a test binary registers its flag when the package loads
 
 func Equal(t testing.TB, name string, got string) {
 	t.Helper()
 	path := filepath.Join("testdata", name)
 	if *update {
-		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-		require.NoError(t, os.WriteFile(path, []byte(got), 0o644))
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+		require.NoError(t, os.WriteFile(path, []byte(got), 0o600))
 	}
-	want, err := os.ReadFile(path)
+	want, err := os.ReadFile(path) //nolint:gosec // G304: the path is a golden file under the test's own testdata
 	require.NoError(t, err, "read golden file %s (run the test with -update to create it)", path)
 	assert.Equal(t, string(want), got)
 }

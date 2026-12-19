@@ -123,7 +123,7 @@ Row-level security does not apply to superusers or `BYPASSRLS` roles, and to the
 
 ## Reads
 
-- **Keyset pagination** ending in a unique key: `WHERE (created_at, id) < (@after_created_at::timestamptz, @after_id::uuid) ORDER BY created_at DESC, id DESC LIMIT @page_size`, on an index in that order. `OFFSET` scans and discards rows. The first page has no cursor, so the module defines `FirstPage` (far-future time, `uuid.Max()`) and `Order.Cursor()` returns the next. The page size is clamped before it reaches the query.
+- **Keyset pagination** ending in a unique key: `WHERE (created_at, id) < (@after_created_at::timestamptz, @after_id::uuid) ORDER BY created_at DESC, id DESC LIMIT @page_size`, on an index in that order. `OFFSET` scans and discards rows. The first page has no cursor, so the module defines `FirstPage()` (far-future time, `uuid.Max()`) and `Order.Cursor()` returns the next. The page size is clamped before it reaches the query.
 - **A hand-written query** (a dynamic report sqlc cannot express) uses `pgx.CollectRows(rows, pgx.RowToStructByName[StatusCount])`, which closes the rows and checks `rows.Err`. The struct's field names match the column names.
 - **Types at the store**: an enum is a generated defined string, converted to the domain's. `pgx` returns `timestamptz` in the local zone, so the store calls `.UTC()`, or `assert.Equal` disagrees with `time.Date(…, time.UTC)`.
 - **The outbox**: the event row is inserted in the same transaction as the write (`PlaceWithEvent`; a refused order leaves no event: tested), and a relay publishes it (`concurrency`).

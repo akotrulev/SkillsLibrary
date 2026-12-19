@@ -391,7 +391,7 @@ func NewLoop(name string, interval time.Duration, task func(ctx context.Context)
 }
 
 func upToATenth(interval time.Duration) time.Duration {
-	return rand.N(interval / 10)
+	return rand.N(interval / 10) //nolint:gosec // G404: a jitter spreads replicas apart and guards no secret
 }
 
 func (l *Loop) Run(ctx context.Context) error {
@@ -519,6 +519,7 @@ type looping struct {
 }
 
 func startLoop(t *testing.T, loop *job.Loop) *looping {
+	t.Helper()
 	ctx, stop := context.WithCancel(t.Context())
 	l := &looping{stop: stop}
 	l.group.Go(func() { l.err = loop.Run(ctx) })
@@ -1130,7 +1131,7 @@ import (
 // Pool connects to DATABASE_URL in a schema of its own, created with ddl and dropped when the test ends.
 func Pool(t testing.TB, ddl ...string) *pgxpool.Pool {
 	t.Helper()
-	url := os.Getenv("DATABASE_URL")
+	url := os.Getenv("DATABASE_URL") //nolint:forbidigo // a test fixture reads where its Postgres is; no config package runs in a test
 	if url == "" {
 		t.Fatal("DATABASE_URL is not set: the integration lane needs a Postgres")
 	}
@@ -1777,12 +1778,13 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 	if err != nil {
 		return fmt.Errorf("open pool: %w", err)
 	}
-	publicListener, err := net.Listen("tcp", getenv("LISTEN_ADDR"))
+	var listen net.ListenConfig
+	publicListener, err := listen.Listen(ctx, "tcp", getenv("LISTEN_ADDR"))
 	if err != nil {
 		pool.Close()
 		return fmt.Errorf("listen on %s: %w", getenv("LISTEN_ADDR"), err)
 	}
-	debugListener, err := net.Listen("tcp", "127.0.0.1:6060")
+	debugListener, err := listen.Listen(ctx, "tcp", "127.0.0.1:6060")
 	if err != nil {
 		pool.Close()
 		return fmt.Errorf("listen on the debug address: %w", err)
