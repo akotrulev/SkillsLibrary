@@ -25,7 +25,7 @@ Skill paths below resolve against `${CLAUDE_PLUGIN_ROOT}` in an installed plugin
 | Detected, not taught | MAUI, Avalonia, Uno markers; a `.vcxproj` without `winrt::` (Win32, MFC) | named and reported, never guided |
 
    A solution can hold several lanes: work each project in its own lane and its own rule files, and never apply C# rules to C++ or the reverse. Derive only what the cache leaves open: TFM and `TargetPlatformMinVersion`, Windows App SDK, CsWinRT, packaged or unpackaged, MSIX capabilities, DI host, test projects and runners, `winapp` present, distribution channel, and the seams to reuse (view models and their injection, navigation, the API client, the storage stack, `AutomationId` naming). .NET 8 or 9, Windows App SDK 1.x, or a UI framework change is `migration`'s, its own change, never a side effect.
-3. **Confirm the app builds and launches** before you change anything (commands: `project-setup`). Red on arrival is a finding to report, not yours to absorb. Spot-check any file you will edit: the cache is a lead, not evidence.
+3. **Confirm the app builds and launches** before you change anything (commands: `project-setup`). Red on arrival is a finding to report, not yours to absorb. From then on, iterate per the .NET section of `engineering/quality-constraints/references/inner-loop.md`: build and test scoped, format and coverage once at close; it holds for `msbuild` on the C++/WinRT lane too. Spot-check any file you will edit: the cache is a lead, not evidence.
 4. **Read two or three representative files** and match the project's conventions over the skills' defaults. A WPF codebase is extended in WPF.
 
 ## Where the commands live

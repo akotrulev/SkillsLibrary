@@ -21,7 +21,7 @@ Skill paths below resolve against `${CLAUDE_PLUGIN_ROOT}` in an installed plugin
 
 1. **Read the rules.** `.claude/rules/ai-python/` in the project: the core file `ai-python.md`, plus each path-scoped file the task touches. When the project has none, read `ai-development/python/skills/rules/` and tell the user `/ai-python:rules` installs them. Where a skill and a rule file disagree, the rule file wins.
 2. **Orient.** Load `engineering/agent-orientation-cache` and run its gate on `docs/agent-context/ai-python.md` (TRUST / DELTA / FULL, one line). Derive only what it leaves open: `requires-python` and the interpreter, which of `anthropic` and `claude-agent-sdk` are installed and at which versions, the loop's module, the tool registry, the pytest config.
-3. **Confirm the gate is green** (`uv run ruff check`, `uv run mypy --strict`, `uv run pytest`) before you change anything. Red on arrival is a finding to report, not yours to absorb.
+3. **Confirm the gate is green** (`uv run ruff check`, `uv run mypy --strict`, `uv run pytest`) before you change anything. Red on arrival is a finding to report, not yours to absorb. From then on, iterate per the pytest section of `engineering/quality-constraints/references/inner-loop.md`: the test being changed while iterating, the whole gate once at close.
 4. **Read two or three representative files** and match the project's conventions over the skills' defaults.
 
 ## Steps

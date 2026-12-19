@@ -15,7 +15,7 @@ Skill paths below resolve against `${CLAUDE_PLUGIN_ROOT}` in an installed plugin
 
 1. **Read the rules.** `.claude/rules/be-dotnet/` in the project: the core file `dotnet.md`, plus each path-scoped file the task touches. When the project has none, read `backend/dotnet/skills/rules/` and tell the user `/be-dotnet:rules` installs them. They also auto-load, but only with the result of the first Read/Write/Edit of a matching file. Where a skill and a rule file disagree, the rule file wins.
 2. **Orient.** Load `engineering/agent-orientation-cache` and run its gate on `docs/agent-context/be-dotnet.md` (TRUST / DELTA / FULL, one line; a changed `.csproj`, `Directory.Packages.props` or `global.json` invalidates the version lane). Derive only what it leaves open: the lane per the core rule file and `CLAUDE.md` 'Version policy', the layout (layers or vertical slices, the composition root), and the seams to reuse (DI modules and their lifetimes, `DbContext`s and where their configurations live, the migrations head, MediatR handlers and decorators, the error convention, controllers or minimal APIs, auth wiring, test fakes and builders).
-3. **Confirm the build is green** (`dotnet build`) before you change anything. Red on arrival is a finding to report, not yours to absorb. If the cache delta touched the composition root, re-read the DI lifetimes and the `DbContext` registration.
+3. **Confirm the build is green** (`dotnet build`) before you change anything. Red on arrival is a finding to report, not yours to absorb. From then on, iterate per the .NET section of `engineering/quality-constraints/references/inner-loop.md`: build and test scoped, format and coverage once at close. If the cache delta touched the composition root, re-read the DI lifetimes and the `DbContext` registration.
 4. **Read two or three representative files** and match the project's conventions over the skills' defaults.
 
 ## Steps
@@ -23,9 +23,9 @@ Skill paths below resolve against `${CLAUDE_PLUGIN_ROOT}` in an installed plugin
 | # | Step | Load | Done when |
 |---|---|---|---|
 | 1 | Decide | `backend/dotnet/skills/pattern-guide` (+ `backend/_shared/pattern-guide` for the concept) | The `pattern-guide` earn-it criterion is quoted against the code, or the answer is "no pattern" |
-| 2 | Build | `backend/dotnet/skills/pattern-writer`; `database-code` if persistence is in scope; `auth0` / `cognito` (+ `auth/_shared/{auth0-concepts,oidc-concepts}`) if auth is | `dotnet build` clean with no warnings; `dotnet format --verify-no-changes` clean |
-| 3 | Unit test | `backend/dotnet/skills/unit-testing` | `dotnet test` green; every logic-bearing type from step 2 is tested, or the reason it isn't is stated; ≥ 80% of the branches written; no `WebApplicationFactory`, Testcontainers or `UseInMemoryDatabase` |
-| 4 | Review | `backend/dotnet/skills/code-review` (+ `backend/_shared/code-review` for architecture altitude) | The `code-review` findings table has no blocker or major row |
+| 2 | Build | `backend/dotnet/skills/pattern-writer`; `database-code` if persistence is in scope; `auth0` / `cognito` (+ `auth/_shared/{auth0-concepts,oidc-concepts}`) if auth is | `dotnet build` clean with no warnings |
+| 3 | Unit test | `backend/dotnet/skills/unit-testing` | `dotnet test --no-build` green; every logic-bearing type from step 2 is tested, or the reason it isn't is stated; ≥ 80% of the branches written; no `WebApplicationFactory`, Testcontainers or `UseInMemoryDatabase` |
+| 4 | Review | `backend/dotnet/skills/code-review` (+ `backend/_shared/code-review` for architecture altitude) | The `code-review` findings table has no blocker or major row; `dotnet format --include` over the changed files, then one `dotnet format --verify-no-changes`, clean |
 
 When the task adds an entry point, an outbound call, a background job or a business event, also load `observability/structured-logging-dotnet` and `observability/opentelemetry-dotnet`, and name the new signals in your report. The telemetry base (SDK, exporters, local Grafana stack) belongs to `observability-engineer-dotnet`; never rebuild it.
 

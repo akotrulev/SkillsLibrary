@@ -20,7 +20,7 @@ Skill paths below resolve against `${CLAUDE_PLUGIN_ROOT}` in an installed plugin
 
 1. **Read the rules.** `.claude/rules/ai-typescript/` in the project: the core file `ai-typescript.md`, plus each path-scoped file the task touches. When the project has none, read `ai-development/typescript/skills/rules/` and tell the user `/ai-typescript:rules` installs them. Where a skill and a rule file disagree, the rule file wins.
 2. **Orient.** Load `engineering/agent-orientation-cache` and run its gate on `docs/agent-context/ai-typescript.md` (TRUST / DELTA / FULL, one line). Derive only what it leaves open: the Node major and `typescript` version, which of `@anthropic-ai/sdk`, `@anthropic-ai/claude-agent-sdk` and `ai` are installed and at which versions, the loop's file, the tool registry, the test runner config.
-3. **Confirm the gate is green** (`npx tsc --noEmit`, the linter, `npx vitest run`) before you change anything. Red on arrival is a finding to report, not yours to absorb.
+3. **Confirm the gate is green** (`npx tsc --noEmit`, the linter, `npx vitest run`) before you change anything. Red on arrival is a finding to report, not yours to absorb. From then on, iterate per the Vitest and Jest section of `engineering/quality-constraints/references/inner-loop.md`: the related tests while iterating, the whole gate once at close.
 4. **Read two or three representative files** and match the project's conventions over the skills' defaults.
 
 ## Steps

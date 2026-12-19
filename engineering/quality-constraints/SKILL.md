@@ -1,6 +1,6 @@
 ---
 name: quality-constraints
-description: Use when implementing, to stop the bar dropping to reach green (skipped tests, suppressions, lost coverage). Triggers "don't weaken the tests", "keep the bar". Not for completion evidence (verify).
+description: Use when implementing; keeps the bar (no skipped tests, suppressions, lost coverage) and the test loop scoped. Triggers "keep the bar", "the test loop is slow". Not for completion evidence (verify).
 ---
 
 # Quality Constraints
@@ -14,6 +14,7 @@ description: Use when implementing, to stop the bar dropping to reach green (ski
 - Any implementation task, from the first edit, whether or not a plan exists
 - A gate is red and the next move is to change the test
 - Before committing a task, as a pass over your own diff
+- Iterating edit, build, test, lint inside a task
 
 ## When NOT to use
 
@@ -36,6 +37,15 @@ Each row is a thing the agent must not do, and the evidence that proves it didn'
 | Replace an implementation with a stub that returns success | Per `plans.md` (stubs answer `501 not-implemented`): every stub added answers `501`, and the plan says which task replaces it |
 | Mark a task `DONE` with a red test it did not record | Every red test in the last run appears as a dated `D<n>` in the plan's open issues and in the final message |
 | Write a test to move the coverage number | Per "Test code rules" (only an asserting test counts): each new test asserts an effect on the branch it covers; a test with no assertion is deleted |
+
+## The inner loop
+
+Inside a task, each edit is checked by the narrowest command that can fail on it, and the full set runs once, at close. This sets iteration speed; the close-out gate stays whole.
+
+- **While iterating:** build what changed, run the tests that cover it (one package, file, class or category), and lint or format only the changed files. An integration or acceptance suite runs scoped to the area being changed.
+- **At close:** the full set once — whole suites, format verification, coverage — exactly as the task's `Gate:` line names it, then `engineering:verify`. A scoped run never stands in for it.
+- **Long build and test output goes to a log file**, read by its tail. A pipe stays open while any process holds it, and a build server that outlives the build keeps it open.
+- The commands per toolchain (.NET, Go, Vitest and Jest, pytest, Xcode, Gradle) are in `references/inner-loop.md`.
 
 ## The evidence, at three moments
 

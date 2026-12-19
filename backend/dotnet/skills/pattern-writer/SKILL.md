@@ -209,9 +209,9 @@ For every pattern, produce:
 
 ## Validation
 
-After scaffolding, run the checks below:
+After scaffolding, run the checks below once:
 
 - `dotnet build` — 0 warnings (treat warnings as errors in `Directory.Build.props`)
-- `dotnet test` — the generated tests must pass
-- `dotnet format --verify-no-changes` — no style drift
+- `dotnet test --no-build` — the generated tests must pass
+- `dotnet format --include` over the scaffolded files, then `dotnet format --verify-no-changes` — no style drift
 - Sweep call sites that the new pattern was supposed to replace; if any old `if`/`else` / `switch` chains remain, finish the refactor
