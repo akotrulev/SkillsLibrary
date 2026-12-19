@@ -15,7 +15,7 @@ Read `go.mod`. Read from `proxy.golang.org` on 2026-12-17: pgx v5.13.0 (Go 1.25)
 ## Inputs needed
 
 1. The schema (the spec's `## Data model` or `data-architect`), the module owning each table, and whether isolation is row-level security
-2. Who runs migrations: an operator verb or the goose image. Never app start
+2. Who owns and runs migrations: an operator verb or the goose image (never app start), or another app's tool
 
 ## Layout
 
@@ -54,7 +54,7 @@ poolConfig.PrepareConn = func(_ context.Context, conn *pgx.Conn) (bool, error) {
 `sqlc.yaml` is version 2 with `sql_package: pgx/v5`, one `sql:` block and one output package per module (`internal/<module>/internal/<module>db`).
 
 - **The goose directory is the schema** (`schema: migrations`). sqlc reads `-- +goose Up`, ignores `Down`, and reads files in lexicographic order, so versions are zero-padded: `10_` sorts before `9_`.
-- **`emit_pointers_for_null_types: true`** gives a nullable column `*string`, so `pgtype` stays out of the domain. `pgx/v5` maps `uuid` and `timestamptz` to `pgtype` types by default; two `overrides` (`db_type: uuid` to `uuid.UUID`, `db_type: timestamptz` to `time.Time`) name the domain's types. The `db_type` is `timestamptz`: the docs' `pg_catalog.` prefix did not match under v1.31.1 (checked by generating).
+- **`emit_pointers_for_null_types: true`** gives a nullable column `*string`, so `pgtype` stays out of the domain. `overrides` map `uuid` and `timestamptz` to `uuid.UUID` and `time.Time`. **The `db_type` follows the migration's spelling**; a miss is silent. Spellings, optional filters, caller-chosen sorts and migrations another stack owns: `references/query-shapes.md`.
 - **No `emit_interface`.** It generates one provider-side interface with every query; the consumer declares the two or three methods it calls (`patterns`). `Queries` is concrete and `New(db)` takes pgx's `DBTX`.
 - Run `go tool sqlc generate` (`go get -tool github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1`) or the `sqlc/sqlc:1.31.1` image: the output was byte-identical. **CI runs `sqlc diff`**, which fails when a query or migration changed and the generated code did not. A parameter named `references` is a SQL keyword and does not parse.
 

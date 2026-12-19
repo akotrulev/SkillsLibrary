@@ -119,6 +119,8 @@ sql:
               type: UUID
           - db_type: timestamptz
             go_type: time.Time
+          - db_type: pg_catalog.timestamptz    # a column written `timestamp with time zone`
+            go_type: time.Time
 ```
 
 `internal/orders/queries/orders.sql`

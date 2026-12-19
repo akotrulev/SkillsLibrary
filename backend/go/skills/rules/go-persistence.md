@@ -20,6 +20,8 @@ Severity tags as in the core Go rules: **blocker**, **major**, **minor**, **nit*
 - `statement_timeout` is set as a startup parameter in `ConnConfig.RuntimeParams`. `PrepareConn` checks a connection out; `BeforeAcquire` is deprecated and ignored when both are set. `AfterConnect` registers every enum type and its array type (`_name`). *major*
 - The pool size is a budget: `replicas × MaxConns` stays under the server's `max_connections` minus headroom. `NewPool` pings, so a bad URL ends `main`, and readiness is `pool.Ping`. *major*
 - SQL lives in `.sql` files with named parameters that sqlc compiles. SQL is never built by `fmt.Sprintf` or concatenation; a hand-written dynamic query binds every value as a parameter. *blocker*
+- An identifier the caller chooses (a sort column, a direction) comes from an allow-list in code, never from the request as text. *blocker*
+- An optional filter stays in sqlc as `sqlc.narg` with `IS NULL OR`; a query sqlc cannot express is a hand-written store method (fixed fragments or a builder such as `squirrel`, every value a parameter) with its own integration test, never an ORM. *major*
 - No ORM, no generic repository, and no stand-in for Postgres in a test (SQLite, a fake driver): it passes where Postgres fails. *major*
 
 ## sqlc
@@ -27,11 +29,12 @@ Severity tags as in the core Go rules: **blocker**, **major**, **minor**, **nit*
 - `sqlc.yaml` is version 2 with `sql_package: pgx/v5`, one `sql:` block and one output package per module, the goose directory as the schema, and `emit_pointers_for_null_types: true` so `pgtype` stays out of the domain. *major*
 - No `emit_interface`: it generates one provider-side interface with every query. The consumer declares the two or three methods it calls. `Queries` is concrete and `New(db)` takes pgx's `DBTX`. *major*
 - The output is generated and never edited; CI runs `sqlc diff`, which fails when a query or migration changed and the generated code did not. *blocker*
-- Overrides name the domain's types: `uuid` and `timestamptz` (under `db_type` `timestamptz`, with no `pg_catalog.` prefix), and `pg_catalog.numeric` for money. A `db_type` that matches nothing is silent: generate and read the output. *major*
+- Overrides name the domain's types: `uuid`, `timestamptz` and `pg_catalog.numeric` for money. The `db_type` follows the migration's spelling: `timestamptz` matches a column written `timestamptz`, `pg_catalog.timestamptz` one written `timestamp with time zone`, and a schema with both carries both. A `db_type` that matches nothing is silent: generate and read the output. *major*
 - A parameter is never named after a SQL keyword (`references` does not parse). *minor*
 
 ## Migrations
 
+- One stack owns the migrations. Where another app's tool owns them, sqlc's `schema:` points at its directory and Go writes none; goose takes over in one step, from a baseline of the live schema. *major*
 - goose SQL files, versions zero-padded (`00001_…`), because sqlc reads files in lexicographic order and `10_` sorts before `9_`. *major*
 - Forward-only in production: a mistake is a new migration, never an edit to an applied one. A change to a live table is expand, migrate data, contract, across releases, and each migration works with the previous release's code. *major*
 - Constraints are named in the migration (`CONSTRAINT orders_reference_key UNIQUE …`): the store maps them by that name. *major*
