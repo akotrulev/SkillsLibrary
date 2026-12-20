@@ -174,8 +174,8 @@ Depends on: F2
 Skill: /product:plan-feature F3 of docs/plans/004-workshop-booking-system.md — Booking cancellation
 
 Run the `product:plan-feature` skill for F3 of this system plan: load it with the Skill tool and follow
-it in SYSTEM mode. This task is an interview. Ask every round with AskUserQuestion and wait for the
-answers; never settle a question for the user, whatever a queue's note about making the call says.
+it in SYSTEM mode. This task is an interview: ask the calls that are the user's with AskUserQuestion
+and wait for the answers; take what common practice settles as defaults, listed in the spec for review.
 
 Members cancel their own bookings and staff cancel anyone's. In: cancellation, the refund rule, the
 notification. Out: waiting lists (deferred). Builds on §3's Member and Booking entities and the Auth0
@@ -193,7 +193,8 @@ out per its "Close-out — every feature" when the plan is written, or when the 
 - **Line 2 is `Skill:`, the command, the id, the path and the title**, and nothing else.
   `/product:plan-feature` reads the id and the path from it.
 - **Then the run paragraph, word for word**, with the feature's id in it. A queued session is told to
-  make the call itself rather than ask; this paragraph is what makes the interview the task.
+  make the call itself rather than ask; this paragraph is what makes the interview the task, and
+  `plan-feature`'s ask test is what keeps it to the calls that are the user's.
 - **Then the brief**, copied from the task block, not paraphrased.
 - **Then the reading line**, citing sections and decision ids, never the whole plan, and the close-out
   line.
@@ -339,7 +340,8 @@ the spreadsheet; it takes no payments.
 | J2 | Member or staff | Cancels a booking | The seat free for someone else | F3 |
 
 **The owner is asked:** who may do what, the booking rules, what members are told. **Feature sessions
-decide:** how it works inside, listed in each spec's engineering calls for review.
+decide:** what common practice settles and how it works inside, listed in each spec's defaults and
+engineering calls for review.
 
 ### Problem and why now
 The owner spends about five hours a week on the phone and on the spreadsheet, and twice this year a
@@ -519,8 +521,8 @@ Depends on: F1
 Skill: /product:plan-feature F2 of docs/plans/004-workshop-booking-system.md — Booking a seat
 
 Run the `product:plan-feature` skill for F2 of this system plan: load it with the Skill tool and follow
-it in SYSTEM mode. This task is an interview. Ask every round with AskUserQuestion and wait for the
-answers; never settle a question for the user, whatever a queue's note about making the call says.
+it in SYSTEM mode. This task is an interview: ask the calls that are the user's with AskUserQuestion
+and wait for the answers; take what common practice settles as defaults, listed in the spec for review.
 
 A member browses published future sessions and books one seat in a session with room; a full
 session says so. Staff see who is booked. In: the schedule, booking, my bookings. Out: cancelling
@@ -537,8 +539,8 @@ Depends on: F2
 Skill: /product:plan-feature F3 of docs/plans/004-workshop-booking-system.md — Booking cancellation
 
 Run the `product:plan-feature` skill for F3 of this system plan: load it with the Skill tool and follow
-it in SYSTEM mode. This task is an interview. Ask every round with AskUserQuestion and wait for the
-answers; never settle a question for the user, whatever a queue's note about making the call says.
+it in SYSTEM mode. This task is an interview: ask the calls that are the user's with AskUserQuestion
+and wait for the answers; take what common practice settles as defaults, listed in the spec for review.
 
 Members cancel their own bookings and staff cancel anyone's, and the seat is freed at once. In:
 cancellation, the late-cancellation rule, the member's notification. Out: waiting lists. Builds on

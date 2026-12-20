@@ -88,8 +88,9 @@ Ten subsections, in this order, none dropped; an empty one says why. Open questi
 |---|---|---|---|---|
 | J1 | <actor> | <what they do, in their words> | <what they see or have afterwards> | <F ids> |
 
-**The decision-maker is asked:** <the kinds of choice put to them>. **Feature sessions decide:** how it
-works inside, listed in each spec's engineering calls for review.
+**The decision-maker is asked:** <the kinds of choice put to them>. **Feature sessions decide:** what
+common practice settles and how it works inside, listed in each spec's defaults and engineering calls
+for review.
 
 ### Problem and why now
 <one paragraph: the problem in the business's terms, and what not doing it costs>

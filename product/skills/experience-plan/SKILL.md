@@ -9,7 +9,7 @@ user-invocable: false
 
 The design altitude for the user's side of one feature: **who uses it, what they are trying to get done, which screens carry each task, how those screens are reached, and what each screen needs from the API**, written so the `fe-<stack>` agent builds the pages without inventing the navigation, and so the `## API surface` is designed against real screens instead of guessed from tables. It states decisions; it draws no mockups and writes no components.
 
-`/product:plan-feature` reads this file in its step 8 when the feature adds or changes a screen or a journey, after the `## Data model` and before the `## API surface` (the screens' data needs are one of that section's inputs), and presents the result as one section of the spec. The user's approval of that section, then of the spec, is the gate; there is no other.
+`/product:plan-feature` reads this file in its step 8 when the feature adds or changes a screen or a journey, after the `## Data model` and before the `## API surface` (the screens' data needs are one of that section's inputs), and writes the result as one section of the spec. The user's approval of the spec is the gate; there is no other.
 
 **Discipline:** load [`design/ux-patterns`](../../../design/ux-patterns/SKILL.md) (`design:app-structure`) before writing: its task-inventory → IA method, shell decision table, page-type anatomy and responsiveness budget are the rules this section applies. This skill owns the *section and its place in the spec*; that skill owns the *UX rules*. Neither loads a `fe-*` stack skill.
 

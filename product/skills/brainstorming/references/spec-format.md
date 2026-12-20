@@ -33,6 +33,9 @@ The design rules step 8 presents against, then the file step 9 writes.
 ## Decisions from the interview
 - Who can cancel a booking → the member and staff; a member cancels a booking staff made for them → closes *ownership*, opens *staff audit trail*
 - Refund on late cancellation → none inside 24 h → closes *refund policy*
+## Defaults taken
+- A cancelled booking is kept, with who cancelled it and when — common practice; staff need the history
+- Cancelling asks for confirmation and names the session — common practice for a destructive action
 ## Engineering calls
 - The seat limit is a database constraint, not a check in code: two members taking the last seat at once cannot both succeed
 - Cancellation is a status on the booking, never a delete: staff can see who cancelled and when
@@ -42,5 +45,5 @@ The design rules step 8 presents against, then the file step 9 writes.
 - **`**System plan:**`** names the system plan and the feature id, in SYSTEM mode only.
 - **`## Acceptance criteria`** holds `AC1…ACn`, each one condition a tester can mark met or not met, in the user's words. The plan's `TD` and `Q` tasks cite them as `<spec path> AC<k>`; an id is never renumbered once the plan cites it.
 - **The design sections** (`## Data model`, `## Experience`, `## API surface`, `## Integrations`) appear only when step 8 read their skill; the example has no integration.
-- `## Decisions from the interview` holds one line per answer, in step 6's read-back order. `## Engineering calls` holds one line per call the session made itself (the call, then what it means for a person or why), in the order step 6 read them back; a call the user reopened moves to `## Decisions from the interview`. `## Prototype` holds the chosen variant and why, when a prototype was made; leave the heading out otherwise.
+- `## Decisions from the interview` holds one line per answer, in step 6's read-back order. `## Defaults taken` holds one line per default (the call, then the common practice it follows or why a wrong answer is cheap), a default taken over the question budget ending `(over budget)`. `## Engineering calls` holds one line per call the session made itself (the call, then what it means for a person or why), in the order step 6 read them back; a default or a call the user reopened moves to `## Decisions from the interview`. `## Prototype` holds the chosen variant and why, when a prototype was made; leave the heading out otherwise.
 - **A draft on hold** adds `**Status:** on hold — <the open question>` under the date line.

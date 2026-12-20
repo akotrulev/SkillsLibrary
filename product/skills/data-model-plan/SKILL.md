@@ -9,7 +9,7 @@ user-invocable: false
 
 The design altitude for one feature's stored data: **every table and column the feature adds or changes, every key, every index, and why each exists**, so the implementing agent writes the migration without inventing structure and a reviewer sees the feature's data in one read. Engine-specific DDL, index internals, partitioning and row-level-security mechanics are `data-architect`'s; this section states the *requirement* they satisfy.
 
-`/product:plan-feature` reads this file in its step 8 when the feature adds or changes stored data, and presents the result as one section of the spec. The user's approval of that section, then of the spec, is the gate; there is no other.
+`/product:plan-feature` reads this file in its step 8 when the feature adds or changes stored data, and writes the result as one section of the spec. The user's approval of the spec is the gate; there is no other.
 
 ## Input
 

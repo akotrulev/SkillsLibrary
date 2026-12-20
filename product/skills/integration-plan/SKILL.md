@@ -14,7 +14,7 @@ Two failure modes this section exists to prevent:
 1. **The blocking unknown discovered late:** an API key that needs a procurement request, a sandbox that takes two weeks to provision, a partner contract not yet signed. Cheap to surface at design time, expensive at task time.
 2. **The undefined failure mode:** nobody decided what the system does when the provider is down, so it does whatever the HTTP client's default happens to be.
 
-`/product:plan-feature` reads this file in its step 8 when the feature depends on a service outside the system, after the `## API surface`, and presents the result as one section of the spec. The user's approval of that section, then of the spec, is the gate; there is no other.
+`/product:plan-feature` reads this file in its step 8 when the feature depends on a service outside the system, after the `## API surface`, and writes the result as one section of the spec. The user's approval of the spec is the gate; there is no other.
 
 ## Input
 

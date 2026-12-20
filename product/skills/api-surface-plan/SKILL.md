@@ -11,7 +11,7 @@ What a Swagger document would say about one feature, written at design time in a
 
 The section has two audiences and both matter: the `be-<stack>` agent that implements it, and the `qa-api-<stack>` agent that writes contract tests against it. The validation catalog is, on purpose, a ready-made negative-test matrix.
 
-`/product:plan-feature` reads this file in its step 8 when the feature adds or changes an endpoint, after the `## Data model`, and presents the result as one section of the spec. The user's approval of that section, then of the spec, is the gate; there is no other.
+`/product:plan-feature` reads this file in its step 8 when the feature adds or changes an endpoint, after the `## Data model`, and writes the result as one section of the spec. The user's approval of the spec is the gate; there is no other.
 
 ## Input
 
