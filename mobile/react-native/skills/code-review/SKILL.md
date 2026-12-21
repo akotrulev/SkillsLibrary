@@ -1,12 +1,12 @@
 ---
 name: conventions-review
-description: Use when reviewing a React Native/Expo diff against plugin conventions, plus a simulator screenshot pass. Triggers "review this PR". Not for a whole-repo audit (standards-audit).
+description: Use when reviewing a React Native/Expo diff against plugin conventions. Triggers "review this PR". Not for a whole-repo audit (standards-audit).
 disable-model-invocation: true
 ---
 
 # React Native / Expo — Reviewer
 
-A **hostile review of one diff** against the mobile-react-native rule files, then a **screenshot pass** on the running app. Findings go in the standard severity table; the review **does not rewrite**: it points, and the `mobile-react-native` agent (or the author) fixes. A whole-repo sweep with a saved report is [`standards-audit`](../standards-audit/SKILL.md).
+A **hostile review of one diff** against the mobile-react-native rule files. It reads code: it does not build, launch or screenshot the app. Findings go in the standard severity table; the review **does not rewrite**: it points, and the `mobile-react-native` agent (or the author) fixes. A whole-repo sweep with a saved report is [`standards-audit`](../standards-audit/SKILL.md).
 
 ## The checklist is the rule files
 
@@ -34,26 +34,13 @@ A manual `useMemo` / `useCallback` is a finding only when the React Compiler is 
 
 1. **The diff** (files or `git diff` range) and the screens it touches
 2. **Lane facts** above, from `package.json` and `app.json`
-3. **Whether a simulator / emulator is available** for the screenshot pass
 
 ## Procedure
 
 1. Read the rule files that apply (above), then each changed file end to end.
 2. Walk the blockers first: text outside `<Text>`, secrets and token storage, hand edits to generated native folders, cleartext traffic, concatenated SQL. Then the rest in rule-file order.
 3. Per finding: file and line, the rule broken, a one-sentence fix. The severity is the tag on the rule, never a new judgment. One row per defect family with a count, not per site.
-4. Run the screenshot pass (below) if a device is available; otherwise say it was not run.
-5. Do not rewrite. Hand off to the agent or the owning skill.
-
-## The screenshot pass (Step 5)
-
-Only when a simulator or emulator is available and the app builds; otherwise report "screenshot pass not run" and why.
-
-```bash
-xcrun simctl io booted screenshot ios-<screen>.png
-adb exec-out screencap -p > android-<screen>.png
-```
-
-`Read` each image. Capture the changed screens in **light and dark**, with **large text** (system font scale) and in each of loading, loaded, failed and empty where the diff changes them. Check against the diff, not against taste: safe-area clipping under the notch / home indicator, text truncation at large scale, contrast, touch-target size, the error banner position, platform-native controls (no iOS look on Android, no web look anywhere). Cite the `design/ux-review` heuristic and the corpus row (`design/ui-ux-pro-max --stack react-native`) behind each visual finding. Save images only under a scratch folder inside the worktree and delete them before committing.
+4. Do not rewrite. Hand off to the agent or the owning skill.
 
 ## Output format
 
@@ -64,4 +51,4 @@ adb exec-out screencap -p > android-<screen>.png
 | major    | src/features/orders/api.ts:14 | `fetch(url)` without a timeout budget | `AbortSignal.timeout(10_000)` per `networking` |
 ```
 
-Close with the lane line (`SDK 57 · Expo Router · Compiler on · CNG`), the screenshot-pass status, the finding counts by severity, and one line: `Rules: project .claude/rules/mobile-react-native/ | plugin copy (not installed)`.
+Close with the lane line (`SDK 57 · Expo Router · Compiler on · CNG`), the finding counts by severity, and one line: `Rules: project .claude/rules/mobile-react-native/ | plugin copy (not installed)`.

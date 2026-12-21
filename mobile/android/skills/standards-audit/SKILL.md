@@ -27,7 +27,7 @@ Report path: `docs/audits/<NNN>-mobile-android-conformance-r<N>.md`.
 
 | Job | Owner |
 |---|---|
-| Review one diff, inline table, no artifact, screenshot pass | [`code-review`](../code-review/SKILL.md) — this skill reuses its rows at repo scale |
+| Review one diff, inline table, no artifact | [`code-review`](../code-review/SKILL.md) — this skill reuses its rows at repo scale |
 | Code vs a written spec / stories | `engineering:audit-spec` (or the `code-auditor` agent) |
 | How one feature works, where it is defective | `engineering:audit-feature` |
 | Proof of pinning, on-disk data, resilience controls on a built APK / AAB | **peer** `qa-security` (`mobile-app-scan`, `mobile-runtime-testing`) — a row a static read cannot prove is reported **unverified**, never passed |

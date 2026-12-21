@@ -91,7 +91,7 @@ Each is legitimate for *some* briefs, but they are defaults rather than choices,
 
 **Spend your boldness in one place.** (Marketing lane; in the application lane the boldness budget is the one accent and the signature detail.) Let the signature element be the one memorable thing; keep everything around it quiet and disciplined, and cut any decoration that doesn't serve the brief. Build to a quality floor without announcing it: responsive down to mobile, visible keyboard focus, reduced motion respected.
 
-**Critique your own work as you build** — take screenshots if the environment supports it; a picture is worth 1000 tokens. Human creators have memory and always try something new — if there's a space to jot notes about what you've tried, it helps future passes. (This restraint check is exactly the visual self-critique every stack agent runs in its Review step.)
+**Critique your own work as you build**, from the code and the plan it was built from. Human creators have memory and always try something new — if there's a space to jot notes about what you've tried, it helps future passes. (This restraint check is the one every stack agent runs in its Review step. A stack agent does not launch the app or take screenshots for it; a review of the running screen is `design-auditor`'s.)
 
 ## Writing in design
 

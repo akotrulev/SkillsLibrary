@@ -11,7 +11,9 @@ description: Use when about to claim work is done, fixed or passing, or before c
 
 `quality-constraints` is the during-work counterpart to this end-of-work evidence check.
 
-**Inside a plan task, the prompt block's `Gate:` line decides what you run:** a `Gate: own tests` task runs exactly the commands its block names — its own tests, the acceptance tests it must turn green, the tests the landed tasks above it wrote and the coverage floor over the files they touched — reports those results, and leaves them green; it runs no unfiltered suite. A task with nothing runnable, such as a docs-only task, says so on its `Gate: none` line and claims nothing passes.
+**Inside a plan task, the prompt block's `Gate:` line decides what you run:** a `Gate: own tests` task runs exactly the commands its block names — a scoped build, the tests it wrote itself and the static checks over its files — reports those results, and leaves them green; it runs no other task's tests, no acceptance tests, no coverage measurement and no unfiltered suite, which are the gate task's. A task with nothing runnable, such as a docs-only task, says so on its `Gate: none` line and claims nothing passes.
+
+**The evidence is a command's output, never a look.** Do not launch the app, drive a browser, simulator or emulator, call an endpoint by hand, start a dry run or read back a screenshot to see that your work behaves, and do not walk the requirements as a checklist. The tests are the check. What no test covers is reported as **unverified**, in those words, and never as passing.
 
 ## When to use
 
@@ -72,7 +74,7 @@ Next permitted step: <one step>
 | Bug fixed | Test original symptom: passes | Code changed, assumed fixed |
 | Regression test works | Red-green cycle verified | Test passes once |
 | Agent completed | VCS diff shows changes | Agent reports "success" |
-| Requirements met | Line-by-line checklist | Tests passing |
+| Requirements met | The tests bound to each requirement pass; one with no test is reported as unverified | The diff re-read, "looks complete" |
 | Works on the target environment | Acceptance checks run there, on this build: `Target acceptance: VERIFIED` | Local pass, deploy succeeded, health check `200` |
 
 Hedged wording ("should", "probably", "seems to"), satisfaction before a run ("Done!"), and a partial check standing in for the full one are the usual signs a claim has run ahead of its evidence. A linter pass does not prove compilation, and an agent's success report does not prove the diff.
@@ -99,8 +101,8 @@ Hedged wording ("should", "probably", "seems to"), satisfaction before a run ("D
 
 **Requirements:**
 ```
-✅ Re-read plan → Create checklist → Verify each → Report gaps or completion
-❌ "Tests pass, step complete"
+✅ [Run the tests bound to the requirements] [Name each requirement with no test as unverified]
+❌ "I opened the app and it works" / "Looks complete"
 ```
 
 **Agent delegation:**

@@ -133,7 +133,7 @@ Native AOT is a decision, not a default: it removes JIT start-up cost and reduce
 
 ## Telemetry
 
-A startup span (`app.start`) from process start to first content, with `cold` / `warm`; a metric `app.start.duration` histogram; a metric for list load time per screen. Names only, never data. The span and the histogram are what the plan's telemetry smoke looks for (`desktop-shared:observability`).
+A startup span (`app.start`) from process start to first content, with `cold` / `warm`; a metric `app.start.duration` histogram; a metric for list load time per screen. Names only, never data. A test that asserts the span and the histogram is what proves them (`desktop-shared:observability`).
 
 ## Rules
 

@@ -175,6 +175,8 @@ Beyond the rule files, this skill's own rules:
 
 ## Validation
 
+Assert these in component tests (RTL `userEvent`: `tab`, `keyboard`, `click`), never by driving a browser. What RTL cannot observe, such as what a screen reader announces, is reported as unverified and handed to qa `accessibility-testing`.
+
 - **Keyboard-only pass** on every key flow: reach and operate everything with `Tab`/`Shift+Tab`/`Enter`/`Space`/arrows/`Esc`; focus is always visible; no trap outside an intentional modal.
 - **Navigate between routes** with a screen reader (or focus-visible eye test): focus lands on the new page's `<main>`/`<h1>` and the page is announced.
 - **Open/close a dialog**: focus enters it, Tab wraps inside, `Esc` closes, focus returns to the trigger.

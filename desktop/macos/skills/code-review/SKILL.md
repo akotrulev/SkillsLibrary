@@ -1,12 +1,12 @@
 ---
 name: conventions-review
-description: Use when reviewing a Swift, SwiftUI or AppKit Mac diff against plugin conventions, plus a window screenshot pass. Triggers "review this PR". Not for a whole-repo audit (standards-audit).
+description: Use when reviewing a Swift, SwiftUI or AppKit Mac diff against plugin conventions. Triggers "review this PR". Not for a whole-repo audit (standards-audit).
 disable-model-invocation: true
 ---
 
 # macOS — Code Review
 
-A **hostile review of one diff** against the desktop-macos rule files, then a **screenshot pass** on the running app. Findings go in the standard severity table; the review **does not rewrite**: it points, and the `desktop-macos` agent (or the author) fixes. A whole-repo sweep with a saved report is [`standards-audit`](../standards-audit/SKILL.md).
+A **hostile review of one diff** against the desktop-macos rule files. It reads code: it does not build, launch or screenshot the app. Findings go in the standard severity table; the review **does not rewrite**: it points, and the `desktop-macos` agent (or the author) fixes. A whole-repo sweep with a saved report is [`standards-audit`](../standards-audit/SKILL.md).
 
 ## The checklist is the rule files
 
@@ -36,7 +36,6 @@ Detect before flagging: Xcode and Swift (`xcodebuild -version`, `swift-tools-ver
 
 1. **The diff** (files or `git diff` range) and the windows and commands it touches
 2. **Lane facts** above, from the project and the module's settings
-3. **Whether the app can be built and launched** for the screenshot pass
 
 ## Procedure
 
@@ -44,18 +43,7 @@ Detect before flagging: Xcode and Swift (`xcodebuild -version`, `swift-tools-ver
 2. **Walk the rules in this order**: safety and concurrency (`swift.md`), secrets, entitlements and sandbox, unvalidated URL, XPC or pasteboard input, persistence migrations, then the rest. Most blockers live there.
 3. **Read the code at every hit.** A grep hit is a lead, not a finding. Load the owning feature skill when a rule's application is ambiguous.
 4. **Per finding**: file and line, the rule broken, a one-sentence fix. The severity is the tag on the rule, never a new judgment. One row per defect family with a count, not per site.
-5. **Run the screenshot pass** (below) if the app builds and launches; otherwise say it was not run.
-6. **Do not rewrite.** Hand off (below).
-
-## The screenshot pass (Step 5)
-
-Only when the app builds and launches; otherwise report "screenshot pass not run" and why.
-
-```bash
-screencapture -l <windowid> mac-<window>.png
-```
-
-`-l` takes a CGWindowID, not an AppleScript window id: read it from `CGWindowListCopyWindowInfo` (`kCGWindowNumber`, filtered by `kCGWindowOwnerName`) in a short Swift script kept in the scratch folder, or use a window-listing tool the project already has. Screen Recording permission must be granted to the terminal; without it the capture is blank, which is "screenshot pass not run", not a pass. `Read` each image. Capture the changed windows in **light and dark**, at the **smallest supported window size** and a large one, with **Increase Contrast** and **Reduce Transparency** on where the diff touches surfaces, in each of loading, loaded, failed and empty where the diff changes them. Check against the diff, not against taste: the toolbar and sidebar left to Liquid Glass (no custom bar backgrounds), text truncation at small sizes and with longer translations, contrast, control sizes and density, the inline error banner position inside the window content, menu-bar commands present and disabled rather than hidden, platform-native controls (no web or iOS look). Cite the `design/ux-review` heuristic and the corpus row (`design/ui-ux-pro-max --stack swiftui`) behind each visual finding. Save images only under a scratch folder inside the worktree and delete them before committing.
+5. **Do not rewrite.** Hand off (below).
 
 ## Output format
 
@@ -66,4 +54,4 @@ screencapture -l <windowid> mac-<window>.png
 | major    | Sources/Library/LibraryCommands.swift:18 | `if model.hasSelection { Button("Archive") … }` hides the command | `.disabled(!model.hasSelection)` per `menus-and-commands` |
 ```
 
-Close with the lane line (`Xcode 27 · Swift 6 mode · macOS 15 · SwiftUI · SPM · Developer ID`), the screenshot-pass status, the finding counts by severity, and one line: `Rules: project .claude/rules/desktop-macos/ | plugin copy (not installed)`.
+Close with the lane line (`Xcode 27 · Swift 6 mode · macOS 15 · SwiftUI · SPM · Developer ID`), the finding counts by severity, and one line: `Rules: project .claude/rules/desktop-macos/ | plugin copy (not installed)`.

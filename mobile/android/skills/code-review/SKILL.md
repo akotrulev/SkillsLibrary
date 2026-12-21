@@ -1,12 +1,12 @@
 ---
 name: conventions-review
-description: Use when reviewing a Kotlin, Jetpack Compose or Views diff against plugin conventions, plus an emulator screenshot pass. Triggers "review this PR". Not for a whole-repo audit (standards-audit).
+description: Use when reviewing a Kotlin, Jetpack Compose or Views diff against plugin conventions. Triggers "review this PR". Not for a whole-repo audit (standards-audit).
 disable-model-invocation: true
 ---
 
 # Android — Code Review
 
-A **hostile review of one diff** against the mobile-android rule files, then a **screenshot pass** on the running app. Findings go in the standard severity table; the review **does not rewrite** — it points, and the `mobile-android` agent (or the author) fixes. A whole-repo sweep with a saved report is [`standards-audit`](../standards-audit/SKILL.md).
+A **hostile review of one diff** against the mobile-android rule files. It reads code: it does not build, launch or screenshot the app. Findings go in the standard severity table; the review **does not rewrite** — it points, and the `mobile-android` agent (or the author) fixes. A whole-repo sweep with a saved report is [`standards-audit`](../standards-audit/SKILL.md).
 
 ## The checklist is the rule files
 
@@ -36,7 +36,6 @@ An API above the detected Kotlin, compileSdk or BOM is a finding, and so is a ve
 
 1. **The diff** (files or `git diff` range) and the screens it touches
 2. **Lane facts** above, from the project's catalog and build files
-3. **Whether an emulator is available** for the screenshot pass
 
 ## Procedure
 
@@ -44,18 +43,7 @@ An API above the detected Kotlin, compileSdk or BOM is a finding, and so is a ve
 2. Walk the blocker rules first: `!!`, the main thread, `GlobalScope`, secrets and logging, link and push validation, `PendingIntent`, exported components and cleartext, Room migrations. Then the rest.
 3. For a mechanical lead over the changed files, the audit's [`conformance-checklist.md`](../standards-audit/references/conformance-checklist.md) has a *Find it with* recipe per row. A grep hit is a lead, not a finding: read the code at every hit.
 4. Per finding: file and line, the rule broken, a one-sentence fix. The severity is the tag on the rule, never a new judgment. One row per defect family with a count, not per site.
-5. Run the screenshot pass (below) if an emulator is available; otherwise say it was not run.
-6. Do not rewrite. Hand off to the `mobile-android` agent or the owning skill.
-
-## The screenshot pass (Step 5)
-
-Only when an emulator is available and the app builds; otherwise report "screenshot pass not run" and why.
-
-```bash
-adb exec-out screencap -p > android-<screen>.png
-```
-
-`Read` each image. Capture the changed screens in **light and dark**, at **a large font scale** (`adb shell settings put system font_scale 2.0`) and at a **tablet / foldable size** where the app supports one, in each of loading, loaded, failed and empty where the diff changes them. Check against the diff, not against taste: edge-to-edge insets under the status and navigation bars, text truncation at large sizes, contrast, touch-target size, the error banner position, Material 3 components rather than a web or iOS look. Cite the `design/ux-review` heuristic and the corpus row (`design/ui-ux-pro-max --stack jetpack-compose`) behind each visual finding. Save images only under a scratch folder inside the worktree and delete them before committing.
+5. Do not rewrite. Hand off to the `mobile-android` agent or the owning skill.
 
 ## Output format
 
@@ -66,4 +54,4 @@ adb exec-out screencap -p > android-<screen>.png
 | major    | app/src/main/kotlin/orders/OrdersClient.kt:18 | `OkHttpClient()` with no timeout budget | Per-endpoint-class timeouts per `networking` |
 ```
 
-Close with the lane line (`Kotlin 2.4 · AGP 9.4 · compile 37 / target 36 / min 24 · Compose · Hilt`), the screenshot-pass status, the finding counts by severity, and one line: `Rules: project .claude/rules/mobile-android/ | plugin copy (not installed)`.
+Close with the lane line (`Kotlin 2.4 · AGP 9.4 · compile 37 / target 36 / min 24 · Compose · Hilt`), the finding counts by severity, and one line: `Rules: project .claude/rules/mobile-android/ | plugin copy (not installed)`.

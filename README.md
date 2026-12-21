@@ -448,9 +448,9 @@ One chain. Every step reads what the step above wrote and names the step below i
 3    TD   qa-test-planner                   → docs/test-plans/<NNN>-<feature>-test-plan.md, one per feature:
                                               versions · what is tested · harness · scenarios TP-### citing AC<k> · Ready · Done
 4    TD   qa-test-case-designer             → docs/test-cases/<NNN>-<feature>.md, one suite per feature: TC-… citing <spec> AC<k>, TP-###
-5    Q    qa-api / qa-ui / qa-mobile        → acceptance tests tagged SPEC<NNN>-AC<k>, red on the stubs, automating the TP rows bound to them
-6    B F  be-* / fe-* / mobile-*            → the code; each task turns its Q tests green
-7    gate (the last code task)              → the whole set green; the test plan's Definition of Done checked
+5    Q    qa-api / qa-ui / qa-mobile        → acceptance tests tagged SPEC<NNN>-AC<k>, written from the contract, built and listed, automating the TP rows bound to them
+6    B F  be-* / fe-* / mobile-*            → the code, beside 3 to 5 and never waiting for them; each task runs the tests it wrote
+7    gate (the last code task)              → the acceptance tests' first run, the whole set green, the coverage floor; the test plan's Definition of Done checked
 8    DOC  documenter | feature-documenter → the documentation updated from the code that landed, the delivery note `docs/deliveries/<NNN>-<plan-slug>.md`; the plan filed
 Without an implementation plan, 3 and 4 run on their own: /qa-<stack>:test-plan <spec>, then /qa-<stack>:test-cases <spec or test plan>.
 ```
@@ -464,7 +464,7 @@ Without an implementation plan, 3 and 4 run on their own: /qa-<stack>:test-plan 
 
 ## How a feature is built
 
-Test-first is the default for any plan that delivers an API surface or a journey.
+Contract first, then the tests and the code beside each other, is the default for any plan that delivers an API surface or a journey. No task checks its work by hand: the tests are the check.
 
 | # | Step | Who | Produces | Tests |
 |---|---|---|---|---|
@@ -472,13 +472,13 @@ Test-first is the default for any plan that delivers an API surface or a journey
 | 2 | Design the feature | `/product:plan-feature` | the spec: `## Acceptance criteria` as met-or-not bullets, `## Data model`, `## Experience`, `## API surface`, `## Integrations`; then the implementation plan | — |
 | 3 | Contract tasks `C` | `be-*`, `fe-*`, `observability-engineer-*` | schema, module folders, every endpoint answering `501 not-implemented`, telemetry base | nothing to run |
 | 4 | Test-design tasks `TD` | `qa-test-planner`, then `qa-test-case-designer` | the feature's test plan (versions, scope, harness, scenarios, Definition of Ready and Done), then its test-case suite, keyed to the spec's acceptance criteria | documents; nothing to run |
-| 5 | Acceptance tasks `Q` | `qa-api-*`, then `qa-ui-*` / `qa-mobile-*` | API and journey tests from the contract | **red** on `not-implemented` |
-| 6 | Implementation `B`, `F` | `be-*`, then `fe-*` / `mobile-*` | the logic, unit-tested to the 80% branch floor, instrumented | acceptance tests turn **green**, read-only |
-| 7 | The gate | the last code task | build, whole suite, lint, coverage, telemetry smoke, each test plan's Definition of Done | all green |
+| 5 | Acceptance tasks `Q`, beside 6 | `qa-api-*`, `qa-ui-*` / `qa-mobile-*` | API and journey tests from the contract | built and listed, not run |
+| 6 | Implementation `B`, `F`, beside 4 and 5 | `be-*`, `fe-*` / `mobile-*`, each bound to the contract | the logic, unit-tested branch by branch, instrumented | the tests each task wrote; the acceptance tests are read-only and not run here |
+| 7 | The gate | the last code task | the acceptance tests' first run, build, whole suite, lint, the 80% branch floor, each test plan's Definition of Done | all green |
 | 8 | Documentation `DOC1` | `documenter` / `feature-documenter` | the documentation updated from the code that landed, the delivery note `docs/deliveries/<NNN>-<plan-slug>.md`; the plan filed | doc lint |
 
-- **The tests come from a different agent, from the contract, before the code exists.**
-- **The implementer cannot change them** — passing a test by editing it is how test-first fails with LLMs.
+- **The tests come from a different agent, from the contract, never from the code.**
+- **The implementer cannot change them** — passing a test by editing it is how acceptance tests fail with LLMs.
 
 One repo per product: `contracts/` (OpenAPI/AsyncAPI) · `services/<name>/{src/Modules,tests}` · `web/` · `mobile/` · `e2e/` · `deploy/local/` (Grafana stack) · `docs/plans/`.
 

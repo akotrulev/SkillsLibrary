@@ -37,7 +37,8 @@ states its own plan rules, those win, and where this skill and the rule file dis
 2. **The narrative comes first; the tasks come last.** A task block is only readable against the
    context above it, so `## 1. What already exists, and what is missing` and the sections that decide
    the work are written *before* any task is.
-3. **Every task gates its own work and the work landed above it** (plan-format §5).
+3. **Every task gates its own work; the gate task gates the plan** (plan-format §5): a task runs the
+   tests it wrote, the gate task runs everything together, and no task checks anything by hand.
 
 **The unit of work is a task.** A plan is one flat, ordered list of them, ids prefixed by the family of
 work (`B1`, `B2`, then `P1`), never a "slice", "phase" or "stage" nor grouped into one. A task's
@@ -109,9 +110,13 @@ them — the sequence itself carries the ordering, and the third task is "the th
   (`B1 (same solution)`). Position orders nothing once each prompt carries its `Depends on:` line
   (Step 6): a task that leaves out an overlapping predecessor runs beside it, in the same working tree.
   Tasks with disjoint files and different trees are the ones that run in parallel.
-- **Test-first order, `TD` tasks and the two closing tasks** are in plan-format §4 (order, `TD`) and §5
-  (the gate task, `DOC1`), and in `rules/plans.md`: the contract and stubs first, then the `Q`
-  acceptance tests, then the implementation tasks.
+- **The order of a plan with acceptance tests, `TD` tasks and the two closing tasks** are in
+  plan-format §4 (order, `TD`) and §5 (the gate task, `DOC1`), and in `rules/plans.md`: the contract
+  and stubs first, then the test tasks (`TD`, `Q`) and the implementation tasks beside each other.
+- **Code never waits for tests, and a client never waits for its server.** An implementation task's
+  `**Depends on:**` holds the contract task and the tasks it overlaps, nothing else: no `TD` or `Q`
+  task, and no `be` task on an `fe`, `mobile` or `desktop` task that binds to the contract. Cut the
+  tasks so the lines stay apart: the acceptance-test project builds without the service's tree.
 - **Prerequisites a human must do come first**, as their own tasks with `Agent: human` and an
   `**Owner:**` line (an account, an API key, a run only they can start).
 - **Fill the session, then stop.** Merge consecutive same-stack work into one task until it would
@@ -180,8 +185,8 @@ an input to how the task is written.
 | A registration, config key, or migration entry | 0.5k |
 
 **Per task, once:** the output it reads back, **10k** for any code task (its commit and diff, plus its
-own gate's output; ~8k more when it needs a production build and e2e), or **12k plus 2k per earlier
-task** for the last task (the whole set, the coverage floor included, and the fix loop it triggers);
+own gate's output), or **15k plus 3k per earlier code task** for the gate task (the first run of the
+acceptance tests, the whole set, the coverage floor and the fix loop they trigger);
 then **× 1.2** on the sum for conversation and tool churn.
 
 `Budget = (floor + skills + sections + orientation + files + read-back) × 1.2`
@@ -201,7 +206,7 @@ from a 95k of one large one:
 Re-derive it when the task's files, skills or cited sections change.
 
 > **The budget is a guide, never a gate.** Three rules outrank it, always: one deliverable; one stack
-> and one agent; every task gates its own work and the work landed above it. A task that overshoots with
+> and one agent; every task gates its own work. A task that overshoots with
 > all three satisfied is a large task correctly authored — it is labelled, not filed as a defect. Never
 > split something coherent to hit a number, and never pad a task to fill one.
 
@@ -216,8 +221,11 @@ in §5, the close-out in §7, and the standards in `rules/plans.md`. Four things
   block's `**Depends on:**` reduced to ids, overlap edges included, no prose. The last runnable task
   waits for every task that nothing else waits for, and the preamble's one line says what runs together.
 - **Every task that writes code or tests carries `**Gate: own tests**`** with the commands named,
-  filtered by file or class (plan-format §5); each task's bullets name the branches its tests must
+  filtered by file or class (plan-format §5): the tests the task wrote and the static checks, or for
+  a `Q` task the build and the list of its tests. Each task's bullets name the branches its tests must
   reach, as `OrderServiceTests` does in the format reference's deliverable table.
+- **No bullet and no prompt asks for a check by hand** (plan-format §5): no launching the app, no
+  call to an endpoint, no dry run, no screenshot. What needs proving gets a test in the bullets.
 - **A prompt you cannot write yet is not guessed.** Where a block depends on what an earlier task
   lands, write `**Blocked on <id>**` as plan-format §6 gives it, and put "write B4's prompt block" in
   the blocking task's bullets **and** in its own prompt's closing duty.
@@ -238,8 +246,9 @@ criteria. Fix what you find inline; a spec requirement with no task gets a task.
 4. **Type consistency.** Types, signatures and property names in later tasks match what earlier tasks
    define: `clearLayers()` in B3 and `clearFullLayers()` in B7 is a bug.
 5. **Order.** At each task, everything it needs comes from a task above it, and every `Depends on` points
-   backwards. The contract, the schema and the stubs come before any `Q` task, and every acceptance
-   test precedes the tasks that turn it green.
+   backwards. The contract, the schema and the stubs come before any `Q` or implementation task; no
+   implementation task depends on a `TD` or `Q` task, and no client task on its server task, unless
+   the two share a file or a build tree.
 6. **Parallel order.** Every block opens with a `Depends on:` line of ids only, equal to its task
    block's; tasks whose `Files` overlap, or that build one tree, are ordered by an edge; the
    `Runs beside` column lists only pairs with disjoint files and different trees.
@@ -248,7 +257,8 @@ criteria. Fix what you find inline; a spec requirement with no task gets a task.
 9. **Agent.** Every task names one exact catalog agent that matches its stack.
 10. **Budget.** Every estimate over ~150k names its split point or says why the task is one thing; every
     one under ~80k was checked against the next same-stack task.
-11. **Gate.** Every code task's gate and the last runnable task meet plan-format §5 and `rules/plans.md`.
+11. **Gate.** Every code task's gate and the last runnable task meet plan-format §5 and `rules/plans.md`;
+    no gate, bullet or prompt holds a check by hand.
 12. **Documentation.** The plan ends with `DOC1`, or its header says `Documentation task: none — <why>`
     (plan-format §5).
 13. **Filing.** The filing duty is on the documentation task, and the plan's number came from the

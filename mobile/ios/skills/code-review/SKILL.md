@@ -1,12 +1,12 @@
 ---
 name: conventions-review
-description: Use when reviewing a Swift, SwiftUI or UIKit diff against plugin conventions, plus a simulator screenshot pass. Triggers "review this PR". Not for a whole-repo audit (standards-audit).
+description: Use when reviewing a Swift, SwiftUI or UIKit diff against plugin conventions. Triggers "review this PR". Not for a whole-repo audit (standards-audit).
 disable-model-invocation: true
 ---
 
 # iOS — Code Review
 
-A **hostile review of one diff** against the mobile-ios rule files, then a **screenshot pass** on the running app. Findings go in the standard severity table; the review **does not rewrite** — it points, and the `mobile-ios` agent (or the author) fixes. A whole-repo sweep with a saved report is [`standards-audit`](../standards-audit/SKILL.md).
+A **hostile review of one diff** against the mobile-ios rule files. It reads code: it does not build, launch or screenshot the app. Findings go in the standard severity table; the review **does not rewrite** — it points, and the `mobile-ios` agent (or the author) fixes. A whole-repo sweep with a saved report is [`standards-audit`](../standards-audit/SKILL.md).
 
 ## The checklist is the rule files
 
@@ -35,7 +35,6 @@ Detect before flagging: Xcode and Swift (`xcodebuild -version`, `swift-tools-ver
 
 1. **The diff** (files or `git diff` range) and the screens it touches
 2. **Lane facts** above, from the project and the module's settings
-3. **Whether a simulator is available** for the screenshot pass
 
 ## Procedure
 
@@ -43,18 +42,7 @@ Detect before flagging: Xcode and Swift (`xcodebuild -version`, `swift-tools-ver
 2. **Walk the rules in this order**: safety and concurrency (`swift.md`), secrets, TLS and link validation, persistence migrations, then the rest. Most blockers live there.
 3. **Read the code at every hit.** A grep hit is a lead, not a finding. Load the owning feature skill when a rule's application is ambiguous.
 4. **Per finding**: file and line, the rule broken, a one-sentence fix. The severity is the tag on the rule, never a new judgment. One row per defect family with a count, not per site.
-5. **Run the screenshot pass** (below) if a simulator is available; otherwise say it was not run.
-6. **Do not rewrite.** Hand off (below).
-
-## The screenshot pass (Step 5)
-
-Only when a simulator is available and the app builds; otherwise report "screenshot pass not run" and why.
-
-```bash
-xcrun simctl io booted screenshot ios-<screen>.png
-```
-
-`Read` each image. Capture the changed screens in **light and dark**, at **an accessibility text size** (Settings → Larger Text, or `xcrun simctl ui booted content_size accessibility-extra-extra-large`) and on iPad where the target is universal, in each of loading, loaded, failed and empty where the diff changes them. Check against the diff, not against taste: safe-area clipping under the Dynamic Island and home indicator, text truncation at large sizes, contrast, touch-target size, the error banner position, system chrome left to Liquid Glass (no custom bar backgrounds), platform-native controls (no Material or web look). Cite the `design/ux-review` heuristic and the corpus row (`design/ui-ux-pro-max --stack swiftui`) behind each visual finding. Save images only under a scratch folder inside the worktree and delete them before committing.
+5. **Do not rewrite.** Hand off (below).
 
 ## Output format
 
@@ -65,4 +53,4 @@ xcrun simctl io booted screenshot ios-<screen>.png
 | major    | Sources/Orders/OrdersClient.swift:18 | `URLSession.shared` with no timeout budget | Per-endpoint-class timeouts per `networking` |
 ```
 
-Close with the lane line (`Xcode 27 · Swift 6 mode · iOS 17 · SwiftUI · SPM`), the screenshot-pass status, the finding counts by severity, and one line: `Rules: project .claude/rules/mobile-ios/ | plugin copy (not installed)`.
+Close with the lane line (`Xcode 27 · Swift 6 mode · iOS 17 · SwiftUI · SPM`), the finding counts by severity, and one line: `Rules: project .claude/rules/mobile-ios/ | plugin copy (not installed)`.

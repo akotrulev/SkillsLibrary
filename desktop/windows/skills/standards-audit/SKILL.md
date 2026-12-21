@@ -27,7 +27,7 @@ Report path: `docs/audits/<NNN>-desktop-windows-conformance-r<N>.md`.
 
 | Job | Owner |
 |---|---|
-| Review one diff, inline table, no artifact, screenshot pass | [`code-review`](../code-review/SKILL.md): this skill reuses its rows at repo scale |
+| Review one diff, inline table, no artifact | [`code-review`](../code-review/SKILL.md): this skill reuses its rows at repo scale |
 | Code vs a written spec / stories | `engineering:audit-spec` (or the `code-auditor` agent) |
 | How one feature works, where it is defective | `engineering:audit-feature` |
 | Proof of package capabilities, signing, SmartScreen behaviour, on-disk data, IPC abuse on a built app | **peer** `qa-security`: a row a static read cannot prove is reported **unverified**, never passed |

@@ -1,12 +1,12 @@
 ---
 name: conventions-review
-description: Use when reviewing a C#, XAML or C++/WinRT Windows app diff against plugin conventions, plus a window screenshot pass. Triggers "review this PR". Not for a whole-repo audit (standards-audit).
+description: Use when reviewing a C#, XAML or C++/WinRT Windows app diff against plugin conventions. Triggers "review this PR". Not for a whole-repo audit (standards-audit).
 disable-model-invocation: true
 ---
 
 # Windows — Code Review
 
-A **hostile review of one diff** against the desktop-windows rule files, then a **screenshot pass** on the running app. Findings go in the standard severity table; the review **does not rewrite**: it points, and the `desktop-windows` agent (or the author) fixes. A whole-repo sweep with a saved report is [`standards-audit`](../standards-audit/SKILL.md).
+A **hostile review of one diff** against the desktop-windows rule files. It reads code: it does not build, launch or screenshot the app. Findings go in the standard severity table; the review **does not rewrite**: it points, and the `desktop-windows` agent (or the author) fixes. A whole-repo sweep with a saved report is [`standards-audit`](../standards-audit/SKILL.md).
 
 ## The checklist is the rule files
 
@@ -37,7 +37,6 @@ Detect before flagging: the TFM and the Windows App SDK major (`*.csproj`, `Dire
 
 1. **The diff** (files or `git diff` range) and the windows and commands it touches
 2. **Lane facts** above, per project
-3. **Whether the app can be built and launched** for the screenshot pass
 
 ## Procedure
 
@@ -45,18 +44,7 @@ Detect before flagging: the TFM and the Windows App SDK major (`*.csproj`, `Dire
 2. **Walk the rules in this order**: safety and the UI thread (`csharp.md`, `cppwinrt.md`), secrets, capabilities and elevation, unvalidated activation, bridge or IPC input, persistence migrations, then the rest. Most blockers live there.
 3. **Read the code at every hit.** A grep hit is a lead, not a finding. Load the owning feature skill when a rule's application is ambiguous.
 4. **Per finding**: file and line, the rule broken, a one-sentence fix. The severity is the tag on the rule, never a new judgment. One row per defect family with a count, not per site.
-5. **Run the screenshot pass** (below) if the app builds and launches; otherwise say it was not run.
-6. **Do not rewrite.** Hand off (below).
-
-## The screenshot pass (Step 5)
-
-Only when the app builds and launches; otherwise report "screenshot pass not run" and why.
-
-```powershell
-winapp ui screenshot -a <AppName> -o win-<window>.png
-```
-
-`winapp` (0.8.0, public preview, Developer Mode on) is optional (D10); confirm the flags with `winapp ui screenshot --help`. Without it, capture the window with a short PowerShell script kept in the scratch folder (`System.Drawing` `CopyFromScreen` over the window rectangle from `GetWindowRect`, with the process made DPI-aware), or Snipping Tool. A blank image is "screenshot pass not run", not a pass. `Read` each image. Capture the changed windows in **light and dark**, at the **smallest supported window size** and a large one, at **150% scale** where the diff touches layout, with **High Contrast** on where it touches colour, in each of loading, loaded, failed and empty where the diff changes them. Check against the diff, not against taste: backdrop and title bar, text truncation at small sizes and with longer translations, contrast and focus visuals, control sizes and density, the `InfoBar` position inside the window content, commands present and disabled rather than hidden, platform-native controls (no web look). Cite the `design/ux-review` heuristic and the corpus row (`design/ui-ux-pro-max --stack winui | wpf`) behind each visual finding. Save images only under a scratch folder inside the worktree and delete them before committing.
+5. **Do not rewrite.** Hand off (below).
 
 ## Output format
 
@@ -67,4 +55,4 @@ winapp ui screenshot -a <AppName> -o win-<window>.png
 | major    | src/Orders/OrdersPage.xaml:18 | `Visibility="{x:Bind Vm.HasSelection}"` hides the Archive command | `IsEnabled` bound to `CanExecute` per `windows-and-navigation` |
 ```
 
-Close with the lane line (`.NET 10 · Windows App SDK 2.6 · WinUI · packaged`, one per lane covered), the screenshot-pass status, the finding counts by severity, and one line: `Rules: project .claude/rules/desktop-windows/ | plugin copy (not installed)`.
+Close with the lane line (`.NET 10 · Windows App SDK 2.6 · WinUI · packaged`, one per lane covered), the finding counts by severity, and one line: `Rules: project .claude/rules/desktop-windows/ | plugin copy (not installed)`.
