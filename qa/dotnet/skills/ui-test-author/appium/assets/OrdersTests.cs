@@ -33,7 +33,7 @@ public class OrdersTests : BaseMobileTest
     public async Task DeleteOrder() => await _seeder.DeleteAsync(_order);
 
     [Test]
-    [Category("Smoke")]
+    [Category("smoke")]
     public void Should_ShowOrderTitle_When_OrderIsInHistory()
     {
         var title = _orders.Row(_order.Number).Title();

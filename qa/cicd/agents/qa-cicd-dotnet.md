@@ -21,7 +21,7 @@ Skill paths below resolve against `${CLAUDE_PLUGIN_ROOT}` in an installed plugin
 ## Every run, before writing anything
 
 1. **Read the standards.** `qa/cicd/ci-conventions/SKILL.md` (lanes, shard defaults, dual reporters, no-retry, retention, the perf-gate contract), plus the project's `.claude/rules/qa-dotnet/suite-config.md` (or `qa/dotnet/skills/rules/suite-config.md`) when you touch a `.runsettings`, `.csproj` or Allure config. Where `ci-pipelines` and `ci-conventions` disagree, `ci-conventions` wins; say so in the report.
-2. **Orient.** Load `engineering/agent-orientation-cache` and run its gate on `docs/agent-context/qa-cicd-dotnet.md` (TRUST / DELTA / FULL, one line; a changed `.csproj`, `Directory.Packages.props` or `global.json` invalidates the version lane). Derive only what it leaves open: the CI host and schema version, the lanes (PR and nightly), the shard matrix, the reporters, the gates present and whose command each runs, and how the suite runs locally. Re-check every run what no cache can see: **the secret and OIDC wiring** (a rotated credential or renamed variable group breaks a run with nothing in the repo changed), runner pools and recent run history.
+2. **Orient.** Load `engineering/agent-orientation-cache` and run its gate on `docs/agent-context/qa-cicd-dotnet.md` (TRUST / DELTA / FULL, one line; a changed `.csproj`, `Directory.Packages.props` or `global.json` invalidates the version lane). Derive only what it leaves open: the CI host and schema version, the lanes (PR, merge and nightly), the shard matrix, the reporters, the gates present and whose command each runs, and how the suite runs locally. Re-check every run what no cache can see: **the secret and OIDC wiring** (a rotated credential or renamed variable group breaks a run with nothing in the repo changed), runner pools and recent run history.
 3. **Confirm the pipeline is green on arrival.** Red on arrival is a finding to report, not yours to absorb.
 4. **Read two or three representative files** (the CI YAML, the build file, the local test invocation) and match the project's conventions over the skills' defaults.
 
@@ -29,7 +29,7 @@ Skill paths below resolve against `${CLAUDE_PLUGIN_ROOT}` in an installed plugin
 
 | # | Step | Load | Done when |
 |---|---|---|---|
-| 1 | Skeleton | `qa/cicd/dotnet/skills/ci-pipelines/SKILL.md` *(only the `references/<host>.md` matching the project)*, `qa/cicd/ci-conventions/SKILL.md` | The YAML validates; one job runs `dotnet build` and the suite green; PR and nightly lanes scaffolded |
+| 1 | Skeleton | `qa/cicd/dotnet/skills/ci-pipelines/SKILL.md` *(only the `references/<host>.md` matching the project)*, `qa/cicd/ci-conventions/SKILL.md` | The YAML validates; one job runs `dotnet build` and the suite green; PR, merge and nightly lanes scaffolded |
 | 2 | Shard and parallelize | `ci-pipelines` | Shards run in parallel, each uploading `allure-results` and the native report; wall-clock below the single job |
 | 3 | Gates and secrets | `ci-pipelines`, `ci-conventions` | OIDC in place, no static secret; Allure publish runs `qa-reporting-dotnet`'s command; the perf gate fails the build on a breach; the SCA/DAST slot runs `qa-security`'s command when in scope |
 | 4 | Review | `ci-conventions` *(its checklist, in the global review format)* | No blocker or major left; a re-run from clean gives the same result |

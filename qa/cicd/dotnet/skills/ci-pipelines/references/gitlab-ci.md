@@ -61,12 +61,12 @@ Infer everything else from `.csproj` files, `packages.lock.json` if present, and
 | Runner | `image: mcr.microsoft.com/dotnet/sdk:10.0` on a `docker` runner; the UI job in `mcr.microsoft.com/playwright/dotnet:v1.63.0-noble` | Self-hosted/shell runner only for proprietary hardware (mobile farm, GPU) |
 | .NET | 10 via the SDK image (match the projects' TFM) | Never up-level a down-level project |
 | NuGet cache | `cache:key:files:[packages.lock.json]` (enable lock file) + `policy:` + `--locked-mode` restore | Hash `**/*.csproj` when no lock file exists |
-| Triggers | `merge_request_event` + nightly `schedule` (set via `workflow:rules`) | `push` on the default branch only when the suite is < 5 min |
+| Triggers | `merge_request_event`, a push to the default branch and a nightly `schedule` (set via `workflow:rules`): an MR runs tier `smoke`, a push `smoke` and `critical`, the schedule everything (`qa/manual/suite-tiers`) | A suite that runs whole in < 5 min (the API suite) ignores the tier on every trigger |
 | Test reporter | `--logger "junit;LogFilePath=..."` → `artifacts:reports:junit` + Allure NUnit adapter | Always both — JUnit feeds the MR widget, Allure feeds humans |
 | Sharding | A `*-shards` job runs `ci/nunit-shards.sh` once; `parallel: N` runs one class filter per node | Shard by namespace when a shard's filter grows past a few thousand characters |
 | Auth to AWS / Azure / Vault | `id_tokens:` + `aud:` → assume role (OIDC) | Never long-lived cloud keys; masked+protected CI/CD variables only for unavoidable tokens |
 | Retry on failure | **Off at the pipeline level** (no `retry:` on the test job) | Per-test `[Retry(2)]` only for documented flake hotspots — never blanket `retry:` |
-| Cancel superseded | `interruptible: true` + project "auto-cancel redundant pipelines" | Keep nightly un-interruptible |
+| Cancel superseded | `interruptible: true` + project "auto-cancel redundant pipelines", on MR pipelines only | Push and nightly pipelines are never auto-cancelled |
 | Artifact retention | `expire_in: 14 days` on the UI job (failure evidence + Allure results), `30 days` for JUnit; Allure history in cache | Bump only with a stated reason |
 | Perf gate | k6 thresholds → exit code 99 → job fails | Soft gate (`allow_failure: true`) only while a baseline is being established |
 
@@ -85,8 +85,19 @@ default:
 workflow:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      variables:
+        TIER_CLAUSE: "&TestCategory=smoke"
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      variables:
+        TIER_CLAUSE: "&(TestCategory=smoke|TestCategory=critical)"
+      auto_cancel:
+        on_new_commit: none
     - if: $CI_PIPELINE_SOURCE == "schedule"
+      auto_cancel:
+        on_new_commit: none
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      auto_cancel:
+        on_new_commit: none
 
 variables:
   BUILD_CONFIGURATION: Release
@@ -102,7 +113,8 @@ variables:
     policy: pull
 ```
 
-- `tags: [docker]` picks a runner with the Docker executor; `interruptible: true` is the GitLab analogue of `cancel-in-progress` for superseded MR pipelines.
+- `tags: [docker]` picks a runner with the Docker executor; `interruptible: true` is the GitLab analogue of `cancel-in-progress` for superseded MR pipelines, and `auto_cancel: on_new_commit: none` on the other rules keeps a push or nightly pipeline from being cancelled.
+- The rules run first-match: an MR pipeline gets tier `smoke`, a push to the default branch `smoke` and `critical`. A schedule, a manual run and an API-triggered run on the default branch match the last two rules, set no `TIER_CLAUSE`, and run every tier (an unset variable expands to nothing).
 - `NUGET_PACKAGES` puts the NuGet store in the workspace so it can be cached; the `.nuget-cache` anchor is keyed on the lock file, so a dependency change busts it, and test jobs only pull it.
 - The five stages map 1:1 onto the github-actions reusable workflows: `install` primes the NuGet cache and computes the shard filters, `test` fans out the sharded suites, `merge` is unused for .NET (kept for family symmetry; the Allure merge happens in `publish`), `perf` runs the gated k6 job, `publish` builds Allure on GitLab Pages. Enable the NuGet lock file (`<RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>` in `Directory.Build.props`) so `cache:key:files:` has a deterministic key; without it, hash `**/*.csproj`.
 
@@ -242,7 +254,7 @@ ui-tests:
     - dotnet build UiTests/UiTests.csproj -c "$BUILD_CONFIGURATION"
     - >
       dotnet test UiTests/UiTests.csproj --no-build -c "$BUILD_CONFIGURATION"
-      --filter "($SHARD_FILTER)&TestCategory!=Flaky&TestCategory!=visual&TestCategory!=lighthouse&TestCategory!=grid"
+      --filter "($SHARD_FILTER)$TIER_CLAUSE&TestCategory!=Flaky&TestCategory!=visual&TestCategory!=lighthouse&TestCategory!=grid"
       --logger "junit;LogFilePath=$CI_PROJECT_DIR/reports/junit-ui-$CI_NODE_INDEX.xml"
   artifacts:
     when: always
@@ -259,6 +271,7 @@ ui-tests:
 - **No headless flag.** `BaseTest` is headless unless `HEADED=1` (the runsettings set `Headless`), which only a local run sets.
 - `BASE_URL`, `E2E_USER` and `E2E_PASSWORD` come through OIDC: `BaseTest` throws without `BASE_URL`, and the root-namespace `AuthSetup` signs in once per shard before any fixture runs. The image ships no AWS CLI, as for the other jobs.
 - **One `artifacts:` block per job**, so the failure evidence rides with the Allure results under one `expire_in`. `playwright-artifacts/` is empty on a green run — `BaseTest` writes it on failure only — so the 14-day bucket stays small. There is no Playwright "trace config" in .NET to tune; the keep-on-failure behaviour is `BaseTest`'s code.
+- `$TIER_CLAUSE` is expanded only inside the double-quoted `--filter` argument (the folded `>` scalar keeps the quotes), so the shell never reads its `&`, `(` and `|`. The API job's filter carries no tier clause while that suite runs whole in under 5 minutes; add the same `$TIER_CLAUSE` to it the day it passes that.
 - The quarantine lane is a second job with the same script minus the shard lines, running `--filter "TestCategory=Flaky"` with `allow_failure: true` and no `parallel:` — the one non-gating exception (`qa/reporting/dotnet/skills/flaky-test-quarantine`).
 - **Running the suite's own image** (`docker build` + `docker run` of its `Dockerfile`, report on a mounted folder): the *Container lane* in this skill's `SKILL.md`, in a `docker:27-cli` job on the `docker:27-dind` service shown above, with every `-v` source under `$CI_PROJECT_DIR`. The job gates like any test job: no `allow_failure`.
 
@@ -328,12 +341,12 @@ k6-perf:
 ## Rules
 
 ### Triggers
-- `workflow:rules` allowing `merge_request_event` + default branch + `schedule`. Create the nightly run in **CI/CD → Schedules** (it runs on the default branch).
+- `workflow:rules` allowing `merge_request_event`, a `push` to the default branch and `schedule`, each rule setting `TIER_CLAUSE`. Create the nightly run in **CI/CD → Schedules** (it runs on the default branch).
 - MR pipelines stay under 15 min by gating perf to `schedule`.
 - Avoid duplicate pipelines by not also matching `push` for branches with an open MR.
 
 ### Cancel superseded
-- `interruptible: true` + project **"Auto-cancel redundant pipelines"** — the GitLab analogue of `concurrency: cancel-in-progress`. Leave nightly un-interruptible.
+- `interruptible: true` + project **"Auto-cancel redundant pipelines"** — the GitLab analogue of `concurrency: cancel-in-progress`. Push-to-default-branch and nightly pipelines are never cancelled: their `workflow:rules` set `auto_cancel: on_new_commit: none`.
 
 ### NuGet / restore
 - Enable the **NuGet lock file** so `cache:key:files:[packages.lock.json]` is deterministic; without it, hash `**/*.csproj`.

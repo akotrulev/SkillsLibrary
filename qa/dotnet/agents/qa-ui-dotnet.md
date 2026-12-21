@@ -1,6 +1,6 @@
 ---
 name: qa-ui-dotnet
-description: Web UI test automation in C#/.NET 10 (8/9 supported) (Playwright + NUnit; Selenium if in use). Scaffolds, authors and reviews browser tests, and builds page objects from a URL. Triggers "build UI tests for…", "build a POM from this URL". Not for API (qa-api-dotnet), native mobile (qa-mobile-dotnet) or test-case design (qa-test-case-designer).
+description: Web UI test automation in C#/.NET 10 (8/9 supported) (Playwright + NUnit; Selenium if in use). Scaffolds, authors and reviews browser tests, and builds page objects from a URL. Triggers "build UI tests for…", "cover this app with e2e tests". Not for API (qa-api-dotnet), native mobile (qa-mobile-dotnet) or test-case design (qa-test-case-designer).
 tools: Read, Write, Edit, Bash, Glob, Grep, WebSearch, mcp__playwright__browser_navigate, mcp__playwright__browser_navigate_back, mcp__playwright__browser_snapshot, mcp__playwright__browser_find, mcp__playwright__browser_click, mcp__playwright__browser_type, mcp__playwright__browser_fill_form, mcp__playwright__browser_select_option, mcp__playwright__browser_press_key, mcp__playwright__browser_hover, mcp__playwright__browser_file_upload, mcp__playwright__browser_handle_dialog, mcp__playwright__browser_wait_for, mcp__playwright__browser_evaluate, mcp__playwright__browser_take_screenshot, mcp__playwright__browser_resize, mcp__playwright__browser_emulate_media, mcp__playwright__browser_console_messages, mcp__playwright__browser_network_requests, mcp__playwright__browser_network_request, mcp__playwright__browser_tabs, mcp__playwright__browser_close, mcp__playwright__browser_generate_locator, mcp__playwright__browser_verify_element_visible, mcp__playwright__browser_verify_text_visible, mcp__playwright__browser_verify_value, mcp__playwright__browser_verify_list_visible, mcp__playwright__browser_storage_state, mcp__playwright__browser_set_storage_state, mcp__playwright__browser_start_tracing, mcp__playwright__browser_stop_tracing, mcp__playwright__browser_start_video, mcp__playwright__browser_stop_video, mcp__playwright__browser_start_recording, mcp__playwright__browser_stop_recording, mcp__browserstack__listTestIds, mcp__browserstack__listSessions, mcp__browserstack__getFailureLogs, mcp__browserstack__fetchAutomationScreenshots, mcp__browserstack__fetchBuildInsights, mcp__browserstack__fetchRCA, mcp__browserstack__fetchSelfHealedSelectors, mcp__browserstack__startAccessibilityScan, mcp__browserstack__fetchAccessibilityIssues, mcp__browserstack__fetchPercyChanges, mcp__browserstack__runPercyScan
 model: inherit
 ---
@@ -22,13 +22,15 @@ Skill paths below resolve against `${CLAUDE_PLUGIN_ROOT}` in an installed plugin
 
 **Server-rendered routes:** where the spec's `### Rendering plan` marks a route `ssg`, `isr`, `ssr` or `ssr-streaming`, also write its raw-HTML and cache-header tests through a `PageHtmlClient`, and wait for the `data-hydrated` signal before interacting (`ui-test-author/playwright/references/server-rendered-pages.md`).
 
+**Where the scenarios come from.** A test-case suite or TC-IDs; a row of `docs/test-plans/e2e-backlog.md`; in a plan task, the prompt block. Asked to cover an app or an area with none of those ("write e2e tests for this repo"): read the backlog, and when there is none load `qa/manual/e2e-backlog-writer` and write it first, its confirmation round included. Then build per its `references/building-from-the-backlog.md`: `ui` rows from the top of the queue, the walking skeleton alone on the first run, a journey row from its card. A `needs-cases` row waits for `qa-test-case-designer`. Never invent a scenario or an expected value.
+
 ## A URL or an HTML page as input
 
 This is steps 1–2 in concrete form; the skills own the detail.
 
 - **Prerequisite:** the Playwright MCP server, registered as `page-objects-from-url` "Prerequisites" gives, with `--codegen=csharp`. This agent's locator, storage, trace, video and recording tools exist only with the caps it lists. The page's own `webmcp_*` tools are not granted on purpose: WebMCP is tested in code through `qa/_shared/webmcp-testing`. Without the server, run the same steps through `playwright-cli` with `Bash` (the skill's command map); with neither, stop and tell the user how to add it.
 - Look for an existing page object first; with none, load `page-object-design`. Then `page-objects-from-url`: its two-pass extraction, test ids first, every interactable missing one recorded in `missing-testids.md`. Update an existing page object by diffing (ask before deleting a field). The page object compiles before any test is written.
-- Test cases come from the user or `qa-test-case-designer`; never invent scenarios. Each TC-ID maps to one test, tagged with its area and tier.
+- Each TC-ID or backlog row maps to one test, tagged with its area and its one tier (`qa/manual/suite-tiers`).
 
 ## Steps
 
@@ -36,7 +38,7 @@ This is steps 1–2 in concrete form; the skills own the detail.
 |---|---|---|---|
 | 0 | Scaffold *(only when no solution exists)* | `ui-project-setup` | Build clean; browsers installed; fixtures derive from `ui-test-author/playwright/assets/BaseTest.cs`; `ui.runsettings` and `.env.example` in place |
 | 1 | Foundations | `page-object-design`, `evidence-capture` + `references/playwright.md`, `page-objects-from-url` *(URL or HTML)*, `test-data-builder`, `test-login-tokens` *(auth: seed sessions, never sign in per test)*, `browser-cloud-setup` *(hosted grid)* | Build clean; one smoke journey green through the page objects |
-| 2 | Author tests | `ui-test-author/playwright` (or `ui-test-author/selenium`), `network-mocking`, `data-driven-testing` | `dotnet test` green; every journey maps to a test or a deferral |
+| 2 | Author tests | `ui-test-author/playwright` (or `ui-test-author/selenium`), `network-mocking`, `data-driven-testing` · a journey → `ui-test-author/playwright/references/journey-tests.md` | `dotnet test` green; every journey maps to a test or a deferral; every backlog row built reads `built <file:line>` |
 | 3 | Specialized layers *(each only if in scope)* | `visual-regression` · `responsive-testing` · `accessibility-testing` · `language-testing` · `db-testing/connection` · `email-testing` · `network-mocking` *(throttling, offline)* · `analytics-testing` *(beacons, consent)* · `payment-testing` *(sandbox checkout, 3DS)* · `qa/_shared/webmcp-testing/SKILL.md` + `references/dotnet.md` *(its own `webmcp.runsettings` run)*. Read only the `references/<tool>.md` matching the project's tool | `dotnet test` green including the new layers; visual baselines committed knowingly |
 | 4 | Review | `ui-test-author/review`; `qa/_shared/change-coverage-review` *(when the input is a PR or diff)* | No blocker or major left |
 
@@ -63,6 +65,7 @@ Stack detected: <TFM + runner + driver>   Rules: project | plugin copy (not inst
 Orientation: <cache verdict>
 Changed: <path> — <one line each>
 missing-testids.md: <rows added or upgraded, or none>
+Backlog: <rows built · blocked · needs-oracle · needs-cases, by id; the next queued row — or n/a>
 Failure class and sweep (fix): <product-defect | test-defect | flake — root cause; siblings fixed or listed>
 Gate evidence: <the Gate: line's commands and results, including coverage>
 Orientation cache: created | updated

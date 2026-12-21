@@ -46,13 +46,13 @@ Infer everything else from `.csproj` files and any existing workflows under `.gi
 | Concern | Default | Override when |
 |---|---|---|
 | Runner | `ubuntu-latest` (Docker and PowerShell 7 pre-installed, passwordless `sudo`) | Self-hosted only for proprietary hardware (mobile farm, GPU) |
-| Triggers | `pull_request: [main]` + nightly `schedule` cron | `push` on main only when the suite is < 5 min |
+| Triggers | `pull_request: [main]`, `push` on main and a nightly `schedule` cron: PR runs tier `smoke`, a push `smoke` and `critical`, the schedule everything (`qa/manual/suite-tiers`) | A suite that runs whole in < 5 min (the API suite) ignores the tier on every trigger |
 | Test framework reporter | `--logger "trx"` + Allure NUnit adapter | Always both — TRX feeds `dorny/test-reporter`, Allure feeds humans |
 | Sharding | A `plan` job runs `ci/nunit-shards.sh` once; `strategy.matrix` (`fail-fast: false`) runs one class filter per shard | Shard by namespace when a shard's filter grows past a few thousand characters |
 | Playwright browsers | `pwsh UiTests/bin/<cfg>/net10.0/playwright.ps1 install --with-deps chromium` on the runner | The pinned image `mcr.microsoft.com/playwright/dotnet:v1.63.0-noble` for visual baselines (see the UI job) |
 | Auth to Azure / AWS / Key Vault | OIDC federated credential (`id-token: write`) | Never PATs, never stored long-lived cloud secrets |
 | Retry on failure | **Off at the workflow level** (no `nick-fields/retry` on the test step) | Per-test `[Retry(2)]` only for documented network-flake hotspots — never blanket retry |
-| Concurrency | `concurrency` group per ref, `cancel-in-progress: true` for PRs | Keep nightly runs un-cancelled (`cancel-in-progress: false`) |
+| Concurrency | `concurrency` group per ref, `cancel-in-progress: true` for PRs | Push and nightly runs stay un-cancelled (`cancel-in-progress: false`) |
 | Artifact retention | 14 days for `playwright-artifacts/` (on failure only), 30 days for TRX and Allure results, Allure history on `gh-pages` | Bump only with a stated reason (compliance, post-mortem window) |
 | Perf gate | k6 thresholds → script exit code → step fails | Soft gate (`continue-on-error`) only while a baseline is being established |
 
@@ -65,6 +65,8 @@ name: QA Tests
 
 on:
   pull_request:
+    branches: [main]
+  push:
     branches: [main]
   schedule:
     - cron: "0 2 * * *"
@@ -315,6 +317,8 @@ jobs:
     needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      TIER_CLAUSE: "${{ github.event_name == 'pull_request' && '&TestCategory=smoke' || github.event_name == 'push' && '&(TestCategory=smoke|TestCategory=critical)' || '' }}"
     strategy:
       fail-fast: false
       matrix:
@@ -354,7 +358,7 @@ jobs:
           read -r SHARD_FILTER < "shards/${{ matrix.shard-index }}.filter"
           dotnet test UiTests/UiTests.csproj \
             --no-build -c "$BUILD_CONFIGURATION" \
-            --filter "($SHARD_FILTER)&TestCategory!=Flaky&TestCategory!=visual&TestCategory!=lighthouse&TestCategory!=grid" \
+            --filter "($SHARD_FILTER)$TIER_CLAUSE&TestCategory!=Flaky&TestCategory!=visual&TestCategory!=lighthouse&TestCategory!=grid" \
             --logger "trx;LogFileName=ui-shard-${{ matrix.shard-index }}.trx" \
             --results-directory "$RUNNER_TEMP/TestResults"
 
@@ -389,6 +393,7 @@ jobs:
 - `--with-deps` installs OS packages through `sudo` on the runner. Browsers are pinned per Playwright version, so the 1.63.0 binding installs its own Chromium build. Do not cache them by default (restore time is about the same as a download); the measured exception is *Optional: caching Playwright browsers* below.
 - `BASE_URL`, `E2E_USER` and `E2E_PASSWORD` come through OIDC: `BaseTest` throws without `BASE_URL`, and the root-namespace `AuthSetup` signs in once per shard before any fixture runs.
 - `playwright-artifacts` is uploaded **on failure only**: it holds the screenshot, trace and video of each failed test plus any deliberate recording. A green run leaves it empty.
+- `TIER_CLAUSE` is empty on `schedule` and `workflow_dispatch`, so those run every tier. It is expanded only inside the double-quoted `--filter` argument, which keeps the shell from reading its `&`, `(` and `|`. The API job's filter carries no tier clause while that suite runs whole in under 5 minutes; add the same `$TIER_CLAUSE` to it the day it passes that.
 - The quarantine lane is a second, non-gating job in this workflow — the same steps without the `plan` job and the matrix, running `--filter "TestCategory=Flaky"` with `continue-on-error: true`, per `qa/reporting/dotnet/skills/flaky-test-quarantine`.
 - **Selenium** suites drop the install step; `ubuntu-latest` ships Chrome and its driver.
 - **Running in the pinned image** instead of installing browsers — what visual baselines need (`qa/dotnet/skills/visual-regression`): give the job `container: { image: mcr.microsoft.com/playwright/dotnet:v1.63.0-noble, options: --user 1001 }` and drop the install step; the image carries the .NET 10 SDK and the browsers. The tag must equal the Playwright version, and there is no `-jammy` .NET image since 1.60. `azure/login` needs the Azure CLI, which the image does not carry, so a container job tests only pages that need no fetched credentials. The visual job is not a container job: it is the `docker run` step in `qa/dotnet/skills/visual-regression/references/playwright-snapshots.md` §8.
@@ -529,12 +534,12 @@ jobs:
 ## Rules
 
 ### Triggers
-- `pull_request: [main]` + nightly `schedule`. Add `workflow_dispatch` so a human can re-run on demand.
+- `pull_request: [main]`, `push: [main]` and a nightly `schedule`. Add `workflow_dispatch` so a human can re-run on demand; it runs like the nightly (no tier filter).
 - PR runs stay under 15 min by skipping perf and visual-regression (`if: github.event_name == 'schedule'`).
 - A `schedule` cron only fires on the **default branch** — don't expect it on PR branches.
 
 ### Concurrency
-- One `concurrency` group per ref. `cancel-in-progress: true` for PRs (kill superseded runs), `false` for nightly (let the full suite finish).
+- One `concurrency` group per ref. `cancel-in-progress: true` for PRs (kill superseded runs), `false` for push and nightly (let the run finish).
 
 ### Sharding
 - Default: 4 shards for UI, 2 for API, 1 for integration (Testcontainers cost dominates). Tune from the slowest job on the previous 10 runs.

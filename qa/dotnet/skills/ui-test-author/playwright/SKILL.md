@@ -69,6 +69,7 @@ namespace itself, because NUnit runs a `[SetUpFixture]` only for the namespace i
 | [`references/emulation-and-mobile-web.md`](references/emulation-and-mobile-web.md) | `Playwright.Devices[...]`, touch, viewport, media features, locale, geolocation, `Page.Clock`, offline |
 | [`references/blazor.md`](references/blazor.md) | Blazor apps: wait for interactivity on a condition (enabled control or marker attribute, never `NetworkIdle` or polling `Blazor`), assert `#blazor-error-ui` hidden after every journey in a `BlazorTest` base |
 | [`references/server-rendered-pages.md`](references/server-rendered-pages.md) | SSR / SSG / streamed pages: wait for the `data-hydrated` signal before the first interaction, `PageHtmlClient` raw-HTML and `Cache-Control` tests per `rendering_plan` route, deferred-section and CSR deep-link tests |
+| [`references/journey-tests.md`](references/journey-tests.md) | A journey (a backlog row `E2E-<nnn>` or a *Journeys* case) as one test: setup through a client, the steps in the body, the business effect on the screen and read back, the tier tag; `assets/BookingJourneyTests.cs` with its client and pages |
 | [`references/trace-correlation.md`](references/trace-correlation.md) | One `traceparent` trace id per test on app-origin requests only (a scoped context route, never `extraHTTPHeaders`), and the failure link to the backend trace |
 | [`qa/dotnet/skills/api-test-author/writer/references/generation-checks.md`](../../api-test-author/writer/references/generation-checks.md) | The scenario × oracle table before any code, and the hallucination gate that reports every test id missing from the app source as `MISSING` |
 | [`assets/Directory.Packages.props`](assets/Directory.Packages.props), [`assets/UiTests.csproj`](assets/UiTests.csproj) | The pins in one place; a versionless project that picks up the runsettings |
@@ -94,7 +95,7 @@ The standards this skill's output must meet are the qa-dotnet rule files, not a 
 - Locators are `private readonly ILocator` fields built in the constructor. A get-only, described property is only for a locator a test asserts on and no action uses (`LoginPage.Error`, `HomePage.Greeting`); a test acts through intent methods, never on an exposed locator. A component takes its root `ILocator` and builds its children from it, as `SignInForm` and the controls do.
 - The `Visible` property (1.63) instead of `:visible`; `FrameLocator` / `ContentFrame` for iframes; `AddLocatorHandlerAsync` for overlays that may appear; `Expect(locator, "message")` (1.60) where the record or user matters. `ILocator` has no `.Text`; that is Selenium's `IWebElement`.
 - A slow state raises the matcher's timeout (`ToBeVisibleAsync(new() { Timeout = 15_000 })`) or sets `ExpectTimeout` once in the runsettings.
-- Categories tag the area and the tier (`[Category("login")]`, `[Category("smoke")]`), `[AllureFeature]` on the class; a long journey is one test with `[AllureStep]` methods.
+- Categories tag the area and the one tier (`[Category("login")]`, then `smoke`, `critical` or `regression` per `qa/manual/suite-tiers`), `[AllureFeature]` on the class; a journey is one test shaped by `references/journey-tests.md`.
 - An API call inside a UI test asserts the exact status with the body as the message: `Assert.That(created.Status, Is.EqualTo(201), await created.TextAsync())`, never `res.Ok` or `ToBeOKAsync()`.
 
 ## Generation steps
@@ -102,7 +103,7 @@ The standards this skill's output must meet are the qa-dotnet rule files, not a 
 1. Detect the installed Playwright, NUnit and Allure versions, the TFM, CPM and the project layout; match
    them. A Blazor app under test: read `references/blazor.md` and derive the tests from its `BlazorTest`.
 2. Confirm the feature, scenarios, locators, auth, data and devices with the user. Write the scenario ×
-   oracle table (generation checks §1) before any code.
+   oracle table (generation checks §1) before any code. A journey: read `references/journey-tests.md`.
 3. No `BaseTest` yet: add `assets/BaseTest.cs`, `ui.runsettings` and `RunSettingsFilePath`. One whose
    `ContextOptions()` returns `new()`, a `[SetUpFixture]` outside the root namespace, or inline `Version=`
    under CPM: fix that first.

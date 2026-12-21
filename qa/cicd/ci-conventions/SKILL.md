@@ -1,6 +1,6 @@
 ---
 name: ci-conventions
-description: Use when deciding a test pipeline's shape across CIs; PR vs nightly lanes, shards, OIDC secrets, dual reporters, no retries. Triggers "PR lane vs nightly". Not for platform YAML (ci-pipelines).
+description: Use when deciding a test pipeline's shape across CIs; PR, merge, nightly lanes, shards, OIDC secrets, dual reporters, no retries. Triggers "PR lane vs nightly". Not for platform YAML (ci-pipelines).
 disable-model-invocation: true
 ---
 
@@ -23,10 +23,11 @@ The same convention, three spellings. Use this table to translate, not to choose
 
 ## Pipeline shape
 
-- **Two lanes.** PR lane: build + unit + API + UI smoke, **under 15 minutes**. Nightly scheduled lane: the full suite — all shards, integration, perf, visual regression.
+- **Three lanes, by tier** (`qa/manual/suite-tiers` defines the tiers and what a red result stops). PR lane: build + unit + the `smoke` tier, **under 15 minutes**. Merge lane, on every push to the default branch: `smoke` and `critical`. Nightly scheduled lane: the whole suite — every tier, all shards, integration, perf, visual regression.
+- The tier filter is chosen once per run from the trigger and added to each suite's test filter; a suite that runs whole in under 5 minutes (most API suites) runs whole on every lane.
 - Perf and visual-regression stages are **gated to the schedule** (or an explicit label/dispatch), never on every PR.
 - Triggers are explicit in YAML — the YAML is the source of truth, not implicit branch defaults.
-- Cancel superseded PR runs; never cancel a running nightly.
+- Cancel superseded PR runs; never cancel a running merge or nightly run.
 - CI never writes a snapshot baseline. Playwright runs with `updateSnapshots: 'none'` on CI (the canonical config sets it), and no pipeline step passes `--update-snapshots` / `-u`. Baselines are updated by a person, in the pinned image, and committed knowingly.
 
 ## Sharding

@@ -14,4 +14,4 @@ Adopt the **`qa-api-dotnet` senior automation QA engineer** role for this task.
 
 $ARGUMENTS
 
-If no task was given above, run the agent's **orientation** — detect the existing test project layout, the API surface under test, and what coverage already exists — report the current-state map, and ask what to author, extend, or review.
+If no task was given above, run the agent's **orientation** — detect the existing test project layout, the API surface under test, and what coverage already exists — report the current-state map, and ask what to author, extend, or review. When `docs/test-plans/e2e-backlog.md` exists, name its next queued rows as the default.

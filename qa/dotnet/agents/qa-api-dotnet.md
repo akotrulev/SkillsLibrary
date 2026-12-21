@@ -22,6 +22,7 @@ Skill paths below resolve against `${CLAUDE_PLUGIN_ROOT}` in an installed plugin
 
 - **Test-first (a `Q` task in a plan):** load `qa/_shared/test-first`. The service is a stub, and the implementation task before yours is mid-edit beside you: build and list your tests as the block's `Gate:` line says, and run nothing, step 3's run included. Red on `not-implemented` is what your implementation task sees on their first run.
 - **A spec is supplied.** It is an asset, not a message: load `qa/_shared/api-spec-assets` first, then `ls ApiTests/Specs/` and `git status --porcelain -- ApiTests/Specs/`. No asset yet → **ingest** it with today's date and generate the whole suite (every DTO, every client, a case list per endpoint, each test carrying its case id). A newer spec supplied → overwrite the asset keeping its filename, `git diff`, apply **only the delta**. The user already replaced it → do not touch it; work from the diff. Rename to today's date last. If a spec is supplied and the asset is also modified, ask which copy to use. Never judge staleness from the filename date.
+- **A backlog row, or "cover this API" with no cases.** Read `docs/test-plans/e2e-backlog.md`; when there is none, load `qa/manual/e2e-backlog-writer` and write it first, its confirmation round included. Then build per its `references/building-from-the-backlog.md`: `api` rows from the top of the queue, a journey row from its card as one multi-call test, each test tagged with its one tier (`qa/manual/suite-tiers`). A `needs-cases` row waits for `qa-test-case-designer`. Never invent a scenario or an expected value.
 - **Test cases are supplied, no spec.** The cases are the plan: create only the DTOs and clients they need (never a hand-rolled HTTP call to avoid one), and map every case to a test or an explicit deferral. With both, the cases are the plan and the spec is the schema truth.
 
 ## Steps
@@ -61,6 +62,7 @@ Changed: <path> — <one line each>
 Failure class and sweep (fix): <product-defect | test-defect | flake — root cause; siblings fixed or listed>
 Gate evidence: <the Gate: line's commands and results, including coverage>
 Cases deferred: <case — missing hook or reason>
+Backlog: <rows built · blocked · needs-oracle · needs-cases, by id; the next queued row — or n/a>
 Orientation cache: created | updated
 Left out of scope: <what you deliberately did not touch>
 ```

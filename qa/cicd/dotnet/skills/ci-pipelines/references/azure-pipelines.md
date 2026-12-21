@@ -44,7 +44,7 @@ Infer everything else from `.csproj` files and existing `azure-pipelines.yml` if
 | Concern | Default | Override when |
 |---|---|---|
 | Agent pool | `ubuntu-latest` (Microsoft-hosted; Docker, PowerShell 7 and a JDK pre-installed) | Self-hosted only for proprietary hardware (mobile farm, GPU) |
-| Triggers | `pr: [main]` + nightly `schedules` | Push-on-main triggers only when the suite is < 5 min |
+| Triggers | `pr: [main]`, `trigger` on main and a nightly `schedules`: PR runs tier `smoke`, a push `smoke` and `critical`, the schedule everything (`qa/manual/suite-tiers`) | A suite that runs whole in < 5 min (the API suite) ignores the tier on every trigger |
 | Test framework reporter | `--logger "trx"` + Allure NUnit adapter | Always both — TRX feeds `PublishTestResults@2`, Allure feeds humans |
 | Sharding | A shards job runs `ci/nunit-shards.sh` once; `strategy: parallel: N` runs one class filter per agent | Shard by namespace when a shard's filter grows past a few thousand characters |
 | Playwright browsers | `pwsh UiTests/bin/<cfg>/net10.0/playwright.ps1 install --with-deps chromium` on the agent | The pinned image `mcr.microsoft.com/playwright/dotnet:v1.63.0-noble` for visual baselines (see the UI template) |
@@ -58,8 +58,11 @@ Infer everything else from `.csproj` files and existing `azure-pipelines.yml` if
 ### Top-level pipeline — `azure-pipelines.yml`
 
 ```yaml
-trigger: none
+trigger:
+  branches:
+    include: [main]
 pr:
+  autoCancel: true
   branches:
     include: [main]
 
@@ -76,6 +79,15 @@ variables:
   - name: buildConfiguration
     value: Release
   - group: qa-test-secrets
+  - ${{ if eq(variables['Build.Reason'], 'PullRequest') }}:
+      - name: TIER_CLAUSE
+        value: '&TestCategory=smoke'
+  - ${{ elseif in(variables['Build.Reason'], 'IndividualCI', 'BatchedCI') }}:
+      - name: TIER_CLAUSE
+        value: '&(TestCategory=smoke|TestCategory=critical)'
+  - ${{ else }}:
+      - name: TIER_CLAUSE
+        value: ''
 
 stages:
   - stage: Build
@@ -114,7 +126,7 @@ stages:
       - template: pipelines/templates/allure-publish.yml
 ```
 
-The variable group qa-test-secrets is backed by Key Vault through the OIDC service connection.
+The variable group qa-test-secrets is backed by Key Vault through the OIDC service connection. `TIER_CLAUSE` is set once, by `Build.Reason`: the `else` branch (`Schedule`, `Manual`) leaves it empty, so those run every tier.
 
 ### Sharded NUnit job — `pipelines/templates/api-tests.yml`
 
@@ -309,7 +321,7 @@ jobs:
           read -r SHARD_FILTER < "$(Pipeline.Workspace)/ui-shards/$(System.JobPositionInPhase).filter"
           dotnet test UiTests/UiTests.csproj \
             --no-build -c $(buildConfiguration) \
-            --filter "($SHARD_FILTER)&TestCategory!=Flaky&TestCategory!=visual&TestCategory!=lighthouse&TestCategory!=grid" \
+            --filter "($SHARD_FILTER)$TIER_CLAUSE&TestCategory!=Flaky&TestCategory!=visual&TestCategory!=lighthouse&TestCategory!=grid" \
             --logger "trx;LogFileName=ui-shard-$(System.JobPositionInPhase).trx" \
             --results-directory $(Agent.TempDirectory)/TestResults
         displayName: Run UI tests (shard $(System.JobPositionInPhase)/$(System.TotalJobsInPhase))
@@ -345,6 +357,7 @@ jobs:
 - `--with-deps` installs OS packages through `sudo` on the agent; the 1.63.0 binding installs its own Chromium build. Do not cache browsers by default; the measured exception is *Optional: caching Playwright browsers* below.
 - `BASE_URL`, `E2E_USER` and `E2E_PASSWORD` come through OIDC: `BaseTest` throws without `BASE_URL`, and the root-namespace `AuthSetup` signs in once per shard before any fixture runs.
 - `playwright-artifacts-<n>` is published **on failure only** (`condition: failed()`): the screenshot, trace and video of each failed test plus any deliberate recording. A green run leaves the folder empty.
+- `TIER_CLAUSE` reaches the script as an environment variable (a non-secret pipeline variable is exported to every script step) and is expanded only inside the double-quoted `--filter` argument, which keeps the shell from reading its `&`, `(` and `|`. The API template's filter carries no tier clause while that suite runs whole in under 5 minutes; add the same `$TIER_CLAUSE` to it the day it passes that.
 - The quarantine lane is a second, non-gating job in this template — the same steps without `UiShards` and `strategy`, running `--filter "TestCategory=Flaky"` with `continueOnError: true` on its test step, per `qa/reporting/dotnet/skills/flaky-test-quarantine`.
 - **Running in the pinned image** instead of installing browsers — what visual baselines need (`qa/dotnet/skills/visual-regression`): give the job `container: mcr.microsoft.com/playwright/dotnet:v1.63.0-noble` and drop the install line; the image carries the .NET 10 SDK and the browsers. The tag must equal the Playwright version, and there is no `-jammy` .NET image since 1.60. `AzureCLI@2` runs inside the container, which has no Azure CLI, so a container job tests only pages that need no fetched credentials. The visual job is not a container job: it is the `docker run` step in `qa/dotnet/skills/visual-regression/references/playwright-snapshots.md` §8.
 - **Running the suite's own image** (`docker build` + `docker run` of its `Dockerfile`, report on a mounted folder): the *Container lane* in this skill's `SKILL.md`. Map secrets into the script step's `env:` (a secret variable is not exported on its own) and pass them as `-e`; the `docker run` step gates like any test step.
@@ -484,9 +497,10 @@ jobs:
 ## Rules
 
 ### Triggers
-- `trigger: none` + explicit `pr:` branches. Avoid implicit branch triggers — the YAML should be the source of truth.
-- Nightly `schedules` for the full suite. PR runs stay under 15 min by skipping perf and visual-regression unless labelled.
+- Explicit `trigger:` (main) and `pr:` branches, plus `schedules`. Avoid implicit branch triggers — the YAML should be the source of truth. A push to main runs `smoke` and `critical`.
+- Nightly `schedules` for the full suite; a `Manual` run behaves like it (no tier filter). PR runs stay under 15 min by skipping perf and visual-regression unless labelled.
 - Use `condition: and(succeeded(), eq(variables['Build.Reason'], 'Schedule'))` to gate expensive stages.
+- Only PR runs are cancelled when superseded (`autoCancel: true` under `pr:`); the `trigger:` has no `batch`, so every push to main runs to the end, and a nightly is never cancelled.
 
 ### Sharding
 - Default: 4 shards for UI, 2 for API, 1 for integration (Testcontainers cost dominates). Tune from the slowest job on the previous 10 runs.

@@ -315,7 +315,7 @@
     },
     {
       "name": "qa-dotnet",
-      "description": "Self-contained senior automation-QA plugin for .NET 10 / C#, 8-9 supported and version-aware (NUnit + RestSharp, Playwright/Selenium/Appium, NBomber, Reqnroll). Covers every discipline end-to-end: project scaffolding from zero (API/UI/mobile/performance/BDD), API/UI/mobile/performance/LLM test authoring and review, BDD living documentation, deep verification (DB, messaging, email, files, websockets), Pact contracts, chaos and feature-flag testing, mutation testing (Stryker.NET). Bundles the language-agnostic manual-QA process skills, CI/CD pipeline skills, test reporting (Allure + flaky-test quarantine), and the cross-stack OWASP-mapped security skills and qa-security agent, plus a one-call read-only conformance audit (/qa-dotnet:audit) that sweeps an existing test suite against every convention above into a saved, re-runnable findings report, and a read-only test-suite audit (test-audit) that ranks tests by upkeep against protection — install just this one plugin for a complete .NET QA toolkit.",
+      "description": "Self-contained senior automation-QA plugin for .NET 10 / C#, 8-9 supported and version-aware (NUnit + RestSharp, Playwright/Selenium/Appium, NBomber, Reqnroll). Covers every discipline end-to-end: project scaffolding from zero (API/UI/mobile/performance/BDD), API/UI/mobile/performance/LLM test authoring and review, BDD living documentation, deep verification (DB, messaging, email, files, websockets), Pact contracts, chaos and feature-flag testing, mutation testing (Stryker.NET). Bundles the language-agnostic manual-QA process skills, CI/CD pipeline skills, test reporting (Allure + flaky-test quarantine), and the cross-stack OWASP-mapped security skills and qa-security agent, plus a one-call read-only conformance audit (/qa-dotnet:audit) that sweeps an existing test suite against every convention above into a saved, re-runnable findings report, a read-only test-suite audit (test-audit) that ranks tests by upkeep against protection, and a ranked e2e automation backlog for a whole app (/qa-dotnet:e2e-backlog) that says which journeys to automate first and in which suite tier (smoke, critical, regression) — install just this one plugin for a complete .NET QA toolkit.",
       "source": "./",
       "strict": false,
       "author": {
@@ -427,6 +427,8 @@
         "./qa/manual/cross-feature-test-design",
         "./qa/manual/test-plan-writer",
         "./qa/manual/test-strategy",
+        "./qa/manual/e2e-backlog-writer",
+        "./qa/manual/suite-tiers",
         "./qa/reporting/dotnet/skills/test-reports",
         "./qa/reporting/dotnet/skills/flaky-test-quarantine",
         "./qa/dotnet/skills/rules",
@@ -455,6 +457,7 @@
         "./qa/manual/commands/feature-spec.md",
         "./qa/reporting/dotnet/commands/reporting.md",
         "./qa/manual/commands/test-plan.md",
+        "./qa/dotnet/commands/e2e-backlog.md",
         "./qa/dotnet/commands/desktop.md"
       ],
       "agents": [

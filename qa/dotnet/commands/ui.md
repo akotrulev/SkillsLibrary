@@ -14,4 +14,4 @@ Adopt the **`qa-ui-dotnet` senior automation QA engineer** role for this task.
 
 $ARGUMENTS
 
-If no task was given above, run the agent's **orientation** — detect the existing test project layout, the page objects and `data-testid` coverage available, and what flows are already covered — report the current-state map, and ask what to author, extend, or review.
+If no task was given above, run the agent's **orientation** — detect the existing test project layout, the page objects and `data-testid` coverage available, and what flows are already covered — report the current-state map, and ask what to author, extend, or review. When `docs/test-plans/e2e-backlog.md` exists, name its next queued rows as the default.
