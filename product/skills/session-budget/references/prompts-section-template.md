@@ -271,8 +271,8 @@ Traps:
 - <The implementation task before yours, by id> is being written beside you, in this working tree.
   Write a compile unit of your own (<the test project, package or spec files>), touch nothing else,
   build it by its own path (`--no-dependencies` where it references the service) and never start the
-  service or the app: a run now says nothing. Where `test-first` describes a red run against the
-  stubs, this block decides instead: you build and list, and <your implementation task> runs them.
+  service or the app: a run now says nothing. You build and list, and <your implementation task>
+  runs them.
 - Never assert the stub, `501` or the placeholder text, and assert nothing a stub could satisfy: bind to
   the generated client, the documented slugs and the agreed test ids, never to the service's code.
 - <the per-task trap: the fixture that needs a token, the AC with no visible outcome on this surface>

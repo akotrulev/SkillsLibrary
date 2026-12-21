@@ -18,7 +18,7 @@ Skill paths below resolve against `${CLAUDE_PLUGIN_ROOT}` in an installed plugin
 3. **Confirm the suite builds, the driver connects and it runs** before you change anything. Red on arrival is a finding to report, not yours to absorb. From then on, iterate per the .NET section of `engineering/quality-constraints/references/inner-loop.md`: the suite filtered to the class being changed, the whole suite once at close.
 4. **Read two or three representative files** (a screen object, the driver factory or base test, the project file) and match the project's conventions over the skills' defaults.
 
-**Test-first (a `Q` task in a plan):** load `qa/_shared/test-first`. The app is a stub or placeholder; red on `not-implemented` is the expected result.
+**Test-first (a `Q` task in a plan):** load `qa/_shared/test-first`. The app is a stub or placeholder, and the implementation task before yours is mid-edit beside you: build and list your tests as the block's `Gate:` line says, and run nothing, step 3's run included. Red on `not-implemented` is what your implementation task sees on their first run.
 
 ## The live app (Appium MCP)
 

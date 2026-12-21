@@ -214,9 +214,7 @@ spec:
 
 **A `Q` task builds and lists its tests; it does not run them.** The implementation task before its
 own is mid-edit in the same working tree, so the service cannot be started and a run there says
-nothing. The first run is its implementation task's (§5). The `Q` prompt block says so in its traps
-and its gate line, which decide over the red run that `qa-<stack>:test-first` describes; what that
-skill says about binding, tracing and data holds unchanged.
+nothing. The first run is its implementation task's (§5), as `qa-<stack>:test-first` says too.
 
 - **It builds its own compile unit without rebuilding the service's tree.** A test project that
   references the service (`WebApplicationFactory<Program>`) builds against the service's last build

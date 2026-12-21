@@ -1,6 +1,6 @@
 ---
 name: test-first
-description: Use when a plan's Q task writes acceptance tests before the implementation, red against 501 not-implemented stubs. Triggers "write the acceptance tests first". Not for unit tests (unit-testing).
+description: Use when a plan's Q task writes acceptance tests before the implementation, against the contract and its 501 not-implemented stubs. Triggers "write the acceptance tests first". Not for unit tests (unit-testing).
 disable-model-invocation: true
 ---
 
@@ -50,9 +50,9 @@ Every AC with an outcome on this surface has a test. The report lists any AC wit
 
 ## Red for the right reason
 
-A test is red on the stub's `501` `application/problem+json` `not-implemented` — in Arrange or in Act, since a setup call that reaches a stub is also the right reason — or, for a journey, on the screen's placeholder. A test that **passes** against a stub asserts nothing: fix it. A test red on a `404`, a compile error or a wrong URL has a wiring defect: fix it before stopping.
+A test is red on the stub's `501` `application/problem+json` `not-implemented` — in Arrange or in Act, since a setup call that reaches a stub is also the right reason — or, for a journey, on the screen's placeholder. A test that would **pass** against a stub asserts nothing: fix it. A test red on a `404`, a compile error or a wrong URL has a wiring defect.
 
-Run the new tests once under the task's `Gate: own tests` — the filtered command naming these tests, besides the landed tasks' tests above it — and record each test's red reason in the report. If the app cannot start in one command, the gate proves the tests load and list instead (Playwright's `--list`, or the runner's equivalent), the report says so, and the task that serves each journey turns it green.
+**In a plan you do not run the tests.** The implementation task before yours is mid-edit in the same working tree, so the service or the app cannot be started and a run says nothing. The task's `Gate: own tests` builds your test project by its own path and lists its tests (`dotnet build <project> --no-dependencies`, then `dotnet test <project> --no-build --list-tests`; Playwright's `--list`; or the runner's equivalent), and the report records the count listed. Your implementation task gives the tests their first run: it sees them red on the stub and turns them green. So check the wiring by reading before you stop: every call goes through the generated client, every locator is an agreed test id. A wiring defect you could not see is repaired by that task; what a test asserts is never changed.
 
 ## Data
 
@@ -60,7 +60,7 @@ Set up through the public API or an existing test hook, never the database. A se
 
 ## Hand-over
 
-The report lists, per implementation task, its **own-tests filter** — the test classes or files per resource group or journey. The `Q` task writes each filter into the prompt block of the implementation task below it, so that task's `Gate: own tests` runs those tests, with the tests of the landed tasks above it (the plan's close-out step 3).
+The report lists, per implementation task, its **own-tests filter** — the test classes or files per resource group or journey. The `Q` task writes each filter into the prompt block of the implementation task below it, so that task's `Gate: own tests` runs those tests (the plan's close-out step 3).
 
 ## Never
 
