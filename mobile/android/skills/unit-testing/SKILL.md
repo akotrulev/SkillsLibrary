@@ -140,7 +140,7 @@ The tests cover **at least 80% of the branches in the code the change wrote**: e
 
 ## Validation
 
-Inside a plan task, `Gate: own tests` runs this task's tests — the red run, then green — and the static checks over its files, nothing else; the gate task runs everything together, the *Coverage floor* measure included.
+Inside a plan task, `Gate: own tests` runs this task's tests — the red run, then green —, the acceptance tests bound to its deliverable and the static checks over its files, nothing else; the gate task runs everything together, the *Coverage floor* measure included.
 
 - `./gradlew testDebugUnitTest` passes on JDK 21; each test passes alone (`--tests`) and in a shuffled order; `connectedDebugAndroidTest` for the Compose rules that need a device.
 - Mutate one rule in the code under test; a test fails with a message naming the value.

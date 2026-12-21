@@ -11,7 +11,7 @@ description: Use when about to claim work is done, fixed or passing, or before c
 
 `quality-constraints` is the during-work counterpart to this end-of-work evidence check.
 
-**Inside a plan task, the prompt block's `Gate:` line decides what you run:** a `Gate: own tests` task runs exactly the commands its block names — a scoped build, the tests it wrote itself and the static checks over its files — reports those results, and leaves them green; it runs no other task's tests, no acceptance tests, no coverage measurement and no unfiltered suite, which are the gate task's. A task with nothing runnable, such as a docs-only task, says so on its `Gate: none` line and claims nothing passes.
+**Inside a plan task, the prompt block's `Gate:` line decides what you run:** a `Gate: own tests` task runs exactly the commands its block names — a scoped build, the tests it wrote itself, the acceptance tests it must turn green and the static checks over its files — reports those results, and leaves them green; it runs no other task's tests, no coverage measurement and no unfiltered suite, which are the gate task's. A task with nothing runnable, such as a docs-only task, says so on its `Gate: none` line and claims nothing passes.
 
 **The evidence is a command's output, never a look.** Do not launch the app, drive a browser, simulator or emulator, call an endpoint by hand, start a dry run or read back a screenshot to see that your work behaves, and do not walk the requirements as a checklist. The tests are the check. What no test covers is reported as **unverified**, in those words, and never as passing.
 

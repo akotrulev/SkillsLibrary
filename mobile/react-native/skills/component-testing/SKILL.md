@@ -185,7 +185,7 @@ The tests cover **at least 80% of the branches in the code the change wrote**: e
 
 ## Validation
 
-Inside a plan task, `Gate: own tests` runs this task's tests — the red run, then green — and the static checks over its files, nothing else; the gate task runs everything together, the *Coverage floor* measure included.
+Inside a plan task, `Gate: own tests` runs this task's tests — the red run, then green —, the acceptance tests bound to its deliverable and the static checks over its files, nothing else; the gate task runs everything together, the *Coverage floor* measure included.
 
 - Every `render` / `fireEvent` / `act` / `renderHook` in the diff is preceded by `await`.
 - `npx jest` is green, with no "not wrapped in act" warnings and no open-handle warning.

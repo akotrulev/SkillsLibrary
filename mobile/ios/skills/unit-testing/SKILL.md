@@ -180,7 +180,7 @@ The tests cover **at least 80% of the code the change wrote**: every type it cre
 
 ## Validation
 
-Inside a plan task, `Gate: own tests` runs this task's tests — the red run, then green — and the static checks over its files, nothing else; the gate task runs everything together, the *Coverage floor* measure included.
+Inside a plan task, `Gate: own tests` runs this task's tests — the red run, then green —, the acceptance tests bound to its deliverable and the static checks over its files, nothing else; the gate task runs everything together, the *Coverage floor* measure included.
 
 - The unit test plan passes on a simulator and, for packages, `swift test` on the host; each test passes alone (`-only-testing`) and in a shuffled order.
 - Mutate one rule in the code under test; a test fails with a message naming the value.

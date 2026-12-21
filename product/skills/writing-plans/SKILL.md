@@ -38,7 +38,8 @@ states its own plan rules, those win, and where this skill and the rule file dis
    context above it, so `## 1. What already exists, and what is missing` and the sections that decide
    the work are written *before* any task is.
 3. **Every task gates its own work; the gate task gates the plan** (plan-format §5): a task runs the
-   tests it wrote, the gate task runs everything together, and no task checks anything by hand.
+   tests it wrote and the acceptance tests bound to it, the gate task runs everything together, and no
+   task checks anything by hand.
 
 **The unit of work is a task.** A plan is one flat, ordered list of them, ids prefixed by the family of
 work (`B1`, `B2`, then `P1`), never a "slice", "phase" or "stage" nor grouped into one. A task's
@@ -112,11 +113,14 @@ them — the sequence itself carries the ordering, and the third task is "the th
   Tasks with disjoint files and different trees are the ones that run in parallel.
 - **The order of a plan with acceptance tests, `TD` tasks and the two closing tasks** are in
   plan-format §4 (order, `TD`) and §5 (the gate task, `DOC1`), and in `rules/plans.md`: the contract
-  and stubs first, then the test tasks (`TD`, `Q`) and the implementation tasks beside each other.
-- **Code never waits for tests, and a client never waits for its server.** An implementation task's
-  `**Depends on:**` holds the contract task and the tasks it overlaps, nothing else: no `TD` or `Q`
-  task, and no `be` task on an `fe`, `mobile` or `desktop` task that binds to the contract. Cut the
-  tasks so the lines stay apart: the acceptance-test project builds without the service's tree.
+  and stubs first, then the tests one task ahead of the code.
+- **Pair every implementation task with its own `Q` task, and keep the tests one ahead.** `Q1`, then
+  `B1` beside `Q2`, then `B2` beside `Q3`: an implementation task's `**Depends on:**` holds its own `Q`
+  task, the contract task and the tasks it overlaps; a `Q` task's holds the test-plan task and the `Q`
+  task before it, never an implementation task. Cut the `Q` tasks to match the implementation tasks,
+  each writing a compile unit of its own (its own test project, package or spec files), and keep `Q1`
+  small so the first code starts early. A client task binds to the contract and does not wait for its
+  server task.
 - **Prerequisites a human must do come first**, as their own tasks with `Agent: human` and an
   `**Owner:**` line (an account, an API key, a run only they can start).
 - **Fill the session, then stop.** Merge consecutive same-stack work into one task until it would
@@ -185,8 +189,8 @@ an input to how the task is written.
 | A registration, config key, or migration entry | 0.5k |
 
 **Per task, once:** the output it reads back, **10k** for any code task (its commit and diff, plus its
-own gate's output), or **15k plus 3k per earlier code task** for the gate task (the first run of the
-acceptance tests, the whole set, the coverage floor and the fix loop they trigger);
+own gate's output; ~8k more when it starts the app for a journey), or **12k plus 2k per earlier
+task** for the gate task (the whole set, the coverage floor included, and the fix loop it triggers);
 then **× 1.2** on the sum for conversation and tool churn.
 
 `Budget = (floor + skills + sections + orientation + files + read-back) × 1.2`
@@ -221,8 +225,8 @@ in §5, the close-out in §7, and the standards in `rules/plans.md`. Four things
   block's `**Depends on:**` reduced to ids, overlap edges included, no prose. The last runnable task
   waits for every task that nothing else waits for, and the preamble's one line says what runs together.
 - **Every task that writes code or tests carries `**Gate: own tests**`** with the commands named,
-  filtered by file or class (plan-format §5): the tests the task wrote and the static checks, or for
-  a `Q` task the build and the list of its tests. Each task's bullets name the branches its tests must
+  filtered by file or class (plan-format §5): the tests the task wrote, the acceptance tests bound to
+  it and the static checks, or for a `Q` task the build and the list of its tests. Each task's bullets name the branches its tests must
   reach, as `OrderServiceTests` does in the format reference's deliverable table.
 - **No bullet and no prompt asks for a check by hand** (plan-format §5): no launching the app, no
   call to an endpoint, no dry run, no screenshot. What needs proving gets a test in the bullets.
@@ -246,9 +250,9 @@ criteria. Fix what you find inline; a spec requirement with no task gets a task.
 4. **Type consistency.** Types, signatures and property names in later tasks match what earlier tasks
    define: `clearLayers()` in B3 and `clearFullLayers()` in B7 is a bug.
 5. **Order.** At each task, everything it needs comes from a task above it, and every `Depends on` points
-   backwards. The contract, the schema and the stubs come before any `Q` or implementation task; no
-   implementation task depends on a `TD` or `Q` task, and no client task on its server task, unless
-   the two share a file or a build tree.
+   backwards. The contract, the schema and the stubs come before any `Q` task; every implementation
+   task with acceptance criteria depends on its own `Q` task and on no later one; no `Q` task depends
+   on an implementation task; no client task depends on its server task unless they share a file.
 6. **Parallel order.** Every block opens with a `Depends on:` line of ids only, equal to its task
    block's; tasks whose `Files` overlap, or that build one tree, are ordered by an edge; the
    `Runs beside` column lists only pairs with disjoint files and different trees.

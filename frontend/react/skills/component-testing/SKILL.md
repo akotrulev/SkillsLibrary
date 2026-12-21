@@ -158,7 +158,7 @@ The tests cover **at least 80% of the branches in the code the change wrote**: e
 
   `% Branch` on the `All files` row is the number; `Uncovered Line #s` points at the misses. **Name the files**: Vitest 4 reports only the files a test loaded, so an untested new component vanishes from the table instead of counting as 0% unless `--coverage.include` lists it.
 - **Below 80%, write the missing tests.** The uncovered lines are the list.
-- **Gate.** Inside a plan task, `Gate: own tests` runs this task's tests — the red run, then green — and the static checks over its files, nothing else; the gate task runs everything together, the *Coverage floor* measure included.
+- **Gate.** Inside a plan task, `Gate: own tests` runs this task's tests — the red run, then green —, the acceptance tests bound to its deliverable and the static checks over its files, nothing else; the gate task runs everything together, the *Coverage floor* measure included.
 
 ## Pure-logic tests (no renderer)
 

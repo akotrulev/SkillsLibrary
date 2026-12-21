@@ -140,7 +140,7 @@ Server-rendered assertions read the **raw HTML**, not the hydrated page: a brows
 - Every `csr` route: a deep link and a refresh land on the route, not a 404.
 - Interaction on a server-rendered page waits for the hydration signal before acting (below), never for visibility: SSR elements are visible before they are clickable.
 
-**Build gate — asserted by tests (the `fe` task's own, or the acceptance tests the gate task runs), never by opening a browser:**
+**Build gate — asserted by tests (the `fe` task's own and the acceptance tests it turns green), never by opening a browser:**
 
 - No hydration-mismatch warning in the console on any server-rendered route.
 - With JavaScript disabled, every `ssg`/`isr`/`ssr` route shows its main content and working links.

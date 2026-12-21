@@ -66,8 +66,8 @@ Add up the lines that apply, then apply the churn multiplier. Everything is in t
 
 | Line | Estimate |
 |---|---|
-| The output the task reads back — its own commit and diff plus its gate's output, on any code task | **10k** |
-| The **gate task only**: the first run of the acceptance tests, the whole set, the coverage floor, and the fix loop they trigger across the plan | 15k, plus 3k per earlier code task |
+| The output the task reads back — its own commit and diff plus its gate's output, on any code task | **10k**, plus ~8k when it starts the app for a journey |
+| The **gate task only**: the whole set, its output, the coverage floor, and the fix loop it triggers across the plan | 12k, plus 2k per earlier task |
 | Conversation, tool churn, re-reads after edits | **× 1.2** on the sum of everything above |
 
 So: `Budget = (floor + skills + spec sections + orientation + files + read-back) × 1.2`, with read-back 10k + the task's own gate output on any code task.
@@ -132,7 +132,7 @@ everything that session needs and names nothing it does not:
 - **The traps**: the two to four things specific to that task. The convention that is easy to miss, the
   file that looks like the pattern but is not, the migration that must run before the test, the
   down-level API that does not exist here. This is the part the prompt adds, and it is what earns it.
-- **The gate line**, in the form of `plan-format.md` §5: `Gate: own tests — <commands>` on every block that writes code or tests, `Gate: none — <why>` only on a block with nothing runnable, and on the gate block the project's own commands for the whole set, in run order, with the fix loop and its narrowest-rerun and rerun-failed commands filled in. A `Q` block builds its test project and lists its tests, running none; any other code block runs the tests it wrote and expects **green**. No block asks for a check by hand.
+- **The gate line**, in the form of `plan-format.md` §5: `Gate: own tests — <commands>` on every block that writes code or tests, `Gate: none — <why>` only on a block with nothing runnable, and on the gate block the project's own commands for the whole set, in run order, with the fix loop and its narrowest-rerun and rerun-failed commands filled in. A `Q` block builds its test project and lists its tests, running none; any other code block runs the tests it wrote and the acceptance tests bound to it, and expects **green**. No block asks for a check by hand.
 - **A `TD` block** names one of two agents. The test-plan block (`qa-test-planner`) reads the spec's
   `## Acceptance criteria` whole (or, on a backlog, the stories it covers), the surfaces by section,
   and the repo for the harness; the test-case block
@@ -144,10 +144,11 @@ everything that session needs and names nothing it does not:
   the spec), `docs/specs/validation-catalog.md`, the ACs it proves (`SPEC<NNN>-AC3…AC5`), and the OpenAPI asset's
   path from the contract task's `As built`. Its traps are never asserting the stub, binding to the
   contract and the test ids and never to code, and leaving the implementation's files alone: it runs
-  beside the tasks that write them. It ends by writing its filters into the gate block.
+  beside the implementation task before its own. It writes a compile unit of its own and ends by
+  writing its filter into its implementation task's block.
 - **An implementation block in a plan with `Q` tasks** carries the read-only rule verbatim
-  (`plan-format.md` §4), depends on no `TD` or `Q` task, and has `Gate: own tests` expecting green on
-  the tests it wrote. It runs no acceptance test.
+  (`plan-format.md` §4), depends on its own `Q` task and on no later one, names the `Q` tests it turns
+  green and the filter that runs them, and has `Gate: own tests` expecting green.
 - **The close-out.** The reading list names the plan's `## Close-out — every task` last, and the
   block's final line is `Close out per the plan's "Close-out — every task" before you stop.` Only
   what is specific to this task goes above that line — which block below it binds to what it lands,
@@ -195,11 +196,11 @@ The standards the `**Budget:**` lines and the prompt blocks must meet are the pr
 3. No task was split or merged in a way that breaks one deliverable, one stack, one agent, or whole work at the boundary.
 4. `## Prompts — one per task` has one block per task that has not landed — no more (a landed task's block is deleted), no fewer (a task with no block is a session nobody knows they can start), and each `Blocked on <id>` placeholder is matched by a bullet on that task.
 5. Every block names one task, an exact agent, exact skills, and **sections** rather than artifacts, and carries its traps.
-6. The gate block runs the whole set with the project's own commands and the fix instruction. Every other code block says `Gate: own tests` with its filtered commands: the tests it wrote, expecting green, or for a `Q` block the build and the list; `Gate: none` carries its reason. Every implementation block in a plan with `Q` tasks repeats the read-only rule and depends on no `TD` or `Q` task. No block holds a check by hand.
+6. The gate block runs the whole set with the project's own commands and the fix instruction. Every other code block says `Gate: own tests` with its filtered commands: the tests it wrote and its bound acceptance tests, expecting green, or for a `Q` block the build and the list; `Gate: none` carries its reason. Every implementation block in a plan with `Q` tasks repeats the read-only rule and depends on its own `Q` task, never a later one. No block holds a check by hand.
 7. `## Close-out — every task` sits directly above `## Prompts — one per task`, verbatim from plan format §7; every block names it last in its reading list and ends with its close-out line; and the block that will delete the **last** one is the one the filing falls to.
 8. Blocked tasks appear with their blocker and its owner.
 9. A plan that delivers a feature's acceptance criteria has its `TD` blocks (the test plan, then the test cases) above the `Q` blocks, each `Gate: none` with its reason; the last block is `DOC1`, the documenter agent, with the doc lint as its gate, or the header says why there is none.
 
 ## Version policy
 
-The cost model is calibrated for a ~200k-token working window with the target set at one comfortable session inside it. It is stack-agnostic — a file is a file. The one stack-sensitive line is the gate read-back: a project whose test suite prints thousands of lines pays more than these constants, and the orientation pass is where that is discovered. The gate task's constant was re-set on 2026-12-21, when the acceptance tests' first run and the coverage measurement moved into it, and has not been measured on a finished plan yet. Adjust the constant for the project and say that you did; do not carry a number that the first session disproved.
+The cost model is calibrated for a ~200k-token working window with the target set at one comfortable session inside it. It is stack-agnostic — a file is a file. The one stack-sensitive line is the gate read-back: a project whose test suite prints thousands of lines pays more than these constants, and the orientation pass is where that is discovered. Adjust the constant for the project and say that you did; do not carry a number that the first session disproved.

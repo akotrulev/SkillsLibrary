@@ -158,26 +158,28 @@ the chat route's request shape and stream ~10k, writes ~40k, test output ~15k.
 
 - **`Q` is the acceptance-test family:** ids `Q1…Qn`, stack `qa`, agent `qa-api-<stack>` / `qa-ui-<stack>` /
   `qa-mobile-<stack>`, skills including `qa-<stack>:test-first`.
-- **Order: the contract first, then the tests and the code beside each other** (2026-12-21). Everything
-  both sides bind to comes first: the schema, the contract, the shared types and **the stubs**. From
-  there two lines of work run in parallel: the test tasks (`TD`, then `Q`, written against the
-  contract) and the implementation tasks (backend, shared packages, frontend, mobile, desktop). **An
-  implementation task depends on the contract task and on the tasks it shares files or a build tree
-  with, never on a `TD` or `Q` task.** A client task binds to the contract, not to the server: an
-  `fe`, `mobile` or `desktop` task does not wait for the `be` task that implements its endpoint. The
-  gate task waits for both lines.
-- **Each deliverable names what its own task can prove.** A `Q` task's names its tests and that they
-  load: "every endpoint in the spec's `## API surface` and every criterion of
-  `docs/specs/014-orders-design.md` AC1–AC9 has an acceptance test in
-  `services/orders/tests/Orders.AcceptanceTests/`, each citing its `AC<k>`, and all 14 build and list."
-  An implementation task's names what it builds and its unit tests: "`POST /orders` and
-  `GET /orders/{id}` answer as the spec's Orders blocks say, in place of their stubs, and B3's unit
-  tests cover its branches." **The gate task's names the acceptance tests it turns green**: "the 14
-  Orders acceptance tests from Q1 pass against B1–B3."
+- **Order: the contract first, then the tests one task ahead of the code** (2026-12-21). Everything
+  both sides bind to comes first: the schema, the contract, the shared types and **the stubs**. Then
+  the plan pairs its work: **each implementation task has its own `Q` task**, the acceptance tests for
+  exactly what that task builds. `Q1` is written first; when it lands, `B1` starts, and `Q2` is
+  written beside it; when `Q2` and `B1` have landed, `B2` starts beside `Q3`. **An implementation task
+  depends on its own `Q` task, never on a later one, and a `Q` task never waits for an implementation
+  task**, so the test line stays ahead and no session sits idle. A client task binds to the contract,
+  not to the server: an `fe`, `mobile` or `desktop` task does not wait for the `be` task that
+  implements its endpoint.
+- **Each `Q` task writes a compile unit of its own**: its own test project in .NET, its own package in
+  Go, its own spec files in Playwright or Vitest. The implementation task that runs `Q1`'s tests then
+  builds nothing of the half-written `Q2` beside it.
+- **Each deliverable names its tests.** A `Q` task's names them and that they load: "every endpoint in
+  the spec's Orders blocks and every criterion of `docs/specs/014-orders-design.md` AC1–AC9 has an
+  acceptance test in `services/orders/tests/Orders.AcceptanceTests/`, each citing its `AC<k>`, and all
+  14 build and list." **An implementation task's names the acceptance tests it turns green**: "the 14
+  Orders acceptance tests from Q1 pass, and B1's unit tests cover its branches."
 
-**Acceptance tests are read-only.** A rule every implementation prompt repeats, verbatim:
+**Acceptance tests are read-only to implementers.** A rule every implementation prompt repeats,
+verbatim:
 
-> The acceptance tests a `Q` task writes are the spec, and they are **read-only** to every other task. Never edit, skip, delete or weaken one: not its assertion, its data or its timeout. You do not run them: the gate task does. A test you believe is wrong is a dated `D<n>` with both readings; the gate task resolves it with the user.
+> The acceptance tests a `Q` task wrote are the spec, and they are **read-only** to every later task. Never edit, skip, delete or weaken one: not its assertion, its data or its timeout. Yours is their first run, so a test that never reaches your code (a compile error, a fixture that does not start, a path or a setup call the contract does not have) has a wiring defect: repair that and nothing else, and name the test and the repair in `As built`. A test you believe is wrong is a dated `D<n>` with both readings, and it stays red; the gate task resolves it with the user.
 
 **Plans that deliver a feature add the test-design family, `TD`.** Where the plan builds a feature
 spec's `## Acceptance criteria` (`AC1…ACn` in `docs/specs/NNN-<feature>-design.md`), testing is planned
@@ -200,8 +202,7 @@ spec:
 - **Fill the session.** A test-plan task and a test-case task each cover the plan's feature in one
   session; on a story backlog, one covers as many epics or stories as fit its budget.
 - **Order:** after everything both sides bind to (the contract and the stubs, so the harness and the API
-  surface are looked up, not proposed), **before the `Q` tasks**, and beside the implementation tasks,
-  which wait for neither. A `Q` task depends on the test-plan task and automates the scenarios that plan
+  surface are looked up, not proposed), and **before the `Q` tasks**. A `Q` task depends on the test-plan task and automates the scenarios that plan
   binds to its agent, each test carrying its `TP-` id beside its `AC<k>`. The test-case tasks depend on
   the test-plan task and block nothing.
 - **Gate:** `**Gate: none** — a test plan and a test-case suite are documents; the agent's own review
@@ -211,18 +212,17 @@ spec:
 - **Left out only on an answer.** A plan with acceptance criteria and no `TD` tasks records, in its
   header, who opted out and why. A plan with none (an internal refactor, a tool) has no `TD` tasks.
 
-**A `Q` task builds and lists its tests; it does not run them.** The implementation may be mid-edit in
-the same working tree, so no run there says anything. The first run is the gate task's (§5). The `Q`
-prompt block says so in its traps and its gate line, which decide over the red run that
-`qa-<stack>:test-first` describes; what that skill says about binding, tracing and data holds unchanged.
+**A `Q` task builds and lists its tests; it does not run them.** The implementation task before its
+own is mid-edit in the same working tree, so the service cannot be started and a run there says
+nothing. The first run is its implementation task's (§5). The `Q` prompt block says so in its traps
+and its gate line, which decide over the red run that `qa-<stack>:test-first` describes; what that
+skill says about binding, tracing and data holds unchanged.
 
-- **The acceptance-test project builds without the service's tree.** It binds to the generated client,
-  the agreed test ids and the documented error slugs, and drives a running service; it references none
-  of the service's projects. That is what lets it be written beside the implementation.
-- **Where the project's acceptance tests host the service in-process** (`WebApplicationFactory<Program>`,
-  `@SpringBootTest`), the test project builds the service's tree, so the overlap edge of the
-  `**Depends on:**` row applies: the `Q` task depends on the implementation tasks of that tree and runs
-  after them, still written from the contract and the spec, never from the code.
+- **It builds its own compile unit without rebuilding the service's tree.** A test project that
+  references the service (`WebApplicationFactory<Program>`) builds against the service's last build
+  output: `dotnet build tests/Orders.AcceptanceTests --no-dependencies`, then
+  `dotnet test tests/Orders.AcceptanceTests --no-build --list-tests`. A suite that drives a running
+  service builds by its own path the same way.
 - **A test asserts behaviour a stub cannot give**, and never the stub: not `501`, not the
   `not-implemented` slug, not a screen's placeholder text.
 
@@ -232,17 +232,21 @@ prompt block says so in its traps and its gate line, which decide over the red r
 builds what it touched and runs:
 
 - the tests it wrote itself in this plan, filtered by file or class;
+- the acceptance tests bound to its own deliverable (its `Q` task's, usually one to three files), which
+  it turns green;
 - the static checks (typecheck, lint, format) over the files it touched.
 
-Nothing else. Not the tests of the tasks landed above it, not the acceptance tests a `Q` task wrote,
-not a coverage measurement, not a production build or an e2e run, and never another plan's tests, the
-smoke suite or the unfiltered suite: those are the gate task's, once. A task designs its unit tests
-branch by branch against the floor below, and the gate task measures the result. It runs on a small
-core budget, on ports of its own, and never under a machine-wide test lock, so the tasks of a plan (or
-of plans side by side) gate at once. Its `**Gate:**` line names those exact commands.
+Nothing else. Not the tests of the tasks landed above it, not a coverage measurement, and never another
+plan's tests, the smoke suite or the unfiltered suite: those are the gate task's, once. A task designs
+its unit tests branch by branch against the floor below, and the gate task measures the result. It runs
+on a small core budget, on ports of its own, and never under a machine-wide test lock, so the tasks of
+a plan (or of plans side by side) gate at once. Its `**Gate:**` line names those exact commands.
 
 - **An implementation task** (`be`, `ts`, `fe`, `mobile`, `desktop`): the unit, component and
-  integration tests it wrote, plus the static checks over what it touched.
+  integration tests it wrote and its bound acceptance tests, plus the static checks over what it touched.
+- **A journey test that needs more than its own task built** (a screen and the endpoint behind it)
+  first runs in the task that lands the last piece, when that task can start the app in one command
+  on ports of its own; otherwise in the gate task.
 - **A `Q` task**: builds its test project and lists its tests (§4). It runs none of them.
 - **A red build on arrival is the task's to fix**, whichever task left it, and `As built` names that
   task. A red build at a task boundary is a finding about the task that left it.
@@ -257,11 +261,10 @@ test (one it writes, or a `Q` acceptance test), or it is written in `Status:` as
 
 **The gate task is the last task that builds and runs code** — "the last runnable task" everywhere in this
 document. It is the plan's **one run under the project's test lock**: the project's smoke suite plus every test
-the plan wrote. It is **the first run of the acceptance tests against the implementation**, and the first
-time the tasks' tests run together. It runs the whole set, **turns it green by the fix loop below rather
-than handing anything back**, ends with the coverage floor when the plan writes code, checks each test
-plan's Definition of Done (§4), and records in `Status:` what is built but unverified. It holds no feature
-work when the plan has any, and it writes no product documentation.
+the plan wrote, the first time they all run together. It runs the whole set, **fixes what it finds
+rather than handing it back** by the fix loop below, ends with the coverage floor when the plan writes
+code, checks each test plan's Definition of Done (§4), and records in `Status:` what is built but
+unverified. It holds no feature work when the plan has any, and it writes no product documentation.
 
 **The documentation task is the plan's last task**, after the gate task and depending on it:
 
@@ -311,18 +314,19 @@ isolation (shared data, test order) or in the gate's scheduling (suites competin
 it in the code, in shared setup the task owns, or in the gate script; never rerun until it happens to
 pass.
 
-**In an acceptance test, the gate task repairs wiring and nothing else.** Its run is the first those
-tests get, so a test that never reaches the behaviour it specifies (a compile error, a fixture that
-does not start, a path or a setup call the contract does not have) is repaired there, and `As built`
-names each test and the repair. What a test **asserts** stays read-only (§4): its expected value, its
-data, its timeout. A test the gate believes wrong is a dated `D<n>` with both readings, it stays as it
-is, and the task asks the user.
+**In an acceptance test, a task repairs wiring and nothing else.** The task that runs a test first (its
+implementation task, or the gate task for a journey no task could start) may find that the test never
+reaches the behaviour it specifies: a compile error, a fixture that does not start, a path or a setup
+call the contract does not have. It repairs that, and `As built` names each test and the repair. What
+a test **asserts** stays read-only (§4): its expected value, its data, its timeout. A test believed
+wrong is a dated `D<n>` with both readings, it stays as it is, and the gate task resolves it with the
+user.
 
 **The `Gate:` line takes one of three forms:**
 
 | Form | On | Runs |
 |---|---|---|
-| ``**Gate: own tests** — `<command>`, `<command>`. Do not run the unfiltered suite.`` | every task that writes code or tests, the default | exactly its commands: a scoped build, the tests it wrote itself, filtered, and the static checks over what it touched; a `Q` task's build its test project and list its tests |
+| ``**Gate: own tests** — `<command>`, `<command>`. Do not run the unfiltered suite.`` | every task that writes code or tests, the default | exactly its commands: a scoped build, the tests it wrote itself and the acceptance tests bound to its deliverable, filtered, and the static checks over what it touched; a `Q` task's build its test project and list its tests |
 | `**Gate: none** — <why nothing here is runnable>.` | only a task with nothing runnable, such as a docs-only task | nothing, and it says so |
 | `**Gate (this is the last runnable task …):**` | the last runnable task | the whole set in run order, ending with the coverage floor |
 
@@ -332,16 +336,17 @@ is, and the task asks the user.
   `go test -race ./internal/orders/...`, `npx vitest run src/orders`. A few commands on one line are
   normal; the unfiltered whole suite never is.
 - **A `Q` task's commands build its test project by its own path and list its tests**:
-  `dotnet build tests/Orders.AcceptanceTests`, then `dotnet test tests/Orders.AcceptanceTests --no-build --list-tests`;
+  `dotnet build tests/Orders.AcceptanceTests --no-dependencies`, then
+  `dotnet test tests/Orders.AcceptanceTests --no-build --list-tests`;
   `npx playwright test --list e2e/booking.spec.ts`. The count listed is the count the deliverable names.
   **An implementation task's commands build what it touched and run the unit, component and
-  integration tests it wrote, then the static checks over its files.**
-- **The acceptance tests first run in the gate task**, with the project's smoke suite, in its one
-  locked run.
+  integration tests it wrote, the acceptance tests bound to its deliverable (they must turn green),
+  then the static checks over its files.**
 - **When a task's own tests need a running service**, the command starts it the project's own way
-  (a Testcontainers fixture, the compose file) on ports of its own, and the block says so.
-- **A test a task believes wrong stays as it is** (§4): it is a dated `D<n>`, and the gate task
-  resolves it with the user.
+  (a Testcontainers fixture, the compose file, Playwright's `webServer`) on ports of its own, and the
+  block says so.
+- **A test a task believes wrong is the one thing that stays red** (§4): it is a dated `D<n>`, and
+  the gate task resolves it with the user.
 
 **The gate ends with the coverage floor over the whole plan, measured there once**, whenever the plan
 wrote code: unit tests cover **at least 80% of the branches in the code the plan
@@ -384,9 +389,9 @@ Grafana stack to look for one.
 the plan — a run the user starts, a credential, a decision — the gate belongs to the last task that can
 actually run, and the blocked tasks sit below it carrying their own gate for whenever they run.
 
-**What a halfway stop leaves, stated once in the plan:** each landed task's own tests green, but nothing
-has run them together: until the gate task the acceptance tests written by `Q` tasks have not run against
-the implementation, the whole suite has not run and coverage has not been measured.
+**What a halfway stop leaves, stated once in the plan:** each landed task's own tests and its bound
+acceptance tests green, but nothing has run them together: until the gate task the whole suite has not
+run, the journeys no task could start have not run, and coverage has not been measured.
 
 ## 6. `## Prompts — one per task`
 
@@ -412,7 +417,8 @@ starts it"). Then the task table:
 B1, B2 runs beside Q1; B3 waits for both and runs the whole set."* — and the table's `Runs beside` column names,
 per task, the tasks it can run in parallel with (`—` for none). Tasks that run together share one working
 tree, so a pair may run beside each other only when their `Files` are disjoint and they build different
-trees. **The last runnable task waits for every task that nothing else waits for**, so it starts last.
+trees. A `Q` task is the one exception to the second half: it builds only its own compile unit (§4), so
+it runs beside an implementation task of the service it tests. **The last runnable task waits for every task that nothing else waits for**, so it starts last.
 
 The table is the plan's index — it is how a reader sees the order, the routing and the cost without
 opening a block — and it includes rows for the steps **the user** performs, because a plan that hides
@@ -614,12 +620,13 @@ These are plan failures, not style:
 - A task with no `**Agent:**` line, or one naming two agents; a task naming two stacks
 - A `**Budget:**` with no drivers behind it
 - A task with no `**Gate:**` line, a code task whose gate runs nothing, or an intermediate task that runs
-  the unfiltered whole suite, another plan's tests, another task's tests, an e2e run or a coverage
-  measurement
+  the unfiltered whole suite, another plan's tests, another task's tests or a coverage measurement
 - A gate line, a bullet or a prompt that has the agent check behaviour by hand: launching the app,
   calling an endpoint, a dry run, a screenshot read back, a telemetry query, a checklist walk
-- An implementation task that depends on a `TD` or `Q` task, or a client task that depends on the
-  server task behind its endpoint, where the two share no file and no build tree
+- An implementation task with acceptance criteria and no `Q` task of its own, one that depends on a
+  later task's `Q`, a `Q` task that waits for an implementation task, or a client task that depends on
+  the server task behind its endpoint where the two share no file and no build tree
+- Two `Q` tasks writing into one compile unit
 - A plan with no last task running the whole set, unless it is a run plan whose header says
   `Gate task: none — <why>` (§5)
 - A plan that changes behaviour and does not end with a documentation task run by the documenter agent,
