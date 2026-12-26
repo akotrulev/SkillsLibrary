@@ -9,3 +9,4 @@ product/bundled/notebooklm/data/
 product/bundled/notebooklm/.venv/
 tools/dotnet-samples/**/bin/
 tools/dotnet-samples/**/obj/
+tools/dotnet-samples/**/*.received.*

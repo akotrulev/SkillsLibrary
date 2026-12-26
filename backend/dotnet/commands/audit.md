@@ -16,7 +16,7 @@ Run a **be-dotnet conformance audit** on this repository: sweep the service agai
 
 **Evidence is static-first.** Read code, cite `file:line`, tag `#confirmed` / `#inferred`, and name the search behind every negative claim. Only run `dotnet build` / `dotnet test` / analyzers or probe a live service if the user explicitly opts in for this audit — and let execution corroborate a code trace, never replace it.
 
-**Version gate first.** Detect the TFM (net8/9/10, and any mix — a mixed solution is finding A2), the EF Core major, and `Nullable` state before judging anything. Never flag a down-level project for lacking an up-level API, and never propose one as a fix.
+**Version gate first.** Detect the TFM (net10/net11, or net8/net9, which are out of support since 2026-11-10 — finding A3; a mixed solution is finding A2), the EF Core major, and `Nullable` state before judging anything. Never flag a down-level project for lacking an up-level API, and never propose one as the fix of another finding.
 
 **Scope limiter (optional):**
 

@@ -9,8 +9,9 @@
 - **The agent decides on facts** (volume, read/write ratio, latency, staleness), can read official documentation, says
   what it assumed and what it did not verify, and has an eval suite that shows whether the plugin helps.
 
-**Status:** `S1` is built: the sample guard and the persistence samples. Next: `S2`. The guard covers `database-code` only;
-41 fences of the other skills still have no source until `S3`. Every finding in §1 marked "run" was reproduced on 2026-12-26 with SDK
+**Status:** `S1` and `S2` are built: the sample guard, and the persistence, pattern and unit-test samples. Next: `S3`. 19
+fences, all in `auth0`, `cognito` and the two telemetry skills, still have no source until `S3`. Built but unverified: the
+text's claims about .NET 8, 9 and 11, because the samples are compiled on .NET 10 only. Every finding in §1 marked "run" was reproduced on 2026-12-26 with SDK
 10.0.405, EF Core 10.0.16, Npgsql EF 10.0.4 and PostgreSQL 18; the others are readings of the files.
 
 **Test design:** none. The plan serves no stories: it changes skill text, one agent, manifest entries and repo tools.
@@ -466,6 +467,16 @@ project reads two files.
 contexts, and `ApplyConfigurationsFromAssembly` alone would pull each one's entities into all the others. The filter is
 in the shown sample too, with its reason. Cost: one more line for a project with one context.
 
+**D13 (2026-12-26, S2) — A handler over a `DbContext` is not a unit-test target in the text, but this library tests its
+own that way.** §4.2 asks for a unit test that the handler saves; `rules/dotnet-tests.md` forbids substituting
+`DbContext`, and D5 keeps a real database with `qa-api-dotnet`. So `unit-testing` sends "it stores the row" to that peer.
+Here a `SaveChangesInterceptor` over a real, unconnected context shows the save in `UNIT`, and a `Database` test reads
+the row back. Cost: a project that uses only be-dotnet has no test of its own for a missing `SaveChangesAsync`.
+
+**D14 (2026-12-26, S2) — The references of `unit-testing` belong to S2, and `Verify.NUnit` is pinned at 32.0.0 here.** No task
+named the 8 fences in `unit-testing/references/`, while S3's gate needs them covered. 32.0.0 is the last version
+without the maintenance fee; it runs on NUnit 5. Cost: the sample does not follow Verify's current line.
+
 ---
 
 ## Answered questions (2026-12-26)
@@ -525,6 +536,15 @@ Every task works in this repo, in `docs`, and runs alone: all of them add to the
 - Unit tests: the handler saves; the decorator retries the read only.
 
 **Not in S2:** auth and telemetry files (S3); the checklist (R2); the agent file (R1); any other plugin (§6).
+
+**As built (2026-12-26):**
+- **Samples:** `src/Samples/Patterns/` and `src/Samples/UnitTesting/`. CHECK prints `OK` for the three skills, the four references of `unit-testing` (D14) and `database-code`; BUILD has 0 warnings.
+- **Tests:** 32 unit tests (19 `Patterns`, 13 `UnitTesting`) and 4 database tests pass. `PlaceOrderHandlerTests.Should_SaveTheOrder_When_ItIsPlaced` and `OrderHandlersDatabaseTests.Should_StoreTheOrder_When_ItIsPlaced` prove the stored order; `RetryingPriceCatalogTests` proves three reads and one write. Broken on purpose in a scratch copy, each of these made a test fail: no save, a save without the token, a retried write.
+- **Handlers:** `PlaceOrderHandler` is a plain class on `OrdersDbContext`. `ICommandHandler<TCommand, TResult>` with `LoggingHandler` comes with the second concern and is wired with Scrutor; the price decorator is wired by hand and retries through a `Polly.Extensions` pipeline.
+- **The module boundary test was too weak:** `ResideInNamespace` compares the whole name, so a type in `Internal.Deep` passed unseen. The sample now matches by pattern; six reach-ins, nested ones included, made it fail. A misspelled owner still passes, and the text says so.
+- **`unit-testing/SKILL.md`** is 15,861 characters with its frontmatter. The note on `Arg.Is` and CS8602 is gone: it holds for NSubstitute 6.0.0, not for 6.1.0 or 6.2.0.
+- **Versions:** corrected in the files the task names. The Windows line of `CLAUDE.md` was left as told, but its "(this deviates from the .NET 10 / 8–9 line above for desktop apps)" is no longer true.
+- **Unverified:** the samples were compiled on .NET 10 only. MediatR's earlier licence was read from the NuGet package (12.5.0 is Apache-2.0); its commercial terms only from the announcement.
 
 ### S3 — Auth and telemetry samples that fail closed and compile
 
@@ -740,47 +760,7 @@ start.
 | user, after E1 | — | the user | E1 | G1 | the metered eval run (D7): one case first, then all |
 | user, after G1 | — | the user | G1 | none | update the plugin, restart, rerun `/be-dotnet:rules` in each project |
 
-Landed: S1. Live below: S2, S3, P1, P2, P3, A1, A2, A3, R1, R2, E1, G1.
-
-### S2 — Pattern and unit-test samples, plain handlers, supported versions (general-purpose, docs)
-
-````
-Depends on: S1
-Agent: general-purpose · Stack: docs
-
-You are improving the be-dotnet plugin of this repo, from docs/plans/021-be-dotnet-overhaul.md ("this plan").
-
-Deliverable: The check passes for `pattern-guide`, `pattern-writer` and `unit-testing`, a test proves `PlaceOrderHandler` stores the order, and no be-dotnet skill of this task calls .NET 8 or 9 supported.
-
-Read, in this order:
-1. this plan's §1.1 rows 4 and 8, §1.4, §1.5, §4.2, D1, D2
-2. `backend/dotnet/skills/pattern-guide/SKILL.md`, `pattern-writer/SKILL.md`, `unit-testing/SKILL.md`, whole
-3. `backend/_shared/pattern-guide/SKILL.md`, its list of patterns only
-4. `CLAUDE.md`, the .NET line in Stack defaults and in Version policy, and the Windows line beside it, whose wording is the precedent
-
-Build:
-- Rewrite the samples of `pattern-guide`, `pattern-writer` and `unit-testing` per §4.2 (gaps 4, 8, 38, 41, 42, 43).
-- Correct the version lines in those skills, `database-code`, `rules/dotnet.md`, `standards-audit/SKILL.md`, `commands/audit.md`, and the two .NET lines of `CLAUDE.md` (Stack defaults, Version policy).
-- Unit tests: the handler saves; the decorator retries the read only.
-
-Traps:
-- `unit-testing/SKILL.md` is over 16,000 characters with its frontmatter: cut before you add.
-- The Windows line in `CLAUDE.md` is already right. So is `[PersistentState]` (net8/9) under Blazor: leave both.
-- Say `out of support`, never `unsupported by this plugin`: a net8 project is still served.
-- Look package versions up on NuGet; the numbers in your memory are old. S1 found NUnit 5.0.0 current, working with NUnit3TestAdapter 6.4.0 and NUnit.Analyzers 4.16.0 in `tools/dotnet-samples`.
-- In NUnit 5 `Assert.ThrowsAsync` returns a `Task`: without `await` the build fails (CS4014, NUnit2059). In NUnit 4 it returns the exception. The text must fit both majors.
-- `Samples.Persistence` already has `Order.Place(customerId, currency, exchangeRate, lines, now)`, `OrdersDbContext` and `NewOrderLine`. Reuse them or keep yours in a namespace of their own; `OrdersDbContext` loads only configurations of its own namespace (D12).
-
-Not in this task: auth and telemetry files (S3); the checklist (R2); the agent file (R1); any other plugin (§6).
-
-Gate (own tests only, never the unfiltered suite): CHECK on the three skills; BUILD; UNIT for `Patterns` and `UnitTesting`; LINT.
-CHECK, BUILD, UNIT, DB and LINT are the commands defined in this plan's §3.
-Work that no check covers is reported as unverified. Look up any API, version or limit on its official page before you write it.
-
-Commit message: be-dotnet: handlers without MediatR, samples that save, .NET 8 and 9 out of support
-
-Close out per the plan's "Close-out — every task" before you stop.
-````
+Landed: S1, S2. Live below: S3, P1, P2, P3, A1, A2, A3, R1, R2, E1, G1.
 
 ### S3 — Auth and telemetry samples that fail closed and compile (general-purpose, docs)
 
@@ -806,6 +786,9 @@ Build:
 Traps:
 - A Cognito access token carries `client_id` and no `aud`; an ID token carries `aud`. Accept access tokens only, checked by `token_use`.
 - `SetDbStatementForText` is gone from the SqlClient package. Read the current option names in the package, not in an old article.
+- `tools/dotnet-samples` has no ASP.NET Core reference yet: `Samples.csproj` needs `<FrameworkReference Include="Microsoft.AspNetCore.App" />`. NSubstitute, `FakeTimeProvider` and `Polly.Extensions` are already referenced.
+- 19 fences are left without a source, all in the four files you rewrite.
+- `CLAUDE.md` and S2's skills already carry the version wording to reuse: `.NET 10 LTS is primary and .NET 11 STS is supported. .NET 8 and 9 are out of support since 2026-11-10`.
 - The two telemetry skills are bundled in no other current plugin, but `observability-engineer-dotnet` reads them: keep their `name:`.
 
 Not in this task: new telemetry signals; the shared Grafana skills; other stacks' telemetry skills.
@@ -960,6 +943,7 @@ Build:
 - Tests: the container validates on build; a private address, an escaping path, a stale signature are refused.
 
 Traps:
+- Handlers are plain injected classes (`pattern-writer`, Handler), and `Samples.Patterns.OrdersOptions` is the validated-options sample. Point there, do not repeat them.
 - An allow-list on the host name alone is beaten by a name that resolves to a private address, and by a redirect.
 - `dotnet-api.md` has about 50 characters left: cut before you add, or use the skill.
 - Building the container in a test is a unit test here; sending a request through it is not (D5).
@@ -999,6 +983,8 @@ Build:
 - Tests: bounded channel applies backpressure, a failed item does not end the loop, a unique violation becomes a domain result.
 
 Traps:
+- The decorator section of `pattern-writer` already says why a write is not retried without an idempotency key; it lacks only the pointer. `Polly.Extensions` 8.9.1 is referenced in the samples, `Microsoft.Extensions.Http.Resilience` is not.
+- `rules/dotnet.md` forbids save-then-publish, and `pattern-guide`'s table sends Observer to `pattern-writer`, Module boundaries: add the outbox there as the durable case.
 - One `DbContext` is not thread-safe: `Task.WhenAll` over it is the classic defect.
 - A dispatcher that publishes and then marks the row delivers at least once. Say so: the consumer must be idempotent.
 - Assert concurrency with barriers and conditions, never with a sleep.
@@ -1035,6 +1021,7 @@ Build:
 - Tests with literal expected values: rounding at the midpoint, a three-way split, both daylight-saving changes, the audit row in the same transaction.
 
 Traps:
+- `Samples.UnitTesting` already has `MoneyAllocator` (equal split of minor units) and `CurrencyRounding`, shown in `unit-testing` and its property-test reference. Reuse them, or move them and update those fences.
 - `Math.Round` uses banker's rounding by default: name the mode every time.
 - Query filters do not apply to raw SQL written by hand. Say it.
 - A test that computes the expected amount with the same formula proves nothing.
@@ -1076,10 +1063,11 @@ Build:
 - Update `backend/dotnet/commands/be-dotnet.md` where it describes the steps.
 
 Traps:
+- Orientation in the agent file names "MediatR handlers and decorators", and its description and title still say 8/9 supported: correct both (D1, D2).
 - A plugin subagent can start another only when `Agent` is in its tools and the depth allows it. Read the page before you write the step, and keep the fallback in §4.10.
 - An agent restates no rule file and no plan protocol (house rule R17).
 - Six guides of one table each. A long guide is not read.
-- Rule files have hard character limits; `dotnet.md` has 278 left before S2's edits. A reason replaces words, it does not only add.
+- Rule files have hard character limits; `dotnet.md` has 161 left after S2. A reason replaces words, it does not only add.
 
 Not in this task: other agents and the template (§6); the audit checklist (R2).
 
@@ -1115,6 +1103,8 @@ Build:
 - Update `docs/skills-catalog.md`, `README.md` and `backend/dotnet/commands/audit.md`: names, counts, versions.
 
 Traps:
+- `standards-audit/SKILL.md` and `commands/audit.md` already cite A3 for .NET 8 and 9; row A3 itself, A4's example, B3 and the checklist's version line still have the old facts.
+- `pattern-guide` has worked cards for Strategy, Repository and Handler and one line for ten others; Saga and Outbox are not in it.
 - Checklist ids are permanent: append, never renumber or reuse.
 - The section index at the end of the checklist states row counts.
 - Hidden skills are not commands: the slash-command count in `CLAUDE.md` changes only if a command was added.

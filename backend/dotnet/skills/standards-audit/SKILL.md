@@ -45,9 +45,9 @@ ls global.json 2>/dev/null; dotnet --version 2>/dev/null   # SDK pin
 git log --oneline -5
 ```
 
-Record: **TFM** (net8.0 / net9.0 / net10.0, or a mix across projects) · **`Nullable`** enable/disable per project · **EF Core major** (must match the TFM major) · **DB provider** · **project topology** (layered / vertical-slice / single project) · **web framework** (controllers vs minimal APIs) · **logging stack** (Serilog / MEL) · **OTel present?** · **auth SDK** (Auth0 / Cognito / other / none) · **MediatR / FluentValidation / Polly present?**
+Record: **TFM** (net10.0 / net11.0, an out-of-support net8.0 / net9.0, or a mix across projects) · **`Nullable`** enable/disable per project · **EF Core major** (must match the TFM major) · **DB provider** · **project topology** (layered / vertical-slice / single project) · **web framework** (controllers vs minimal APIs) · **logging stack** (Serilog / MEL) · **OTel present?** · **auth SDK** (Auth0 / Cognito / other / none) · **MediatR / FluentValidation / Polly present?**
 
-**The version rule binds every finding.** .NET 10 is primary, 8/9 supported. Never flag a net8 project for lacking a net9/net10 API (e.g. `Activity.AddException` is net9+ — the portable `RecordException` is correct everywhere; primary constructors are net8+). A **mixed-TFM solution** is itself finding A2, not a licence to audit every project against the highest TFM present.
+**The version rule binds every finding.** .NET 10 LTS is primary and .NET 11 STS is supported. .NET 8 and 9 are out of support since 2026-11-10: that is one finding for the service (A3), with the upgrade as its fix direction. Never flag a net8 project for lacking a net9/net10 API (e.g. `Activity.AddException` is net9+ — the portable `RecordException` is correct everywhere; primary constructors are net8+). A **mixed-TFM solution** is itself finding A2, not a licence to audit every project against the highest TFM present.
 
 Then read 2–3 representative files (a controller/endpoint, a service, the `DbContext` + one configuration) to calibrate conventions.
 

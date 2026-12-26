@@ -22,9 +22,9 @@ rule. It never replaces the boundary tests: keep `[TestCase]` rows for the rules
 | Runner in the repo | Package | Version |
 |---|---|---|
 | NUnit 4.x | `Verify.NUnit` | **33.1.5** — needs `NUnit` ≥ **4.6.1**; raise the repo's NUnit pin to 4.6.1 in the same change (a lower explicit pin fails restore with `NU1605`) |
-| NUnit 5 | `Verify.NUnit` | **33.4.0** (the first NUnit-5-only line is 33.2.0) |
+| NUnit 5 | `Verify.NUnit` | **33.9.4** (the first NUnit-5-only line is 33.2.0). **32.0.0**, which carries no fee, also ran on NUnit 5.0.0 when tried on 2026-12-26 |
 
-Both target net8, net9 and net10 (verified on nuget.org, 2026-11). Pin in `Directory.Packages.props`.
+Verified on nuget.org, 2026-12-26. Pin in `Directory.Packages.props`.
 
 **Licence check before adding it.** Verify joined the Open Source Maintenance Fee: every version released after
 1 September 2026 (all of 32.0.1 and later) is fee-bearing for organizations with revenue, and from v33 a build-time
@@ -39,7 +39,7 @@ Global settings go in one `[ModuleInitializer]` in the test project, never in a 
 ```csharp
 using System.Runtime.CompilerServices;
 
-namespace Ordering.Application.Tests;
+namespace Samples.Tests.UnitTesting;
 
 internal static class VerifyInitializer
 {
@@ -67,9 +67,9 @@ internal static class VerifyInitializer
 
 ```csharp
 [Test]
-public Task Should_MapEveryOrderField_When_OrderIsShipped()
+public Task Should_MapEveryOrderField_When_OrderIsMapped()
 {
-    var order = new OrderBuilder().WithStatus(OrderStatus.Shipped).Build();
+    var order = new OrderBuilder().Build();
 
     var dto = OrderMapper.ToDto(order);
 

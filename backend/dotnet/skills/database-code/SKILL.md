@@ -6,19 +6,19 @@ disable-model-invocation: true
 
 # .NET — Persistence with EF Core
 
-The library's default persistence layer for .NET — **.NET 10 / EF Core 10 primary, .NET 8-9 / EF Core 8-9 supported**.
+The library's default persistence layer for .NET — **.NET 10 LTS / EF Core 10 primary, .NET 11 STS / EF Core 11 supported**.
 
 The samples are for PostgreSQL. **On SQL Server read [`references/sql-server.md`](references/sql-server.md) too**: its concurrency token, keyset paging and ids differ.
 
 ## Version policy
 
-**First act: detect the project's `<TargetFramework>`** and match the corresponding EF Core major (EF Core 8 ↔ net8.0, EF Core 9 ↔ net9.0, EF Core 10 ↔ net10.0). Never up-level a net8/net9 project's EF Core package reference to 10 as part of an unrelated change; never flag a net8/net9 project for lacking a net10-only EF Core feature.
+**First act: detect the project's `<TargetFramework>`** and match the corresponding EF Core major (EF Core 10 ↔ net10.0, EF Core 11 ↔ net11.0). .NET 8 and 9, and EF Core 8 and 9 with them, are out of support since 2026-11-10: match the project's framework, report it as a finding, never start new work on it, never raise it unasked, and never flag the project for lacking a net10-only EF Core feature.
 
 `Guid.CreateVersion7` exists from .NET 9; on .NET 8 use a database identity.
 
 ## Stack
 
-- **EF Core 10 primary; EF Core 8 / 9 supported** — match the package major to the project's TFM
+- **EF Core 10 primary, EF Core 11 supported** — match the package major to the project's TFM
 - Provider: `Npgsql.EntityFrameworkCore.PostgreSQL` (default per `data/postgresql`) or `Microsoft.EntityFrameworkCore.SqlServer` (per `data/sqlserver`)
 - `Microsoft.EntityFrameworkCore.Design` for `dotnet ef` tooling
 - Migrations via `dotnet ef migrations` (preferred) or DbUp for raw SQL projects

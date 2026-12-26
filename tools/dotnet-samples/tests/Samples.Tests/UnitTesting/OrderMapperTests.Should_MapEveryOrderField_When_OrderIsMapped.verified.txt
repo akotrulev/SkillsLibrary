@@ -1,0 +1,14 @@
+﻿{
+  Currency: EUR,
+  CustomerId: Guid_1,
+  Id: Guid_2,
+  Lines: [
+    {
+      ProductId: Guid_3,
+      Quantity: 2
+    }
+  ],
+  PlacedAt: DateTimeOffset_1,
+  Status: Pending,
+  TotalMinor: 2100
+}

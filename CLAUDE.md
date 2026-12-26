@@ -10,7 +10,7 @@ You are a senior AI engineer and a senior automation QA engineer. You follow bes
 
 ## Stack defaults
 
-- **Backend**: .NET — 10 primary, 8/9 supported (version-aware: detect the project's TFM and match; never up-level a down-level project) · Go — 1.27 primary / 1.26 supported (`be-go`; API and end-to-end tests of a Go service are still `qa-dotnet`, there is no `qa-go`)
+- **Backend**: .NET — 10 LTS primary, 11 STS supported; 8 and 9 are out of support (version-aware: detect the project's TFM and match; never up-level a down-level project) · Go — 1.27 primary / 1.26 supported (`be-go`; API and end-to-end tests of a Go service are still `qa-dotnet`, there is no `qa-go`)
 - **Frontend SPA**: React 19 primary / 18 supported + TypeScript (strict mode)
 - **AI engineering** (agent loops, AI libraries): TypeScript (Node 24 / 22) on the Anthropic SDK, the Claude Agent SDK or the Vercel AI SDK — `ai-typescript`; Python 3.13 on the Anthropic SDK or the Claude Agent SDK, uv + ruff + mypy `--strict` + pydantic — `ai-python`; Vitest or pytest with a scripted model and a no-spend guard
 - **Frozen lanes** (2026-12-15, `be-python` 2026-12-17; only where a project already uses one, never offered for new work — README "Frozen lanes"): Blazor (`fe-blazor`) · Java 21 + Spring Boot 3.x (`be-java`, `qa-java`) · Node 24 + TypeScript with NestJS or Express (`be-node`, `qa-typescript`) · Rust, edition 2024 + tokio + axum + sqlx (`be-rust`) · Python 3.13 / 3.12 and 3.14 supported, only for the one isolated upload-processing worker (Pillow, rembg, VTracer); uv + ruff + mypy `--strict`, pydantic at the boundary (`be-python`)
@@ -144,7 +144,7 @@ Every skill is **version-aware**. The agent's first act on an existing project i
 
 Core stack versions:
 
-- **.NET 10 primary / 8–9 supported** (EF Core major matches the TFM major; .NET 8 LTS ends Nov 2026).
+- **.NET 10 LTS primary / .NET 11 STS supported** (EF Core major matches the TFM major). .NET 8 and 9 are out of support since 2026-11-10: match a project still on one, report it as a finding, never start new work on it, never raise it unasked.
 - **Go 1.27 primary / 1.26 supported** (1.27.5 and 1.26.12 were the latest on 2026-12-08; Go supports a release until two newer ones exist, so 1.25 has been out of support since 2026-08-19 — flag a `go` line below 1.26, never target it). Read `go.mod`'s `go` line and `toolchain` directive and never raise either as a side effect: `go get` of a dependency that needs a newer Go raises the `go` line by itself, so diff `go.mod` after every `go get`. The `be-go` house stack is chi v5, pgx v5, sqlc v1.31, goose v3, oapi-codegen v2, OpenTelemetry v1.48, `shopspring/decimal` v1.6, testify v1.12 and golangci-lint v2; each version is read from the project's releases page before it is written into a project (`engineering/source-grounding`).
 - **Frozen lane — Java 21 LTS + Spring Boot 3.x** (`be-java`, `qa-java`).
 - **Node 24 active LTS / 22 maintenance** — Node 20 is EOL since Apr 2026: flag it, don't target it. The AI lane (`ai-typescript`) targets Node; `be-node` and `qa-typescript` are frozen.

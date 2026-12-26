@@ -3,18 +3,18 @@ paths:
   - "**/*.{Api,WebApi,Application,Domain,Infrastructure,Persistence,Data,Worker}/**/*.cs"
 ---
 
-<!-- be-dotnet rules v2 (2026-12-10): core. Installed by /be-dotnet:rules; edit the paths above to where this project keeps its backend code, re-run to compare with the plugin's copy. -->
+<!-- be-dotnet rules v3 (2026-12-26): core. Installed by /be-dotnet:rules; edit the paths above to where this project keeps its backend code, re-run to compare with the plugin's copy. -->
 
 # C# / .NET backend code standards
 
 Apply to every backend C# file you write, edit or review. Severity tags: **blocker** ships a bug or breaks security, **major** is a design or correctness problem, **minor** is style, **nit** is preference. Persistence, API, contracts, jobs, tests and appsettings have their own files.
 
-**The codebase wins** where it consistently does otherwise. Detect each project's `<TargetFramework>` first (EF Core's major matches it): never use an API the TFM lacks, never flag a down-level project for lacking one.
+**The codebase wins** where it consistently does otherwise. Detect each project's `<TargetFramework>` first (EF Core's major matches it): never use an API the TFM lacks, never flag a down-level project for lacking one. .NET 8 and 9 are out of support since 2026-11-10: report it once, never raise it unasked.
 
 ## Simplicity and fixes
 
 - The simplest thing that meets the requirement. No interface with one implementer, base class with one subclass, forwarding layer, god service or unset config knob; every added member has a consumer (no `virtual` without an override, no parameter every caller passes the same). *major, fix by inlining*
-- One pattern per problem; MediatR/CQRS only for a real read/write asymmetry, cross-cutting concerns in one pipeline behavior. *major*
+- One pattern per problem. A handler is a plain injected class; MediatR only where the project already has it; CQRS only for a real read/write asymmetry. *major*
 - A type or mode `switch` repeated across services becomes a strategy selected by key (keyed DI); a decorator has one concern and explicit order. *major*
 - A fix removes the cause, one failure mode per change, reusing the idiom already in the file: no hidden default, retry past a bug, relaxed validator or catch that turns a failure into a value. A deliberate workaround is labelled, owned, measured and has a removal condition. *major*
 - Cut structure, never correctness: validation, error handling, disposal, cancellation and tests stay.

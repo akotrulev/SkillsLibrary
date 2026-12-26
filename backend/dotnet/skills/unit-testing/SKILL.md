@@ -4,17 +4,17 @@ description: Use when C# backend logic needs a unit test with NUnit + NSubstitut
 disable-model-invocation: true
 ---
 
-# .NET — Unit Testing (NUnit 4 + NSubstitute)
+# .NET — Unit Testing (NUnit + NSubstitute)
 
 Owns **dev-side unit tests of backend logic**: instantiate a class directly, drive it, assert on its return value or its observable effect on a fake collaborator. **In-process only — no HTTP, no container, no real database, no broker, no filesystem, no clock.**
 
 **The boundary, one sentence:** if the test needs a `WebApplicationFactory`, a Testcontainer, or a live dependency, it is not a unit test and it belongs to the **peer** [`qa-api-dotnet`](../../../../qa/dotnet/agents/qa-api-dotnet.md).
 
-**This skill is not a licence to replace integration tests with mocks.** Some things are only provable against a real dependency, and a unit test that fakes them proves nothing:
+**This skill is not a licence to replace integration tests with mocks.** These are only provable against the real dependency:
 
 | Never unit-test this | Because | Belongs to |
 |---|---|---|
-| An EF Core `IQueryable` (LINQ→SQL translation, `Include`, split queries) | The in-memory provider translates differently from the real one — a green test over it is a false negative | `qa-api-dotnet` `db-testing/testcontainers` |
+| An EF Core `IQueryable` (LINQ→SQL translation, `Include`, split queries) | The in-memory provider translates differently: a green test is a false negative | `qa-api-dotnet` `db-testing/testcontainers` |
 | A migration | Only a real engine proves it applies | `qa-api-dotnet` + `data-architect` |
 | JWT bearer validation, JWKS, RBAC policy evaluation end-to-end | The middleware pipeline is the thing under test | `qa-api-dotnet` `test-login-tokens`, `qa-security` |
 | Model binding, filters, middleware order, routing | Transport concerns | `qa-api-dotnet` |
@@ -22,22 +22,25 @@ Owns **dev-side unit tests of backend logic**: instantiate a class directly, dri
 
 ## Version policy
 
-The lane per `CLAUDE.md` 'Version policy'. `TimeProvider` and `FakeTimeProvider` are net8+, so the time seam is available on every supported TFM. Match the test project's TFM to the project under test.
+Match the test project's framework to the project under test. **.NET 10 LTS is primary and .NET 11 STS is supported. .NET 8 and 9 are out of support since 2026-11-10:** test such a project on its own framework, report the fact as a finding, never start new work on it, and never raise it unasked. `TimeProvider` and `FakeTimeProvider` exist from .NET 8.
 
 ## Stack
 
-Versions pinned once in `Directory.Packages.props` if the repo uses CPM (`PackageReference` without `Version`; a `Version` attribute under CPM triggers `NU1008`).
+For a new test project; versions read on nuget.org on 2026-12-26. An existing one keeps its majors. Pin once in `Directory.Packages.props` if the repo uses CPM (a `Version` on a `PackageReference` is then `NU1008`).
 
 | Concern | Package | Version | Notes |
 |---|---|---|---|
-| Runner | `NUnit` | **4.3.2** | NUnit 4 — classic asserts moved to `NUnit.Framework.Legacy`; use the constraint model (`Assert.That`) |
-| Adapter | `NUnit3TestAdapter` | **5.0.0** | Required for `dotnet test` discovery |
-| Host | `Microsoft.NET.Test.Sdk` | **17.14.1** | |
-| Doubles | `NSubstitute` | **6.0.0** | House default. Moq is fine **if the repo already uses it** — don't introduce a second doubles library |
-| Doubles analyzers | `NSubstitute.Analyzers.CSharp` | **1.0.17** | Optional but recommended — catches substituting non-virtual members, the #1 silent NSubstitute failure |
-| Time | `Microsoft.Extensions.TimeProvider.Testing` | **match the TFM major** (10.x / 9.x / 8.x) | `FakeTimeProvider` |
+| Runner | `NUnit` | **5.0.0** | 4.6.1 is the last 4.x. See *NUnit 4 or 5* |
+| Adapter | `NUnit3TestAdapter` | **6.4.0** | Required for `dotnet test` discovery |
+| Analyzers | `NUnit.Analyzers` | **4.16.0** | Reports an async assertion nobody awaits |
+| Host | `Microsoft.NET.Test.Sdk` | **18.13.0** | |
+| Doubles | `NSubstitute` | **6.2.0** | House default. Moq is fine **if the repo already uses it**: never two doubles libraries |
+| Doubles analyzers | `NSubstitute.Analyzers.CSharp` | **1.0.17** | Catches substituting non-virtual members, the most common silent failure |
+| Time | `Microsoft.Extensions.TimeProvider.Testing` | **the framework's major** (10.11.1 for .NET 10) | `FakeTimeProvider` |
 
-**Assertions: use NUnit's constraint model** (`Assert.That` + `Assert.Multiple`, as `pattern-writer` emits). FluentAssertions v8 needs a paid licence for commercial use, so add none without a licence review; if the repo already references 6.12.x, match it.
+**NUnit 4 or 5.** In NUnit 5 `Assert.ThrowsAsync`, `CatchAsync` and `DoesNotThrowAsync` return a `Task`: write `await Assert.ThrowsAsync<T>(...)`, because without the `await` nothing is asserted. In NUnit 4 `ThrowsAsync` returns the exception and is not awaited. Read the project's major first, and never raise it as a side effect.
+
+**Assertions: NUnit's constraint model** (`Assert.That` + `Assert.Multiple`). FluentAssertions 8 needs a paid licence for commercial use: add none without a licence review; match a repo already on 6.12.x or 7.x.
 
 ## What deserves a unit test — the selection matrix
 
@@ -46,8 +49,9 @@ Versions pinned once in `Directory.Packages.props` if the repo uses CPM (`Packag
 | Domain invariant / guard clause | **Yes** | Invalid input → the specific exception/`Result` error; valid input → accepted |
 | Strategy implementation | **Yes** | Input → the algorithm's output, per strategy |
 | Strategy resolver / keyed lookup | **Yes** | Key → correct implementation; unknown key → the defined failure, not `null` |
-| Decorator | **Yes** | Inner called exactly once with the same args **and** the added behavior happened (retry count, cache hit, log-on-failure) |
-| Handler / use-case orchestration | **Yes** | Collaborators called in the right way; the returned result; the failure branch |
+| Decorator | **Yes** | The added behavior (attempts made, cache hit), the inner result passed through, and what it must **not** do: a write is sent once |
+| Handler over interfaces you own | **Yes** | The returned result, the effect on the collaborator, the failure branch |
+| Handler over a `DbContext` | **No** | That it stores the row is `qa-api-dotnet`'s; unit-test the domain method it calls |
 | Calculation (money, rounding, proration, date math) | **Yes** | Boundary values, the rounding rule, the currency/minor-unit contract |
 | Mapper / `Result` translation | **Yes** | Each branch maps to the right shape; unmapped input doesn't silently become a default |
 | Validator (FluentValidation) | **Yes** | Rule fires on the invalid case; the error's property name and code |
@@ -59,8 +63,6 @@ Versions pinned once in `Directory.Packages.props` if the repo uses CPM (`Packag
 | Controller as pure transport (attribute + one delegating call) | **No** | If there is logic in the action, that's the defect — move it down |
 | Anything requiring a real dependency | **No** | See the table at the top |
 
-**The tautology test:** if deleting the assertion still leaves a passing test, delete the test.
-
 ## Project layout & setup
 
 Match the repo's existing layout first. If there is none, a unit-test project per testable assembly, named after it:
@@ -70,7 +72,7 @@ src/Ordering.Application/            # under test
 tests/Ordering.Application.Tests/    # this project
   Orders/
     PlaceOrderHandlerTests.cs
-    PricingStrategyResolverTests.cs
+    ShippingQuotesTests.cs
   Fakes/
     FakeOrderRepository.cs           # hand-written, reusable
   Builders/
@@ -79,26 +81,20 @@ tests/Ordering.Application.Tests/    # this project
 
 - **One test class per class under test**, mirroring the namespace. `<ClassName>Tests`.
 - `<IsPackable>false</IsPackable>`, `<Nullable>enable</Nullable>` (a test project with nullable off hides the API's real shape).
-- `[TestFixture]` is optional in NUnit 4; be consistent with the repo.
 - **No `InternalsVisibleTo`** to reach private behavior (conformance **M3**). NUnit parallelizes, so a shared mutable field is an order-dependent flake.
 
 ## Naming
 
-`Should_<Outcome>_When_<Condition>` or `Given_<Y>_When_<X>_Then_<Z>`. The name states behavior, never implementation (`Should_CallRepository` asserts a mechanism):
-
-```csharp
-Should_RejectOrder_When_CartIsEmpty
-Given_ExpiredCard_When_Charging_Then_ReturnsPaymentDeclined
-```
+`Should_<Outcome>_When_<Condition>` or `Given_<Y>_When_<X>_Then_<Z>`, as in `Should_RejectOrder_When_CartIsEmpty`. The name states behavior, never the mechanism (`Should_CallRepository`).
 
 ## The five seams — what makes logic untestable
 
-The constructive half of conformance check **M2** (`standards-audit`). If you cannot write the test without one of these, **fix the seam first** — no static mocking tool.
+If you cannot write the test without one of these, **fix the seam first** — no static mocking tool.
 
 | Seam | Untestable | Injectable | Fake it with |
 |---|---|---|---|
 | **Time** | `DateTime.UtcNow`, `DateTimeOffset.Now`, `Stopwatch` | `TimeProvider` (net8+) | `FakeTimeProvider` — `SetUtcNow`, `Advance` |
-| **Identity** | `Guid.NewGuid()` | `IIdGenerator` (or pass the id in) | a stub returning a fixed sequence |
+| **Identity** | `Guid.NewGuid()` | the id passed in, or `Guid.CreateVersion7(clock.GetUtcNow())` where only its time matters | a literal id |
 | **Randomness** | `Random.Shared`, `RandomNumberGenerator` | an injected abstraction | a deterministic stub |
 | **Config / env** | `Environment.GetEnvironmentVariable`, `IConfiguration` reads in logic | `IOptions<T>` / the settings record | `Options.Create(new T { … })` |
 | **Outbound I/O** | `new HttpClient()`, `File.*`, direct SMTP/SDK calls | a typed client interface owned by you | a hand-written fake, or a substitute of *your* interface |
@@ -113,30 +109,26 @@ A fake-clock test and a test over `Options.Create` → read `references/seam-exa
 
 | Use | When |
 |---|---|
-| **The real collaborator** | It's a pure value/calculator with no I/O — faking it hides real integration bugs between the two |
+| **The real collaborator** | It is a pure value or calculator with no I/O |
 | **Hand-written fake** (an in-memory `IOrderRepository` backed by a `Dictionary`) | The collaborator is stateful and used by many tests. Cheaper and clearer than re-stubbing per test |
 | **Stub** (`Substitute.For<T>()` + `Returns`) | You need to feed a value in and don't care how it was called |
-| **Mock assertion** (`Received()`) | The *call itself* is the observable behavior — a message published, an email sent, an audit written |
+| **Mock assertion** (`Received()`) | The *call itself* is the observable behavior — a refund requested, an email sent, an audit written |
 
 ```csharp
 [Test]
-public async Task Should_PublishOrderPlaced_When_OrderIsAccepted()
+public async Task Should_RefundOnce_When_TheWindowIsOpen()
 {
-    var repository = Substitute.For<IOrderRepository>();
-    var publisher = Substitute.For<IEventPublisher>();
-    var clock = new FakeTimeProvider(FixedNow);
-    var sut = new PlaceOrderHandler(repository, publisher, clock);
+    var gateway = Substitute.For<IPaymentGateway>();
+    var clock = new FakeTimeProvider(PaidAt);
+    var handler = new RefundPaymentHandler(gateway, clock);
+    clock.Advance(TimeSpan.FromDays(30));
 
-    var result = await sut.HandleAsync(new PlaceOrder(CustomerId, Items), CancellationToken.None);
+    var result = await handler.HandleAsync(Command, CancellationToken.None);
 
-    Assert.That(result.IsSuccess, Is.True);
-    await publisher.Received(1).PublishAsync(
-        Arg.Is<OrderPlaced>(e => e!.CustomerId == CustomerId),
-        Arg.Any<CancellationToken>());
+    Assert.That(result, Is.EqualTo(RefundResult.Refunded));
+    await gateway.Received(1).RefundAsync(Command.PaymentId, 1050, Arg.Any<CancellationToken>());
 }
 ```
-
-**Note the `e!` in the `Arg.Is` predicate.** `Arg.Is<T>` types its predicate as accepting a possibly-null `T`, so `e => e.CustomerId == …` raises **CS8602** in a nullable-enabled test project, and a warning fails the 0-warning gate. Null-forgive (`e!.`) or guard (`e => e != null && e.…`); never disable nullable in the test project.
 
 **Prefer a state assertion over a call assertion** where both are possible: `Assert.That(fakeRepo.Saved, Has.Count.EqualTo(1))` survives a refactor that `Received(1).SaveAsync(...)` does not.
 
@@ -144,23 +136,21 @@ public async Task Should_PublishOrderPlaced_When_OrderIsAccepted()
 
 - **A non-virtual member on a concrete class silently returns `default`** — `Returns` appears to work and does nothing. Substitute **interfaces**, and install `NSubstitute.Analyzers.CSharp` so this fails at build.
 - `Returns` on an async method: `Returns(Task.FromResult(value))` or `Returns(value)` both work; for throwing use `Returns<Task<T>>(_ => throw new …)` or `ThrowsAsync` from `NSubstitute.ExceptionExtensions`.
-- `Received()` with no argument means "at least once" — say `Received(1)` when you mean exactly once, and `DidNotReceive()` for the negative.
+- `Received()` means "at least once": write `Received(1)` for exactly once, `DidNotReceive()` for the negative.
 - **Don't assert on `ILogger`** — logs are not the contract. The one exception is a class whose *sole* job is producing an audit/log record.
-- Never `Substitute.For<ConcreteService>()` to stub one method while running the rest — that's a partial mock, and it means the class does two jobs. Split it.
+- Never `Substitute.For<ConcreteService>()` to stub one method while running the rest: the class does two jobs. Split it.
 
 ## Parameterized tests
 
-NUnit's data attributes replace `if`/`for` around assertions:
-
 ```csharp
-[TestCase(0.005, 0.01)]      // half-up at the boundary
+[TestCase(0.005, 0.01)]
 [TestCase(0.004, 0.00)]
-[TestCase(-0.005, -0.01)]    // sign symmetry
-public void Should_RoundHalfAwayFromZero_When_ThirdDecimalPresent(decimal input, decimal expected)
-    => Assert.That(Money.Round(input), Is.EqualTo(expected));
+[TestCase(-0.005, -0.01)]
+public void Should_RoundHalfAwayFromZero_When_AThirdDecimalIsPresent(decimal input, decimal expected) =>
+    Assert.That(CurrencyRounding.ToCents(input), Is.EqualTo(expected));
 ```
 
-`[TestCaseSource]` for cases that need construction, `[Values]`/`[Combinatorial]` for small matrices. **One boundary per case.**
+The rows are the boundary, just below it, and its negative. `[TestCaseSource]` for cases that need construction, `[Values]`/`[Combinatorial]` for small matrices. **One boundary per case.**
 
 ## Beyond example tests
 
@@ -174,14 +164,14 @@ public void Should_RoundHalfAwayFromZero_When_ThirdDecimalPresent(decimal input,
 - **4+ fields: a builder**, fluent, with sane defaults so each test overrides only its subject:
 
 ```csharp
-var order = new OrderBuilder().WithStatus(OrderStatus.Shipped).Build();
+var order = new OrderBuilder().ForCustomer(Guid.CreateVersion7()).Build();
 ```
 
 - Suite-scale test data — ObjectMother, shared fixtures across many projects, DB seeding — is the **peer** `qa-dotnet:test-data-builder`'s lane.
 
 ## Async & concurrency
 
-- `Assert.ThatAsync` / `Assert.MultipleAsync` for async constraint groups; `Assert.ThrowsAsync<T>` for expected failures.
+- `Assert.ThatAsync` / `Assert.MultipleAsync` for async constraint groups; `Assert.ThrowsAsync<T>` for expected failures (awaited in NUnit 5).
 - **`CancellationToken` propagation is behavior worth a test** on anything long-running: pass a canceled token, assert `OperationCanceledException`.
 
 ## Rules
