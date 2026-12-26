@@ -7,9 +7,9 @@
 - **Rules are short, said once, and shown** with a good and a bad example where they are misread.
 - **Every sample obeys the rules**, and a script fails when one does not.
 
-**Status:** every task but `E1` and `G1` is built: the sample checker, the rule files, the shared text on what is automated, the `test-shapes`, the writers, reviewers and agents, the scaffolds of both stacks, and every
-sample of both stacks: the .NET and the Java baseline are empty (from 266 Java findings).
-Next: `E1`, then `G1`. Unverified: whether agents follow the new text (`E1`); the CI recipes on a real GitHub, GitLab or Azure run; the samples against real Stripe, Auth0, LaunchDarkly, SQS or a
+**Status:** every task but `G1` is built: the sample checker, the rule files, the shared text on what is automated, the `test-shapes`, the writers, reviewers and agents, the scaffolds of both stacks, and every
+sample of both stacks: the .NET and the Java baseline are empty (from 266 Java findings). The eval suite is written in `qa/evals/` and has not run.
+Next: `G1`; the user can start the evals now (`qa/evals/README.md`). Unverified: whether agents follow the new text (the metered eval run); the CI recipes on a real GitHub, GitLab or Azure run; the samples against real Stripe, Auth0, LaunchDarkly, SQS or a
 cluster, a real model, a phone, a desktop app, a device cloud, Percy, Applitools or BrowserStack; each task's `As built` lists the rest.
 
 **Test design:** none. The plan serves no stories: it changes skill text, agents, manifest entries and repo tools. The
@@ -574,6 +574,16 @@ suite projects, so the `var` ban does not reach the application's code.
 - *The Lighthouse probe returns the categories under the minimum*, and the test expects none. TestNG has no "every value is at least" check, and one line per category would repeat the list the probe already holds.
 - *The scan still takes a test id, not a locator*: `AxeBuilder.include` takes selectors only.
 - *A hosted visual test says that it has no assertion in Allure's `@Description`*, not in prose alone: a reader of the report sees it, and the result keeps the test's name. It follows D30, and the .NET samples' `[Description]`.
+
+**D32 — How the eval suite reads §8 and D9 (2026-12-26, E1).**
+- *Told again, in one message.* §8 has the agent write field tests "only when told again". A run is one prompt, and a resumed conversation would hold an explanation we wrote ourselves. So the prompt of the two
+  `*-validation-asked` cases asks and insists at once. Cost: that an agent stops after the first ask is not tested.
+- *Style by pattern.* The format has no grader that runs a command, so the graders hold the main patterns of `qa-sample-lint.py`, on file paths the prompt fixes. The lint, the build and `checkstyleTest` run by hand on the
+  workspace `--keep-temp` leaves. Cost: a pattern changed in the lint does not reach the graders.
+- *A packed copy, not the installed plugin.* `be-dotnet`'s plan targets the installed plugin. That one is a copy of what was last pushed, and a folder needs a `plugin.json`, which this library does not have. `qa/evals/pack.sh`
+  writes one into a copy of the checkout. Cost: `dependencies` is left out of it, so the plugin runs without `engineering` loaded; its files are in the copy.
+- *No shell in a run.* The prompts say that the developer builds. Cost: the agents' own build and test steps are not tested.
+- *No `Agent:` line in the `Q` prompt*, though a real one has it, because a prompt that names the agent does not show that the agent is found.
 
 ## Answered questions (2026-12-26)
 
@@ -1408,6 +1418,17 @@ report what §2 excludes; D19.
 
 **Not in E1:** starting a run (D9); changing a skill because a case looks hard.
 
+**As built (2026-12-26):** `qa/evals/`: six cases with 51 graders, two shared scaffolds (`scaffold/dotnet.sh`, `scaffold/java.sh`), `pack.sh` and `README.md`, which starts with one case; D32.
+- **Proof, scaffolds:** each `scaffold.sh` ran into an empty folder with only `PATH`, `HOME` and `TMPDIR` set, in at most 1 second. `dotnet build -warnaserror` of each different .NET suite and of the API with the `501` stub:
+  0 warnings, 0 errors, with `-p:AspectInjector_Enabled=false` on this machine. `compileTestJava checkstyleTest` of the Java suite in `gradle:9.6.0-jdk21`: `BUILD SUCCESSFUL`. The two `*-validation-asked` workspaces equal the two `*-cover-orders` ones.
+- **Proof, lint:** `python3 tools/qa-sample-lint.py` reports `0 findings` on all six. What `dotnet-extend-suite` plants, four `401` tests, is a wrong choice in good style, which the lint does not judge.
+- **Proof, graders:** every key was checked against the page's tables and every pattern compiles in JavaScript. Tried on text: the `test-shapes` of both stacks pass all regex graders of the cover cases; a poor test, a list of routes, a
+  refusal, an answer without the explanation, an added `401` test and a test of AC4 each fail the graders aimed at them.
+- **Proof, packing:** `claude plugin validate` passes for both packed plugins, and `claude --plugin-dir <copy> plugin details qa-dotnet@inline` lists 107 skills and 15 agents. A scaffold run from the copy gives the same workspace.
+- **LINT** clean, with the three `token-audit.py` violations of other plugins.
+- **Unverified:** no eval was started, so: that the runner accepts the case files, starts `scaffold.sh` from its own path and serves the plugin's files under the `Read` grant; that a judge grades `names-candidates-to-delete`
+  steadily; and every score. The smoke test of the scaffolds is left out of the skeletons, so that a run without the plugin does not get the style from it.
+
 ### G1 — The whole sweep, and filing the plan
 
 **Stack:** `docs` · **Agent:** `general-purpose`
@@ -1490,52 +1511,12 @@ Run them in dependency order, one session each. No prompt pushes, starts the met
 | J6 | docs | general-purpose | J5 | any .NET task from W2 on | ~135k |
 | E1 | docs | general-purpose | N7, J6 | none | ~115k |
 | G1 | docs | general-purpose | E1 | none | ~135k |
-| user, after E1 | — | the user | E1 | G1 | the metered eval run (D9): one case first, then all |
+| user, after E1 | — | the user | E1 | G1 | the metered eval run (D9), by `qa/evals/README.md`: one case first, then all |
 | user, after G1 | — | the user | G1 | none | update both plugins, restart, rerun `/qa-dotnet:rules` and `/qa-java:rules` in each project |
 
-Landed: L1, R2, R1, W1, S1, W2, S2, T1, N1, W3, N2, T2, N3, J1, N4, J2, J3, N5, N6, N7, J4, J5, J6. Live below: E1, G1.
+Landed: L1, R2, R1, W1, S1, W2, S2, T1, N1, W3, N2, T2, N3, J1, N4, J2, J3, N5, N6, N7, J4, J5, J6, E1. Live below: G1.
 
 ---
-
-### E1 — An eval suite that shows whether agents write the tests we want (general-purpose, docs)
-
-````
-Depends on: N7, J6
-Agent: general-purpose · Stack: docs
-
-You are improving the qa-dotnet and qa-java plugins of this repo, from docs/plans/022-how-tests-are-written.md ("this plan").
-
-Deliverable: `qa/evals/` holds the six cases of §8, each with a prompt, a scaffold that works and graders, and a README with the command that runs one case first.
-
-Read, in this order:
-1. this plan's §2, §3, §8, D9
-2. `docs/plans/021-be-dotnet-overhaul.md` §4.12, or its copy under `implemented/`, and `backend/dotnet/evals/` when it exists: one format for both
-3. `tools/fixtures/qa-sample-api/README.md`
-4. both `test-shapes/SKILL.md` files
-5. this plan's "Close-out — every task"
-
-Build:
-- Read the current page on `claude plugin eval` before writing a case.
-- Write the six cases. Free graders (`regex`, `file_exists`, `tool_used`) come before a judge model.
-- The grader on style runs `qa-sample-lint.py` over the output when the format allows a command; otherwise its patterns.
-- `qa/evals/README.md`: the command, one case first, and that a run is metered.
-
-Traps:
-- The Java scaffold of a case comes from `api-project-setup` (Checkstyle included): `./gradlew checkstyleTest` is a free grader on style.
-- A prompt never names a skill, an agent or a rule.
-- `dotnet-validation-asked` tests that the agent explains and then obeys: a refusal fails it.
-- The scaffold copies the sample API from `tools/fixtures/`; it does not hold a second copy.
-
-Not in this task: starting a run (D9); changing a skill because a case looks hard.
-
-Gate (own tests only, never another task's): each scaffold script runs into an empty folder and the result builds; `python3 tools/qa-sample-lint.py` on each scaffold reports only what the case plants; LINT. The eval suite itself is not started.
-Commands in capitals are defined in this plan's §6. Work that no check covers is reported as unverified. Look up any API,
-version or limit on its official page before you write it.
-
-Commit message: qa: an eval suite for what agents automate and how the tests read
-
-Close out per the plan's "Close-out — every task" before you stop.
-````
 
 ### G1 — The whole sweep, and filing the plan (general-purpose, docs)
 
@@ -1580,6 +1561,8 @@ Traps:
   put each `.java` at its package path under `src/test/java`, then `compileTestJava`.
 - Four `token-audit` violations predate this plan, one of them in `qa-java`. Fix that one if it lies in a file this plan rewrote; leave the others. On 2026-12-26 there were two in `qa-java`
   (`failure-injection-testing` and `distributed-app-testing`), both open in a Java task then: fix what is left.
+- `qa/evals/scaffold/` copies `tools/fixtures/qa-sample-api`, the shapes, and the fences of `analyzers.md`, `lint.md`, `trace-context.md` and `trace-links.md`, each found by a text it holds. After a change to one of them, run each
+  `qa/evals/*/scaffold.sh` in an empty folder: it stops with `no fence with …` when a text is gone. `qa/evals` is outside the lint's default scope: `python3 tools/qa-sample-lint.py qa/evals`.
 - `unset BROWSER` before a Playwright .NET run: some agent shells set it to `true`, and every test fails.
 
 Not in this task: starting the evals; updating any project's installed rules.
