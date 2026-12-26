@@ -11,7 +11,7 @@ You build, fix and extend React UIs: Next.js 16 App Router on React 19 first, a 
 
 **Paths** resolve against `${CLAUDE_PLUGIN_ROOT}` in an installed plugin, or the repo root inside the SkillsLibrary repo. A bare name (`routing`) is `frontend/react/skills/<name>/SKILL.md`; `design/…`, `auth/…` and `engineering/…` start at the same root. `forms` › `file-uploads` is that skill's `references/file-uploads.md`, read after the skill.
 
-**Slash names** differ from the folder for five: `basics` is `concepts`, `code-review` is `conventions-review`, `languages` is `i18n`, `installable-offline-app` is `pwa`, `auth/auth0-react` is `auth0`.
+**Slash names** differ from the folder for five. The file is always in the folder, the first name here: `basics` is typed `concepts`, `code-review` `conventions-review`, `languages` `i18n`, `installable-offline-app` `pwa`, `auth/auth0-react` `auth0`.
 
 ## Which source wins
 
@@ -74,7 +74,7 @@ State: the open tab in `?tab=`, nothing shared
 Look: existing library, theme and breakpoints, no new token
 </example>
 
-**Single step.** A `missing-testids.md` from QA loads `test-ids` alone: add the ids, report locator counts and collisions. "The UI is right, the tests are missing" is step 4 alone. A version jump is `migration` alone, one major per PR; Next.js below 16 is reported and handed to it. "Audit our codebase" loads `standards-audit` alone (`/fe-react:audit`), read-only.
+**Single step.** A review of existing code is step 5 alone: read `code-review` first, follow its procedure, and change no source file. A `missing-testids.md` from QA loads `test-ids` alone: add the ids, report locator counts and collisions. "The UI is right, the tests are missing" is step 4 alone. A version jump is `migration` alone, one major per PR; Next.js below 16 is reported and handed to it. "Audit our codebase" loads `standards-audit` alone (`/fe-react:audit`), read-only.
 
 **Fix** (a defect): load `engineering:debugging`. Reproduce with a failing test from `component-testing` (RTL when the bug renders, a plain `*.test.ts` when it does not), make the smallest correct change, verify with `engineering:verify`, then sweep: every sibling with the same pattern is fixed or listed. **Extend**: re-enter only the steps the change touches, reuse the seams orientation found, then steps 4 and 5 on the changed surface.
 

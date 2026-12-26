@@ -4,8 +4,9 @@
 Next.js 16 only, its samples compile and follow its own rules, performance is decided at design time from a rule file with numbers,
 the agent's instructions are shorter and checkable, and an eval suite shows whether any of it helps.
 
-**Status:** Built: E1, R1, P1, N1, N2, C1, C2, T1 and A1 (2026-12-26). Next: M1 beside E2, then G1. What each task could not check is under **Unverified** in its As built note.
-**Unverified until E2:** that the plugin writes better React than no plugin, before or after this plan.
+**Status:** Built: E1, R1, P1, N1, N2, C1, C2, T1, A1, M1 and E2 (2026-12-26). Next: G1. What each task could not check is under **Unverified** in its As built note.
+**Measured by E2** (`frontend/react/evals/RESULTS.md`): mean 0.93 with the plugin, 0.78 without; before this plan 0.83 and 0.79. The agent is picked by itself in 3 of 4 runs, before 0 of 4. No case got worse.
+**Not reliable yet, one run of two each:** picking the agent for a table, a sized loading fallback in a Vite router, preloading an editor on hover.
 
 **Metered:** E1 and E2 each start one `claude plugin eval` run on the owner's subscription, capped at **$25** by the tool's list-price
 estimate (D4). No other task may start one.
@@ -383,6 +384,10 @@ rule file or the review, not by the skill.
 
 **D49 (2026-12-26, A1) — A checklist row's severity is the rule file's tag.** The plan asked for five rows to agree. 24 more had another severity than the rule file for the same rule, among them "one styling authority", major in the checklist and
 minor in `react-styling.md`; D14 says the rule file wins. Cost: a re-audit can show a finding with a new severity and no change in the code; the ids are the same.
+
+**D50 (2026-12-26, E2) — `at-most-two-false-findings` is read by hand when its votes are split, and the grader stays as it ran.** The judge failed one plugin review two votes to one. None of that review's 16 findings is false in the code; three are wishes of the
+house rules, which the grader's text neither counts nor excludes. All three other reviews of the full run, and all four from before, passed it. Read this way the case is 1.00 in both arms, before (D29) and after. The other reading, that house-rule wishes count as false, gives
+0.94 with the plugin. Cost: the check cannot say whether such findings are welcome in a project that has not installed the rules.
 
 ## Answered questions (2026-12-26)
 
@@ -763,6 +768,15 @@ minor in `react-styling.md`; D14 says the rule file wins. Cost: a re-audit can s
 - **Manifest**: the plugin's description, shortened to what a person needs to choose it.
 - **Not in M1:** any skill, rule or agent text.
 
+**As built (2026-12-26):**
+- **`CLAUDE.md`**: the React line of § Version policy and the front-end line of § Stack defaults give §2's lanes; § Frontend code rules (React) gained the Server Action order, lazy loading at 30 KB and the 200 rows, one line each. No memoization line: the file never
+  stated one, and `react.md` has it. The file grew by 497 characters after two trims.
+- **`docs/skills-catalog.md`**: the React section is rewritten from the tree: a version table, the six steps, all 25 skills with their references (compared by script; only `standards-audit`'s two internal files are not named), the eight rule files with what each loads for, the lint
+  config's new place, `product-analytics`, the evals. It said "MUI default"; the default is shadcn/ui. The React `migration` line stood in the Blazor section and moved.
+- **`README.md`**: install line, plugin entry, rules table, layout and status rows. **`CONTRIBUTING.md`**: a new "Evals" section, with E1's measured cost ($3.99, about 7 minutes) and the $25 ceiling. **Manifest**: the description went from about 2,000 characters to 782; nothing else in the entry changed.
+- **Gate:** `plugin-surface-check` OK; the `git grep` finds nothing: an upgrade from an older Next.js is described without its number.
+- **Unverified:** the eval command in `CONTRIBUTING.md` was copied from `RESULTS.md` and not run; how the plugin list shows the new description was not looked at.
+
 ### E2 — the result after the fixes, compared with before
 
 **Stack:** `docs` · **Agent:** `general-purpose`
@@ -780,6 +794,17 @@ minor in `react-styling.md`; D14 says the rule file wins. Cost: a re-audit can s
 - After a fix, rerun only that case with `--case <name> --max-cost-usd 5`, once.
 - Close with three lines in `RESULTS.md`: where the plugin helps, where it does not, and what two runs per case cannot tell.
 - **Not in E2:** new cases, changed graders, or new content. A grader that is wrong is a dated `D<n>`, and both runs are read again under it.
+
+**As built (2026-12-26):**
+- **The result** is the "After" section of `frontend/react/evals/RESULTS.md`: commit `5ed8cb38`, 32 runs, complete, **$4.83** of $25. Mean 0.93 with the plugin (before 0.83), mean difference +0.15 (before +0.03). With the disputed checks read by hand (D29, D50) the difference is +0.16,
+  before +0.08. Better with it: `vite-routes` +0.50, `page-critical-optional` +0.25, `fix-socket-leak` +0.20, `grid-unprompted` and `heavy-widget-next` +0.17. Level at 1.00: the two forms.
+- **D6 worked:** the agent was picked by itself in 3 of 4 runs, before 0 of 4. The run that did not pick it is the one plugin grid without a static row test id, so D48 is not the cause.
+- **One case was lower with the plugin than without:** `review-planted-defects`, 0.94 against 1.00, one split judge vote (D50). Its run never opened `code-review`. Two sentences of `fe-react.md` were fixed: "Single step" now routes a review of existing code, and "Slash names" says that the
+  first name is the folder. The agent file is 12,939 characters.
+- **The rerun** of that case ($0.60 of $5) used a tree with only that file changed: 1.00 with, 0.94 without, and both plugin runs opened `code-review`. Two of the three allowed reruns were not used.
+- **Not fixed, because no score fell:** two rules that were read and still not followed once each, the sized fallback (`vite-routes`) and the preload on hover (`heavy-widget-next`). They are in `Status:`.
+- **Gate:** `plugin-surface-check` OK; `skill-lint` 0 findings; `token-audit` lists only `qa-java`, `product` and `be-java`; the eval run completed with exit code 1, which it returns whenever a case is below 1.00. `grep -c '^| `'` on `RESULTS.md` gives 16.
+- **Unverified:** the seven other cases were not run again after the two sentences changed. The judge's unanimous PASS votes were not read one by one.
 
 ### G1 — the whole sweep, and filing the plan
 
@@ -855,91 +880,9 @@ their files do not overlap. T1 waits for N2 and C2, A1 for all of them. Then M1 
 | G1 | `docs` | `general-purpose` | M1, E2 | — | ~95k |
 | — | update the plugin and run `/fe-react:rules` in each React project | **the user** | G1 | — | — |
 
-Landed: R1, E1, P1, N1, N2, C1, C2, T1 and A1 (2026-12-26). The other three prompts are live.
+Landed: R1, E1, P1, N1, N2, C1, C2, T1, A1, M1 and E2 (2026-12-26). G1's prompt is live.
 
 ---
-
-### M1 — the catalog, README, CONTRIBUTING and CLAUDE.md describe the new plugin (general-purpose, docs)
-
-````
-Depends on: A1
-Agent: general-purpose · Stack: docs
-
-Task M1 of docs/plans/021-fe-react-overhaul.md, in the SkillsLibrary repo. `R/` in the plan means `frontend/react/skills/`.
-
-Deliverable: `CLAUDE.md`, `README.md`, `docs/skills-catalog.md`, `CONTRIBUTING.md` and the plugin's manifest description state §2's versions, the eight rule files, the new references and the eval runner, and no longer offer Next.js 14 or 15.
-
-Read, in this order:
-1. `CLAUDE.md`.
-2. `docs/plans/021-fe-react-overhaul.md`: §2, the decisions, task M1, and every As built note.
-3. `CLAUDE.md` § Version policy and § Frontend code rules (React).
-4. the React parts of `README.md`, `CONTRIBUTING.md` and `docs/skills-catalog.md`, and the `fe-react` manifest entry.
-5. In the plan, "Close-out — every task".
-
-Do:
-- **`CLAUDE.md`**: the React line of § Version policy (Next 16 only, React Router 8 with 7 supported, React 18 on Vite only); in § Frontend code rules (React), memoization by Compiler state if stated, 200 rows, lazy loading and the Server Action order as one line each. This file loads in every session of this repo: replace text rather than add it.
-- **`docs/skills-catalog.md`** and **`README.md`**: skills, references, rule files, versions, `product-analytics` (a skill of `fe-react` since A1, hidden, typed `/fe-react:product-analytics`; its manifest entry is already there). The catalog's "Lint enforcement" line says the config is in the rule file; it is now `project-setup/references/eslint-config.md`. Its accessibility line says Radix/React Aria widgets: they come from the component library, on Base UI for a new shadcn app. C1's As built note has the library majors.
-- **`CONTRIBUTING.md`**: how to run an eval, what it costs, and that a change to `fe-react` skills re-runs the suite only when the owner asks.
-- **Manifest**: the plugin's description, shortened to what a person needs to choose it.
-- Not in this task: any skill, rule or agent text.
-
-Traps:
-- Describe the tree as it is, not the plan. Where they differ, an As built note says why.
-- E2 may be running beside you: do not touch `frontend/react/`.
-- The mobile, desktop and Blazor lines of `CLAUDE.md` stay as they are.
-
-Gate, own tests only:
-  python3 tools/plugin-surface-check.py
-  git grep -nE 'Next(\.js)? ?1[45]' -- CLAUDE.md README.md CONTRIBUTING.md docs/skills-catalog.md .claude-plugin/marketplace.json
-
-Commit: `docs: fe-react on Next 16, its rule files and evals`.
-Close out per the plan's "Close-out — every task" before you stop.
-````
-
-### E2 — the result after the fixes, compared with before (general-purpose, docs)
-
-````
-Depends on: E1, A1
-Agent: general-purpose · Stack: docs
-
-Task E2 of docs/plans/021-fe-react-overhaul.md, in the SkillsLibrary repo. `R/` in the plan means `frontend/react/skills/`.
-
-Deliverable: `frontend/react/evals/RESULTS.md` holds the "after" scores beside the "before" ones, and every case that got worse has a cause and a fix, or an open row in `Status:`.
-
-Read, in this order:
-1. `CLAUDE.md`.
-2. `docs/plans/021-fe-react-overhaul.md`: §6, D4–D6, task E2, and E1's As built note.
-3. `frontend/react/evals/` with `RESULTS.md`, and `tools/plugin-eval.py`.
-4. `frontend/react/agents/fe-react.md`.
-5. In the plan, "Close-out — every task".
-
-Do:
-- (F61) Run the suite with `--ref` set to A1's commit and the options recorded for "before". Add the rows and the cost.
-- The command is in `RESULTS.md`. Add `--keep-temp`: without it only the files the judge read are kept, and no trace. Each kept folder is printed as `kept temp:`; `chmod -R u+rwx` it to read it, and delete it when you are done.
-- Copy the "before" section's shape: a table whose rows start with "| `<case>`" (G1 counts 16 such rows, so no other table in the file may start a row that way), then every check that failed.
-- Two checks are too narrow (D29): `ssr-off-in-a-client-file` and `finds-derived-state-in-effect`. When one fails, read what the run wrote before you call the case worse. The section for "before" gives both readings; give both for "after".
-- Before, the agent was picked by itself in 0 of 4 plugin runs (`agent-used`, shown but not scored). Report the new count: it is the result of D6. A1's new description avoids the wording of both unprompted prompts; if you change it, keep that, or the case measures a copy.
-- `test-ids` now loads only for a data grid or where the project has no convention (D48). If a case fails on test ids, that decision is the first suspect.
-- For each case that scores lower than before, or lower with the plugin than without: read the run, name the sentence in the plugin that caused it, and fix that sentence. For one that stays level, say what the case could not show.
-- After a fix, rerun only that case with `--case <name> --max-cost-usd 5`, once. The runner exports a commit or a tree, never the working tree, so an uncommitted fix is not in it. Where you may not commit, name a tree: `export GIT_INDEX_FILE=$(mktemp -u); git read-tree HEAD; git add <your files>; git write-tree; unset GIT_INDEX_FILE`, and pass the printed id to `--ref`. It leaves the real index alone.
-- Close with three lines in `RESULTS.md`: where the plugin helps, where it does not, and what two runs per case cannot tell.
-- Not in this task: new cases, changed graders, or new content. A grader that is wrong is a dated `D<n>`, and both runs are read again under it.
-
-Traps:
-- This task spends the owner's subscription: one full run at $25, and at most three single-case reruns at $5.
-- Changing a grader and the plugin together proves nothing.
-- M1 may be running beside you: do not touch the files it lists.
-
-Gate, own tests only:
-  python3 tools/plugin-surface-check.py
-  python3 tools/skill-lint.py frontend/react auth/auth0-react
-  python3 tools/token-audit.py --violations-only
-  the eval run, once, with the options `RESULTS.md` records for "before"
-A size warning for another plugin (`product`, `be-java`) was there before this plan.
-
-Commit: `test(fe-react): eval results after the overhaul`.
-Close out per the plan's "Close-out — every task" before you stop.
-````
 
 ### G1 — the whole sweep, and filing the plan (general-purpose, docs)
 
@@ -961,7 +904,7 @@ Do:
 - Save §8 to a scratchpad file and run it with `bash` once. Fix each failure in the narrowest file, rerun only what failed, then run §8 once more.
 - Check that every finding F1–F77 is closed by an As built note or a decision. An open one goes into `Status:` by number.
 - Measure the runner's branch coverage; write the missing tests below 80%. The file name has a hyphen, so use the import name the tests use.
-- **Status, when filing.** Name as unverified: the samples a task could not check, that no project has installed the new rule files, and that no real app has been built with the changed agent. Tell the owner to update the plugin in each project and run `/fe-react:rules` there.
+- **Status, when filing.** Name as unverified: the samples a task could not check, that no project has installed the new rule files, and that no real app has been built with the changed agent. Keep E2's two lines, what it measured and what is not reliable yet. Tell the owner to update the plugin in each project and run `/fe-react:rules` there.
 - Not in this task: new content, or another eval run.
 
 Traps:

@@ -80,6 +80,22 @@ Before merging:
 4. If it's a generator, run the generated code.
 5. If it's a reviewer, point it at code with known issues and verify it catches them.
 
+## Evals
+
+An eval suite answers what the checkers cannot: does Claude write better code with the plugin than without it? Only `fe-react` has one: eight cases in `frontend/react/evals/`. The scores so far, and how to read them, are in its `RESULTS.md`.
+
+```bash
+python3 tools/plugin-eval.py fe-react --ref <commit> --evals frontend/react/evals -- \
+  --runs 2 --max-cost-usd 25 --model claude-sonnet-5-6 --allow-tools Write Edit --scaffold --no-publish --trust-plugin -j 4
+```
+
+- **When:** only when the owner asks. A change to a `fe-react` skill, rule file or agent does not re-run the suite by itself; report its effect as unverified.
+- **What it costs:** it spends the owner's Claude subscription. The first full run (32 runs, 2026-12-26) came to $3.99 at list price and took about 7 minutes; `--max-cost-usd` stops a run that goes past its ceiling. To check one case, add `--case <name>` and lower the ceiling to 5.
+- **What is tested:** the plugin at `--ref`, so commit the change first. The cases come from the working tree. To compare before and after, run two commits with identical options and cases.
+- **After the run:** exit code 1 is normal, it means a case scored below 1.00. The results are in a temporary folder whose path is printed last; copy the scores, the commit and the cost into `RESULTS.md`. With two runs per case, a difference of one check is noise.
+- **A new case** is a folder with `prompt.md`, `graders/*.md` and, when it starts from code, `case.yaml` and `fixture.sh`; copy an existing one. Never change a grader and the plugin in the same comparison.
+- After a change to the runner itself: `python3 -m pytest tools/test_plugin_eval.py -q`. It starts no real run.
+
 ## Versioning
 
 Skills are versioned via git. If you make a breaking change to a skill's output format, call it out in the commit message.
