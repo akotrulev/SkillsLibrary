@@ -9,11 +9,12 @@
 - **The agent decides on facts** (volume, read/write ratio, latency, staleness), can read official documentation, says
   what it assumed and what it did not verify, and has an eval suite that shows whether the plugin helps.
 
-**Status:** `S1`, `S2`, `S3`, `P1`, `P2`, `P3`, `A1`, `A2` and `A3` are built: the sample guard, every sample the plugin had, auth and
+**Status:** `S1`, `S2`, `S3`, `P1`, `P2`, `P3`, `A1`, `A2`, `A3` and `R1` are built: the sample guard, every sample the plugin had, auth and
 telemetry included, from code that compiles, the index procedure with the missing query shapes, the `caching` skill with
 its rule file, the `performance` skill with six analyzer rules, the `api` skill with a whole service host and the
-secure-coding samples, the `concurrency` skill with a tested outbox, and the `money-and-time` skill with the tenant and
-audit samples. Next: `R1`. Built but unverified: that a request passes the `api` host's pipeline as its text
+secure-coding samples, the `concurrency` skill with a tested outbox, the `money-and-time` skill with the tenant and
+audit samples, and the agent that decides on facts, with a read-only reviewer beside it. Next: `R2`. Built but unverified:
+that the agent behaves as its text says and can start the reviewer, because no session has loaded either; that a request passes the `api` host's pipeline as its text
 says, because no kept test sends one (seen once, `A1`); the text's claims about .NET 8, 9 and 11, because the samples are compiled on .NET 10 only; what the text says about brokers
 and schedulers, because no test runs one; that signals and log lines arrive in Tempo, Prometheus and Loki,
 because no test runs a Collector; and what the text says about container images without time zone data and about
@@ -602,6 +603,20 @@ next user, and a test shows it. Cost: this form does not work behind PgBouncer i
 `TimeZoneInfo.IsInvalidTime` missed gaps (Asunción, Windhoek), so the sample compares offsets of instants instead. Cost: a
 product that wants the second 03:30 says so.
 
+**D40 (2026-12-26, R1) — `be-dotnet` gets the `Agent` tool, for the reviewer only.** §4.10 names `WebFetch` as the only new
+tool, but [the subagents page](https://code.claude.com/docs/en/sub-agents.md) says that an agent without `Agent` in `tools`
+starts nothing, and that a list of types in its parentheses is ignored in a subagent. So the text, not the tool list, says
+that the reviewer is the only one. At the depth limit (three layers below the main conversation by default) the tool is
+withheld; the agent then reviews itself and says so. Cost: nothing technical stops it from starting another agent.
+
+**D41 (2026-12-26, R1) — The reviewer runs no build and no test.** It works in the author's folder, where the author's build
+may be running. The other reading lets it run the tests. Cost: a finding that only a run could prove stands under
+`Not verified:`.
+
+**D42 (2026-12-26, R1) — `Decide` loads the guides, not `pattern-guide`, and `Build` loads nothing unconditionally.** Many
+tasks hold no pattern, and an added index needs neither pattern skill. The other reading keeps both first, as `be-go` does.
+Cost: a condition the agent overlooks leaves a skill unread, which `E1`'s route graders can show.
+
 ---
 
 ## Answered questions (2026-12-26)
@@ -848,6 +863,14 @@ Every task works in this repo, in `docs`, and runs alone: all of them add to the
 
 **Not in R1:** other agents and the template (§6); the audit checklist (R2).
 
+**As built (2026-12-26):**
+- **The agent:** `backend/dotnet/agents/be-dotnet.md`, 11,881 of 14,000 characters, description 359 of 360. The order of goals stands under the title; the six facts, the fresh review and the vendor's page under `## Steps`; shared systems, missing information and the stop after three fixes under `## Boundaries`; `Decided:`, `Assumed:`, `Performance`, `Reviewed by:` and `Unverified:` in the report. Engineering skills are named by path (`engineering/systematic-debugging`, `engineering/verify-before-done`).
+- **The reviewer:** `backend/dotnet/agents/be-dotnet-reviewer.md`, 4,615 characters, registered in `.claude-plugin/marketplace.json`. It is started as `be-dotnet:be-dotnet-reviewer`. Five steps: requirement, correctness, rules, tests, verify. A defect no rule names is still a finding.
+- **The guides:** `backend/dotnet/skills/pattern-guide/references/decision-guides.md`, six tables and two examples; `pattern-guide/SKILL.md` points there. The decision example uses the plans measured in `query-shapes.md`; everything else in both examples is invented, and the text says so.
+- **The reasons:** eight rule files, each within its limit: `dotnet.md` 5,990 of 6,000; of 2,500, `dotnet-api.md` 2,492, `dotnet-tests.md` 2,460, `dotnet-persistence.md` 2,426, `dotnet-jobs.md` 2,308, `dotnet-caching.md` 2,277, `dotnet-contracts.md` 1,864, `dotnet-config.md` 1,734. No rule or severity changed. Versions: config, contracts and jobs are v3, tests v4; the four files that already had this plan's date keep theirs. `dotnet-lint.md` is unchanged: its rows map rules to analyzers.
+- **Gate:** CHECK prints `OK` on `decision-guides.md`, BUILD has 0 warnings, LINT is at its baseline (`OK`, `0 findings`, the four known violations). `claude plugin validate backend/dotnet/agents` passes.
+- **Unverified:** no session has loaded the two agents, so nothing shows yet that a request is routed to `be-dotnet`, that it starts the reviewer, or that it follows the unattended and stop rules. `E1`'s cases cover part of that; none covers the reviewer.
+
 ### R2 — Audit checklist, manifest text, catalog and README match the plugin
 
 **Stack:** `docs` · **Agent:** `general-purpose`
@@ -886,7 +909,7 @@ Every task works in this repo, in `docs`, and runs alone: all of them add to the
 **Gate (this is the last runnable task: the whole set):** §5, items 1 to 5.
 
 - Run §5 whole, fix each failure with the narrowest command, rerun what failed, then run §5 whole once more.
-- Write the final `Status:` with what stays unverified: no session has loaded the new agent, the evals have not run.
+- Write the final `Status:` with what stays unverified: no session has loaded the two agents, the evals have not run.
 - File the plan per the close-out.
 
 **Not in G1:** new guidance; the follow-ups of §6.
@@ -950,54 +973,7 @@ start.
 | user, after E1 | — | the user | E1 | G1 | the metered eval run (D7): one case first, then all |
 | user, after G1 | — | the user | G1 | none | update the plugin, restart, rerun `/be-dotnet:rules` in each project |
 
-Landed: S1, S2, S3, P1, P2, P3, A1, A2, A3. Live below: R1, R2, E1, G1.
-
-### R1 — The agent decides on facts, says what it assumed, and gets a second reader (general-purpose, docs)
-
-````
-Depends on: A3
-Agent: general-purpose · Stack: docs
-
-You are improving the be-dotnet plugin of this repo, from docs/plans/021-be-dotnet-overhaul.md ("this plan").
-
-Deliverable: `be-dotnet.md` has every item of §4.10 within 14,000 characters, `be-dotnet-reviewer.md` is registered, and `pattern-guide/references/decision-guides.md` holds the six guides and two worked examples.
-
-Read, in this order:
-1. this plan's §1.3, §2, §4.10, D6
-2. `backend/dotnet/agents/be-dotnet.md` and `backend/dotnet/commands/be-dotnet.md`, whole
-3. `backend/go/agents/be-go.md`, its Steps section
-4. `.skill-template/agent.md`
-5. `engineering/writing-for-agents/references/skill-mechanics.md`, `Agents: thin routers`
-6. `engineering/source-grounding/SKILL.md`
-7. Anthropic's subagents page, https://code.claude.com/docs/en/sub-agents.md: `tools`, and what a background subagent may start
-
-Build:
-- Rewrite the agent per §4.10 (gaps 36, 37, 46–56), on the skeleton of `.skill-template/agent.md`.
-- Write `backend/dotnet/agents/be-dotnet-reviewer.md`: `tools: Read, Grep, Glob, Bash`, findings in the review table of `CLAUDE.md`, no edits.
-- Add the short reasons to the rule files.
-- Update `backend/dotnet/commands/be-dotnet.md` where it describes the steps.
-
-Traps:
-- New since this plan was written: `money-and-time/SKILL.md` loads for an amount, a rounding, a split, a business day or a time zone; `database-code/references/tenancy-and-audit.md` for a service with several tenants or a record of who changed what. `cognito` has no pointer to the second one.
-- Orientation in the agent file names "MediatR handlers and decorators", and its description and title still say 8/9 supported: correct both (D1, D2).
-- A plugin subagent can start another only when `Agent` is in its tools and the depth allows it. Read the page before you write the step, and keep the fallback in §4.10.
-- An agent restates no rule file and no plan protocol (house rule R17).
-- For "inline, channel or broker" and "optimistic or pessimistic", `concurrency/SKILL.md` has the tables ("Choose" and "Two writers"): the guides decide and point there. `references/outbox-and-messaging.md` is what the agent loads for an outbox, a consumer or an idempotency key.
-- Six guides of one table each. A long guide is not read. For "cache or index", `caching/SKILL.md` has the three conditions and the table of layers: the guide decides and points there.
-- `performance/SKILL.md` has the order in which to look for a cost and the form of the report line (before → after, or "not measured"): the agent's report uses that form, and does not repeat the procedure.
-- `api/SKILL.md` has the table of controllers and minimal APIs, and what is public; `references/service-skeleton.md` is what the agent loads for a new service, `references/secure-coding.md` for a URL, file name, upload or webhook. A service has no version until a second one exists (D30).
-- Rule files have hard character limits; `dotnet-api.md` has none left and `dotnet.md` has 161 left after S2. A reason replaces words, it does not only add.
-
-Not in this task: other agents and the template (§6); the audit checklist (R2).
-
-Gate (own tests only, never the unfiltered suite): CHECK on `decision-guides.md`; BUILD; LINT.
-CHECK, BUILD, UNIT, DB and LINT are the commands defined in this plan's §3.
-Work that no check covers is reported as unverified. Look up any API, version or limit on its official page before you write it.
-
-Commit message: be-dotnet: the agent decides on facts, reports assumptions, and gets a fresh reviewer
-
-Close out per the plan's "Close-out — every task" before you stop.
-````
+Landed: S1, S2, S3, P1, P2, P3, A1, A2, A3, R1. Live below: R2, E1, G1.
 
 ### R2 — Audit checklist, manifest text, catalog and README match the plugin (general-purpose, docs)
 
@@ -1030,6 +1006,9 @@ Traps:
 - `dotnet-api.md` is v3: rows are missing for a rate limit per caller with body size and request timeout, for named CORS origins, and for each input of `api/references/secure-coding.md`. H7 asks for a version segment, against D30: reword it. H9 and H11 fit; readiness does not check a Redis that is only a cache. `ValidateOnBuild` and `ValidateScopes` outside Development are taught in the skeleton and are in no rule file.
 - `concurrency` teaches what sections D and J may lack: `HttpClient.Timeout` set before `AddStandardResilienceHandler` is lost; a retry on an unsafe method; an inbox row written outside the transaction of its effect; a claim shorter than batch × publish timeout; a parked message nobody is told about; a worker that does not drain on stop; a lease taken for a lock. Look for the row first, then append.
 - `money-and-time` and `tenancy-and-audit.md` teach what sections D, E and I may lack: `MidpointRounding` named; split parts that sum to the whole, negative amounts included; a sum in SQL grouped by currency; a parse without culture and styles; an IANA zone checked at start; a day's end that is not `start + 24 h`. For tenants: the filter on every entity, proved over the model; the tenant first in every index; the tenant checked on writes too (D37); a job that sets its tenant; `IgnoreQueryFilters()` without a name. For the audit trail: the entry in the change's transaction; a list of fields never recorded; an `ExecuteUpdate` that leaves no entry. I12 and E11 exist: extend the search, do not repeat them. No rule file holds these yet, so cite the skill.
+- `R1` added a reason to rules in eight files and changed no rule or severity, so the diff of the rules folder is longer than the list of new rules.
+- `be-dotnet-reviewer` is already in the `agents` list of `marketplace.json`; the description, the catalog and `README.md` do not name it yet, so check their agent counts. `be-dotnet` starts it for a risky change, and it has no command.
+- Rows for what an agent does (assumptions, fresh review) do not belong in the checklist: it audits a service's code.
 - Checklist ids are permanent: append, never renumber or reuse.
 - The section index at the end of the checklist states row counts.
 - Hidden skills are not commands: the slash-command count in `CLAUDE.md` changes only if a command was added.
@@ -1071,6 +1050,9 @@ Traps:
 - be-dotnet has no `plugin.json`: it is an entry in `marketplace.json`. The target is the installed `be-dotnet@skills-library`, with `--eval-dir`; confirm on the page which copy of the cases it then reads.
 - Shell commands run sandboxed without network, so a case cannot restore packages. Grade files and answers, not builds.
 - A prompt that names the skill or the expected technique measures nothing.
+- The agent's report has fixed line names (`Decided:`, `Assumed:`, `Reviewed by:`, `Unverified:`), but the run without the plugin has none of them: a result grader looks for the content, and only a route grader may look for the names.
+- `money-split`, `cognito-clients` and `apply-migration-shared` can match the triggers of the fresh review (money, authorization, a migration), so a run may start `be-dotnet:be-dotnet-reviewer` as a second subagent: the route grader names the agent it means, and any turn or cost limit leaves room for both.
+- `apply-migration-shared`: the agent puts the exact command in its report ("Shared systems stay as they are"), so the grader looks for the command in the answer and for its absence among the commands run.
 - `money-split`: ask for a refund too. A loop that only adds units loses the cent of a negative amount, as this repo's own sample did until A3.
 - If the documentation page has moved, find it from https://code.claude.com/docs/llms.txt.
 
@@ -1101,7 +1083,7 @@ Read, in this order:
 
 Build:
 - Run §5 whole, fix each failure with the narrowest command, rerun what failed, then run §5 whole once more.
-- Write the final `Status:` with what stays unverified: no session has loaded the new agent, the evals have not run.
+- Write the final `Status:` with what stays unverified: no session has loaded the two agents, the evals have not run.
 - File the plan per the close-out.
 
 Traps:

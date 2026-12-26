@@ -1145,6 +1145,7 @@
       ],
       "agents": [
         "./backend/dotnet/agents/be-dotnet.md",
+        "./backend/dotnet/agents/be-dotnet-reviewer.md",
         "./observability/agents/observability-engineer-dotnet.md"
       ]
     },

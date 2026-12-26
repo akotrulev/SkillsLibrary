@@ -10,6 +10,8 @@ What each pattern is for in C# / .NET, when it is earned, and when it is not. Th
 
 **The answer is often "no pattern".** Name the need that exists in the code now. Without one, write the plain class.
 
+A choice that is not about a pattern (a cache or an index, a queue, raw SQL, an exception, a lock) has its table in [`references/decision-guides.md`](references/decision-guides.md), with a worked decision and a finished report.
+
 ## Version policy
 
 Detect the project's `<TargetFramework>` before answering. **.NET 10 LTS is primary and .NET 11 STS is supported. .NET 8 and 9 are out of support since 2026-11-10:** match the project's framework, report it as a finding, never start new work on it, and never raise it unasked. The samples use nothing newer than .NET 8, except the ids inside `Order.Place` (`Guid.CreateVersion7` is .NET 9+).
