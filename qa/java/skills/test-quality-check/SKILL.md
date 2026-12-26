@@ -45,19 +45,23 @@ suite per mutant.
 
 ```java
 int applyDiscount(int price, int pct) {
-    return price - (price * pct / 100);   // PIT mutates '-' → '+' (Math mutator)
+    return price - (price * pct / 100);
 }
 ```
+
+PIT's Math mutator turns the `-` into a `+`. The blind unit test (JUnit 5, as a service's own unit tests are):
 
 ```java
-@Test void discountsPrice() {
-    var result = svc.applyDiscount(100, 10);
-    assertThat(result).isNotNull();   // executes the line (100% coverage) but never checks the value
+@Test
+void Should_DiscountPrice_When_PercentageIsGiven() {
+    int result = pricing.applyDiscount(100, 10);
+
+    Assertions.assertNotNull(result, "discounted price");
 }
 ```
 
-The `+`/`-` mutant **survives** — the test asserts nothing about the number. Coverage says "done"; PIT says
-"your test is blind". The fix is `assertThat(result).isEqualTo(90)`. **That is the entire value of the tool.**
+It executes the line, so coverage is 100%, and never checks the value: the mutant **survives**. Coverage says "done"; PIT says
+"your test is blind". The fix is `Assertions.assertEquals(90, result, "discounted price")`. **That is the entire value of the tool.**
 
 ## Mutators — what faults PIT seeds
 
@@ -188,7 +192,7 @@ missing assertions**, prioritised by where your tests are blind — not a vanity
 
 | Smell | Why it's wrong | Fix |
 |---|---|---|
-| Treating mutation score like coverage and gaming it | A high score from `assertThat(x).isNotNull()` everywhere is meaningless | Survivors are the signal; kill them with **value/behaviour assertions** |
+| Treating mutation score like coverage and gaming it | A high score from `assertNotNull(x)` everywhere is meaningless | Survivors are the signal; kill them with **value/behaviour assertions** |
 | Running PIT over the entire repo every PR | Multi-hour builds → team disables it | `scmMutationCoverage` + `withHistory` + unit-test-only scope |
 | Including integration/Testcontainer tests in scope | Each mutant re-runs slow tests | `excludedTestClasses` |
 | Chasing 100% | **Equivalent mutants** (semantically identical mutations) can't be killed | Cap expectations at ~85–90%; mark known-equivalent survivors as accepted |

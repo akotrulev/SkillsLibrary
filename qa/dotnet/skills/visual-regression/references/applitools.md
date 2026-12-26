@@ -68,6 +68,7 @@ using System.Text;
 using Allure.Net.Commons;
 using Applitools;
 using Applitools.VisualGrid;
+using TestResultContainer = Applitools.TestResultContainer;
 
 namespace Example.UiTests.Support;
 
@@ -75,7 +76,7 @@ public static class EyesConfig
 {
     public static Configuration ForGrid()
     {
-        var config = new Configuration();
+        Configuration config = new();
         config.SetAppName("Shop Web");
         config.SetBatch(new BatchInfo("Shop Web — Visual") { Id = BaseTest.RequiredEnv("APPLITOOLS_BATCH_ID") });
         config.AddBrowser(1280, 800, BrowserType.CHROME);
@@ -87,8 +88,8 @@ public static class EyesConfig
 
     public static IReadOnlyList<string> Unresolved(TestResultsSummary summary)
     {
-        var results = summary.GetAllResults();
-        var lines = results.Select(Describe).ToList();
+        TestResultContainer[] results = summary.GetAllResults();
+        string[] lines = [.. results.Select(Describe)];
         AllureApi.AddGlobalAttachment("applitools-results", "text/plain", Encoding.UTF8.GetBytes(string.Join('\n', lines)), ".txt");
         return results
             .Where(result => result.Exception is not null || result.TestResults?.Status != TestResultsStatus.Passed)
@@ -104,6 +105,7 @@ public static class EyesConfig
 - Every `AddBrowser` / `AddDeviceEmulation` is one more render of every checkpoint — one `Check` here
   produces four comparisons. `BrowserType` (`Applitools`) and `DeviceName`, `ScreenOrientation`
   (`Applitools.VisualGrid`) are enums of the SDK, not Playwright's.
+- **The alias is needed**: `Allure.Net.Commons` has a `TestResultContainer` too, and without it the file does not compile.
 - **One batch per run.** Each test class has its own runner (§4), so the classes share a batch only through a
   stable id. CI sets `APPLITOOLS_BATCH_ID` to the run id (GitHub: `${{ github.run_id }}-${{ github.run_attempt }}`);
   locally, export any value. `BaseTest.RequiredEnv` fails with the variable's name when it is missing.
@@ -163,7 +165,7 @@ public class PricingEyesTests : BaseTest
     [OneTimeTearDown]
     public void GateOnEyesResults()
     {
-        var unresolved = EyesConfig.Unresolved(_runner.GetAllTestResults(false));
+        IReadOnlyList<string> unresolved = EyesConfig.Unresolved(_runner.GetAllTestResults(false));
 
         Assert.That(unresolved, Is.Empty, "Applitools checkpoints that differ from their baseline — accept or reject them in the dashboard");
     }

@@ -59,25 +59,27 @@ orders-service-contract-tests/         ← JUnit 5 module
 plugins { java }
 
 dependencies {
-    testImplementation("au.com.dius.pact.consumer:junit5:4.6.+")
-    testImplementation("org.junit.jupiter:junit-jupiter:5.10.+")
-    testImplementation("org.assertj:assertj-core:3.25.+")
-    testImplementation(project(":cart-service"))   // for the client class under test
+    testImplementation("au.com.dius.pact.consumer:junit5:4.7.7")
+    testImplementation("org.junit.jupiter:junit-jupiter:5.14.4")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    testImplementation(project(":cart-service"))
 }
 
 tasks.test {
     useJUnitPlatform()
-    systemProperty("pact.rootDir", "$buildDir/pacts")
+    systemProperty("pact.rootDir", layout.buildDirectory.dir("pacts").get().asFile.path)
 }
 ```
+
+The project dependency is there for the production client, which is what the test runs.
 
 ### Dependencies (provider-contract-tests module)
 
 ```kotlin
 dependencies {
-    testImplementation("au.com.dius.pact.provider:junit5:4.6.+")
-    testImplementation("au.com.dius.pact.provider:junit5spring:4.6.+")
+    testImplementation("au.com.dius.pact.provider:junit5:4.7.7")
     testImplementation("org.springframework.boot:spring-boot-starter-test")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     testImplementation(project(":orders-service"))
 }
 
@@ -96,13 +98,15 @@ import au.com.dius.pact.consumer.junit5.PactConsumerTestExt;
 import au.com.dius.pact.consumer.junit5.PactTestFor;
 import au.com.dius.pact.core.model.V4Pact;
 import au.com.dius.pact.core.model.annotations.Pact;
+import com.example.cart.clients.OrderDto;
 import com.example.cart.clients.OrdersClient;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
+import java.net.HttpURLConnection;
 import java.util.Map;
 
-import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 @ExtendWith(PactConsumerTestExt.class)
 @PactTestFor(providerName = "orders-service")
@@ -117,7 +121,7 @@ class OrdersConsumerTest {
                 .method("GET")
                 .headers("Accept", "application/json")
             .willRespondWith()
-                .status(200)
+                .status(HttpURLConnection.HTTP_OK)
                 .headers(Map.of("Content-Type", "application/json"))
                 .body(new PactDslJsonBody()
                     .stringType("id", "123")
@@ -130,15 +134,18 @@ class OrdersConsumerTest {
 
     @Test
     @PactTestFor(pactMethod = "getOrderPact")
-    void shouldFetchOrder(MockServer mockServer) {
-        var client = new OrdersClient(mockServer.getUrl());
-        var order = client.getOrder("123");
-        assertThat(order.id()).isEqualTo("123");
-        assertThat(order.status()).isEqualTo("paid");
+    void Should_ReadTheOrder_When_TheProviderAnswersAsAgreed(MockServer mockServer) {
+        OrdersClient ordersClient = new OrdersClient(mockServer.getUrl());
+
+        OrderDto order = ordersClient.getOrder("123");
+
+        assertEquals(new OrderDto("123", "cus_alice", "paid", 9999, "EUR"), order, "order read from the agreed answer");
     }
 }
 ```
 
+- `OrdersClient` is the **production** client of the cart service. The test proves that it can read the agreed answer, so it compares every
+  field that client maps. JUnit's assertions take the expected value first.
 - Assert **types** via `stringType` / `integerType` / `stringMatcher` (regex). Reserve exact values for true enum constraints.
 - `given(...)` names a provider state — the provider implements a matching handler.
 - `MockServer` is injected by the extension. Pass `mockServer.getUrl()` to the client under test.
@@ -153,9 +160,10 @@ import au.com.dius.pact.provider.junit5.PactVerificationContext;
 import au.com.dius.pact.provider.junit5.PactVerificationInvocationContextProvider;
 import au.com.dius.pact.provider.junitsupport.Provider;
 import au.com.dius.pact.provider.junitsupport.State;
+import au.com.dius.pact.provider.junitsupport.VerificationReports;
 import au.com.dius.pact.provider.junitsupport.loader.PactBroker;
-import au.com.dius.pact.provider.junitsupport.loader.VersionSelector;
-import au.com.dius.pact.provider.junitsupport.reporter.VerificationReports;
+import au.com.dius.pact.provider.junitsupport.loader.PactBrokerConsumerVersionSelectors;
+import au.com.dius.pact.provider.junitsupport.loader.SelectorBuilder;
 import com.example.orders.domain.Order;
 import com.example.orders.domain.OrdersRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -166,18 +174,18 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 
 @Provider("orders-service")
-@PactBroker(
-    selectors = {
-        @VersionSelector(mainBranch = "true"),
-        @VersionSelector(deployedOrReleased = "true")
-    }
-)
-@VerificationReports({ "console", "markdown" })
+@PactBroker
+@VerificationReports(value = {"console", "markdown"}, reportDir = "build/pact-reports")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class OrdersProviderVerificationTest {
 
     @LocalServerPort int port;
     @Autowired OrdersRepository repo;
+
+    @PactBrokerConsumerVersionSelectors
+    public static SelectorBuilder consumerVersions() {
+        return new SelectorBuilder().mainBranch().deployedOrReleased();
+    }
 
     @BeforeEach
     void setTarget(PactVerificationContext context) {
@@ -196,6 +204,11 @@ class OrdersProviderVerificationTest {
     }
 }
 ```
+
+- `verifyInteraction()` is the assertion: it fails, naming the interaction and the mismatch, when an answer breaks a pact.
+- The selectors are a static method. The annotation `@VersionSelector` is deprecated and knows tags only, no branch and no deployment.
+- `reportDir` is needed: without it the Markdown report goes to the root of the file system and the test fails on it.
+- `@PactBroker` without a value reads the `pactbroker.*` properties below.
 
 System properties required at test run time:
 

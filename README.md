@@ -173,15 +173,16 @@ Three skills are **unregistered and loaded by path only** — they never appear 
 
 **Every skill is already slash-invocable as `/<plugin>:<name>`** — `/design:tokens`, `/product:decision-table`, `/qa-<stack>:bug-report-writer`, `/engineering:audit-feature` — except the twelve hidden `product` steps, which set `user-invocable: false` and are read by path by the front door that runs them; the commands below are the agent entry points. **Only front doors are listed to the model**: each plugin's `rules` skill, the `product` and `engineering` workflow skills (`plan-feature`, `notebooklm`, `debugging`, `verify`, `writing-for-agents` and six more), `design:prototype` and two QA skills no agent loads. Every other skill carries `disable-model-invocation: true`, so it costs a session nothing until its agent or command reads it or you type its name; a session will not load it on a description match (CONTRIBUTING.md, "Front doors"). Prefer the agent for anything that touches code: an agent's first act is version detection (TFM / React major / engine version / Node major) plus reading existing files for conventions, and a skill invoked directly skips all of it — the exact way a .NET 8 repo ends up with a .NET 10 recipe.
 
-**Naming scheme.** A plugin's front-door command is the plugin's name; every read-only conformance audit is `:audit`; every other command is a short role or topic. 82 command files, 94 registrations.
+**Naming scheme.** A plugin's front-door command is the plugin's name; every read-only conformance audit is `:audit`; every other command is a short role or topic. 83 command files, 95 registrations.
 
-**`qa-dotnet`** — 13 commands (the frozen `qa-java` and `qa-typescript` have 12 each, no `:audit`); substitute your stack for `<stack>`:
+**`qa-dotnet`** — 17 commands (the frozen `qa-java` and `qa-typescript` have 15 each, no `:audit` or `:e2e-backlog`); substitute your stack for `<stack>`:
 
 | Command | Argument | Runs |
 |---|---|---|
 | `/qa-<stack>:api` | endpoints or suite to cover | scaffold, author, and review API test coverage |
 | `/qa-<stack>:ui` | flow, URL, or suite | scaffold, author, and review web UI coverage (or build a POM from a URL) |
 | `/qa-<stack>:mobile` | app flow or suite | scaffold, author, and review native/hybrid mobile coverage |
+| `/qa-<stack>:desktop` | app window or suite | scaffold, author, and review native macOS and Windows desktop coverage |
 | `/qa-<stack>:performance` | service or workload | design, author, review, and CI-gate a load-test suite |
 | `/qa-<stack>:llm` | LLM feature | build an eval dataset, assert properties/rubrics/grounding, red-team |
 | `/qa-<stack>:bdd` | test-case suite or features | test cases → feature files → step definitions bound to page objects |

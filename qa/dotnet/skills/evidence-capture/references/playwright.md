@@ -77,7 +77,7 @@ public sealed class Evidence(IPage page)
 {
     public async Task ScreenshotAsync(string name)
     {
-        var png = await page.ScreenshotAsync(new()
+        byte[] png = await page.ScreenshotAsync(new()
         {
             FullPage = true,
             Animations = ScreenshotAnimations.Disabled,

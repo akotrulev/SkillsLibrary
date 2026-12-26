@@ -197,8 +197,8 @@ code paths with diverging rules — that is the finding.
 | [`references/java.md`](references/java.md) | The 1.63 `evaluate` scripts, the `launchOptions()` override, the from-1.64 native form |
 | [`references/dotnet.md`](references/dotnet.md) | The 1.63 `EvaluateAsync` scripts, `webmcp.runsettings` and the second run, the from-1.64 native form |
 | [`assets/webmcp.spec.ts`](assets/webmcp.spec.ts), [`assets/ProductPage.ts`](assets/ProductPage.ts) | Five tests on the TS writer's fixtures; the page object owns the URL, the badge and `page.webmcp` |
-| [`assets/WebMcpTest.java`](assets/WebMcpTest.java), [`assets/ProductPage.java`](assets/ProductPage.java) | The same five on the Java writer's `BaseTest`; the page object owns the `evaluate` scripts |
-| [`assets/WebMcpTests.cs`](assets/WebMcpTests.cs), [`assets/ProductPage.cs`](assets/ProductPage.cs), [`assets/webmcp.runsettings`](assets/webmcp.runsettings) | The same five on the .NET writer's `BaseTest`, run with their own settings |
+| [`assets/WebMcpTest.java`](assets/WebMcpTest.java), [`assets/ProductPage.java`](assets/ProductPage.java) | The same on the Java writer's `BaseTest`, without the consequential hint: Chromium 153 does not report it. The page object owns the `evaluate` scripts |
+| [`assets/WebMcpTests.cs`](assets/WebMcpTests.cs), [`assets/ProductPage.cs`](assets/ProductPage.cs), [`assets/webmcp.runsettings`](assets/webmcp.runsettings) | The same four on the .NET writer's `BaseTest`, run with their own settings |
 
 The assets test one example contract — adapt the names to the app: `/products/sku-123` registers
 `add_to_cart` with input `{ sku: string, quantity: integer }` (both required) and `consequentialHint: true`;

@@ -32,7 +32,7 @@ they disagree, the `As built` notes are right.
 | **Every block carries its traps** | The two to four things specific to that task. This is what the prompt adds to the task block, and it is what earns it its place |
 | **Every block carries a gate line** | `Gate: own tests` with its filtered commands on every block that writes code or tests: the tests the block's task wrote, the acceptance tests bound to its own deliverable and the static checks over its files, expecting green; a `Q` block builds its test project and lists its tests, running none. On a small core budget and ports of its own, never under the test lock, and never another task's tests, a coverage measurement, the smoke suite or the unfiltered suite. `Gate: none` only on a block with nothing runnable, saying so. The gate block carries the whole set, in run order, its fix loop, and the instruction to fix what it finds |
 | **No block asks for a check by hand** | No launching the app, no browser, simulator or emulator, no call to an endpoint, no dry run, no screenshot read back. What needs proving is a test in the block's bullets; the rest is `built but unverified` in `Status:` |
-| **The tests stay one task ahead of the code** | Every implementation block has its own `Q` block and names it in `Depends on:`, never a later one; a `Q` block names the test-plan block and the `Q` block before it, never an implementation block. So `B1` runs beside `Q2`, `B2` beside `Q3`, and no session waits. A client block does not name its server block |
+| **The tests stay one task ahead of the code** | Every implementation block with a rule or an access decision to prove has its own `Q` block and names it in `Depends on:`, never a later one; a `Q` block names the test-plan block and the `Q` block before it, never an implementation block. So `B1` runs beside `Q2`, `B2` beside `Q3`, and no session waits. A client block does not name its server block |
 | **An implementation block in a plan with `Q` tasks repeats the read-only rule** | The acceptance tests are the spec; a block that omits the rule invites the session to pass a test by editing it |
 | **Every block ends with the close-out line** | `Close out per the plan's "Close-out — every task" before you stop.` — pointing at the section directly above this one, copied verbatim from plan format §7. Without it the section rots after the first session |
 | **A blocked task keeps its block** | It states its blocker and its owner. A deleted block reads as finished work — and it would file a plan that is still waiting |
@@ -92,6 +92,8 @@ Deliverable: <copied verbatim from the task block>.
 
 Build:
 - <the task's bullets, copied — the work and its checks>
+- <the unit test of each criterion that is only a field's own rule, with its `AC<k>`; where the task has
+  no other criteria: "No `Q` task: field rules only">
 
 Out of scope: <what belongs to a peer or a later task, named with its id and owner>.
 
@@ -159,7 +161,7 @@ Build:
 - One `docs/test-plans/<NNN>-<feature-slug>-test-plan.md`, in `test-plan-writer`'s shape: `Covers`
   (the spec) and plan version; §2 Versions; §3 scope closed over every acceptance criterion; §6–§7
   harness and existing automation as `detected` rows with paths; §10 a scenario for every AC, each with
-  its executor; §11 the Definition of Ready and the Definition of Done.
+  its executor, and one route-walk scenario per API; §11 the Definition of Ready and the Definition of Done.
 - <the task's own bullets, copied>
 
 Out of scope: the test cases with steps (<TD2>, `qa-test-case-designer`); the automated acceptance tests
@@ -170,7 +172,8 @@ Traps:
 - Versions are detected or stated, never guessed: the build under test is `[TBD — <who>]` until a build
   exists, and that is a Definition-of-Ready line, not a blank.
 - Executors must be the agents this plan actually binds: a scenario for the API goes to
-  <qa-api-stack>, a journey to <qa-ui-stack | qa-mobile-stack>, a manual case to `qa-test-case-designer`.
+  <qa-api-stack>, a journey to <qa-ui-stack | qa-mobile-stack>, a manual case to `qa-test-case-designer`, and a field's
+  own validation to <the implementation task's agent>, by its unit tests.
 - <the per-task trap: the greenfield repo with no harness yet (rows are `proposed`, and say so), the
   `[TBD]` criterion, the platform matrix nobody has stated>
 
@@ -212,7 +215,7 @@ Deliverable: <copied verbatim from the task block — it names the suites>.
 Build:
 - A basis `docs/test-cases/<NNN>-<slug>-basis.md` and a suite `docs/test-cases/<NNN>-<slug>.md`:
   journeys first (one per journey the spec describes), then rules and calculations, states,
-  connections, fields last.
+  connections, fields last. Field, paging and rendering cases are marked `manual`.
 - Every case's `Source` carries the `AC<k>` it proves (the spec named once in the header) and its `TP-`
   row; every AC has a case.
 - <the task's own bullets, copied>
@@ -250,8 +253,8 @@ Read your agent definition, then load exactly these skills: `<qa-stack>:test-fir
 Read, in this order — these sections only, not the whole artifacts:
 1. CLAUDE.md, including the Test code rules.
 2. The plan: §3 task Q1; the spec `docs/specs/<NNN>-<feature>-design.md`: `## API surface` — the
-   endpoint blocks this task tests; `docs/specs/validation-catalog.md` — the standard set (V8.6 is the
-   stub response); `## Acceptance criteria` <AC ids> — each test is tagged `SPEC<NNN>-AC<k>`; for
+   endpoint blocks this task tests; `docs/specs/validation-catalog.md` — the error slugs and V8.6, the
+   stub response; `## Acceptance criteria` <AC ids> — each test is tagged `SPEC<NNN>-AC<k>`; for
    journeys, `## Experience` `### Journeys` <J ids> and the screens' `Test ids:` lines.
    Where the plan has `TD` tasks: the test plan's §10 — the `TP-` rows bound to you (the path is
    in the test-plan task's `As built` note); each test carries its `TP-` id beside its AC id.
@@ -262,7 +265,9 @@ Read, in this order — these sections only, not the whole artifacts:
 Deliverable: <copied verbatim from the task block — it names the tests and that they build and list>.
 
 Build:
-- <the task's bullets, copied — one test per endpoint outcome and per AC, each carrying its AC id>
+- <the task's bullets, copied — one test per rule and per access decision, each carrying its AC id; the
+  variants of one rule are rows of one test>
+- <the first API `Q` block: the route walk; a later one: its routes' lines in the walk's policy file>
 
 Out of scope: <the implementation task that turns these green, with its id and agent>; running these
 tests, which is that task's; the tests of any other implementation task.
@@ -274,7 +279,10 @@ Traps:
   service or the app: a run now says nothing. You build and list, and <your implementation task>
   runs them.
 - Never assert the stub, `501` or the placeholder text, and assert nothing a stub could satisfy: bind to
-  the generated client, the documented slugs and the agreed test ids, never to the service's code.
+  the generated client, the documented slugs and the agreed test ids, never to the service's code. The
+  route walk is the one test that may be green on stubs, because they carry their authorization.
+- No test of a field's own validation, of an echoed value or of `401`/`403` per endpoint: <AC ids> are
+  field rules, proven by <the implementation task>'s unit tests.
 - <the per-task trap: the fixture that needs a token, the AC with no visible outcome on this surface>
 
 Gate: own tests — before you commit, run `<the build of your test project, by its path>` and
@@ -283,7 +291,8 @@ expect every test you wrote listed, and record the count in `As built`. Run none
 
 Commit: `<the commit message>`.
 
-Your `As built` note lists each AC with no test and why, and the filter that runs your tests (the test
+Your `As built` note lists each AC with no test and the unit test that proves it (or why it has none),
+and the filter that runs your tests (the test
 project, classes or files). Write that filter into <your implementation task>'s block — it was left
 unfilled for this reason.
 Close out per the plan's "Close-out — every task" before you stop.
@@ -483,9 +492,11 @@ Build:
 - The standard validation set applies; the two deltas (`session-overlaps`,
   `workshop-not-published`) return their documented `type` slugs.
 - A non-admin token gets 403 on every write; reads are public, per the Workshops block's auth line.
+  C1's stubs carry this already and Q1's route walk checks it: keep it when you replace them.
 - Sessions register through `IEndpointModule` — no edit to `src/Api/Program.cs`.
-- Unit tests in `tests/Scheduling.Tests/SchedulingServiceTests.cs` cover every validation branch and
-  the publish state transition. In-process: no `WebApplicationFactory`, no container, no real DB.
+- Unit tests in `tests/Scheduling.Tests/SchedulingServiceTests.cs` cover every validation branch,
+  one row per field rule (AC4 and AC5, which Q1 leaves to you) and the unknown workshop id, and the
+  publish state transition. In-process: no `WebApplicationFactory`, no container, no real DB.
 
 Out of scope: the timetable and admin screens (F1, `fe-react`), the booking side of a session's
 capacity (B2), and `tests/Booking.AcceptanceTests/`, which Q2 (`qa-api-dotnet`) is writing beside you

@@ -15,16 +15,22 @@ package user.v1;
 option csharp_namespace = "Example.User.V1";
 
 service UserService {
-  rpc GetUser     (GetUserRequest)    returns (User);              // unary (read)
-  rpc CreateUser  (CreateUserRequest) returns (User);              // unary (write)
-  rpc ListUsers   (ListUsersRequest)  returns (stream User);       // server-streaming
-  rpc ImportUsers (stream CreateUserRequest) returns (ImportSummary); // client-streaming
+  rpc GetUser     (GetUserRequest)           returns (User);            // unary (read)
+  rpc CreateUser  (CreateUserRequest)        returns (User);            // unary (write)
+  rpc DeleteUser  (DeleteUserRequest)        returns (DeleteUserReply); // unary (write)
+  rpc DeleteTeam  (DeleteTeamRequest)        returns (DeleteTeamReply); // unary (write), used by the cleanup
+  rpc ListUsers   (ListUsersRequest)         returns (stream User);     // server-streaming
+  rpc ImportUsers (stream CreateUserRequest) returns (ImportSummary);   // client-streaming
 }
 
 message GetUserRequest    { string id = 1; }
-message CreateUserRequest { string email = 1; string first_name = 2; string last_name = 3; }
-message User              { string id = 1; string email = 2; string first_name = 3; string last_name = 4; }
-message ListUsersRequest  { int32 page_size = 1; }
+message CreateUserRequest { string email = 1; string first_name = 2; string last_name = 3; string team = 4; }
+message User              { string id = 1; string email = 2; string first_name = 3; string last_name = 4; string team = 5; }
+message DeleteUserRequest { string id = 1; }
+message DeleteUserReply   { string id = 1; }
+message DeleteTeamRequest { string team = 1; }
+message DeleteTeamReply   { int32 deleted = 1; }
+message ListUsersRequest  { string team = 1; }
 message ImportSummary     { int32 imported = 1; }
 ```
 
@@ -35,150 +41,145 @@ message ImportSummary     { int32 imported = 1; }
 `try/catch`.
 
 ```csharp
+using Google.Rpc;
 using Grpc.Core;
 
 namespace Tests.Actions;
 
-/// <summary>Uniform outcome of a unary gRPC call: the message on OK, or the status (+ trailers) on a non-OK result.</summary>
-public sealed record GrpcCallResult<T>(T? Value, RpcException? Exception)
+public sealed record GrpcCallResult<T>(T? Value, RpcException? Exception) where T : class
 {
-    public static GrpcCallResult<T> Ok(T value) => new(value, null);
-    public static GrpcCallResult<T> Error(RpcException ex) => new(default, ex);
+    public StatusCode Code => Exception?.StatusCode ?? StatusCode.OK;
 
-    public bool IsOk => Exception is null;
-    public StatusCode Code => Exception?.StatusCode ?? StatusCode.OK;   // the gRPC status code — the gate
-    public Metadata? Trailers => Exception?.Trailers;                   // trailing metadata / rich-error details
+    public T Read() => Value
+        ?? throw new InvalidOperationException($"Expected a message, got {Code}: {Exception?.Status.Detail}");
+
+    public ErrorInfo ReadErrorInfo() => Exception?.GetRpcStatus()?.GetDetail<ErrorInfo>()
+        ?? throw new InvalidOperationException($"No ErrorInfo in the trailers of {Code}: {Exception?.Status.Detail}");
 }
 ```
+
+- **`Read()` is the gate of a happy path**: any status but `OK` fails the test there, with the code and its detail. A refusal is asserted on `Code`.
+- `GetRpcStatus()` decodes the `google.rpc.Status` from the trailers. It is an extension of the package `Grpc.StatusProto` in the namespace
+  `Grpc.Core`; there is no `Grpc.StatusProto` namespace to import. `GetDetail<T>()` comes with `Google.Api.CommonProtos`.
 
 ```csharp
 using Grpc.Core;
 
 namespace Tests.Actions;
 
-/// <summary>Base for client wrappers: runs a unary RPC and converts the throw-on-non-OK contract into a GrpcCallResult.</summary>
-public abstract class GrpcAction
+public abstract class GrpcAction(string token)
 {
-    /// <summary>Leading metadata carrying the bearer — attached per call when authenticated.</summary>
-    protected static Metadata Bearer(string token) => new() { { "authorization", $"Bearer {token}" } };
+    private static readonly TimeSpan Budget = TimeSpan.FromSeconds(10);
 
-    /// <summary>Await a unary RPC; never let RpcException escape — return it as a GrpcCallResult.</summary>
-    protected static async Task<GrpcCallResult<T>> CallAsync<T>(Func<Task<T>> rpc)
+    protected CallOptions Options()
+    {
+        Metadata headers = [];
+        if (token.Length > 0)
+        {
+            headers.Add("authorization", $"Bearer {token}");
+        }
+
+        return new CallOptions(headers, deadline: DateTime.UtcNow + Budget);
+    }
+
+    protected static async Task<GrpcCallResult<T>> ResultOfAsync<T>(AsyncUnaryCall<T> call) where T : class
     {
         try
         {
-            return GrpcCallResult<T>.Ok(await rpc());
+            return new GrpcCallResult<T>(await call, null);
         }
-        catch (RpcException ex)
+        catch (RpcException e)
         {
-            return GrpcCallResult<T>.Error(ex);
+            return new GrpcCallResult<T>(null, e);
         }
     }
 }
 ```
 
+An action holds one identity, given in the constructor; an empty token is the anonymous caller. Every call carries a deadline, so a service that
+hangs ends the test in `DeadlineExceeded` and not the run.
+
 ```csharp
 using Example.User.V1;
-using Grpc.Core;
 using Grpc.Net.Client;
 
 namespace Tests.Actions;
 
-public sealed class UserGrpcAction : GrpcAction
+public sealed class UserGrpcAction(GrpcChannel channel, string token) : GrpcAction(token)
 {
-    private readonly UserService.UserServiceClient _client;
-    private readonly Metadata _headers;
-
-    private UserGrpcAction(GrpcChannel channel, Metadata headers)
-    {
-        _client = new UserService.UserServiceClient(channel);
-        _headers = headers;
-    }
-
-    public static UserGrpcAction Authenticated(GrpcChannel channel) => new(channel, Bearer(Env.GrpcToken));
-
-    public static UserGrpcAction Anonymous(GrpcChannel channel) => new(channel, new Metadata());
+    private readonly UserService.UserServiceClient _client = new(channel);
 
     public Task<GrpcCallResult<User>> GetUserAsync(string id) =>
-        CallAsync(async () => await _client.GetUserAsync(
-            new GetUserRequest { Id = id }, headers: _headers));
+        ResultOfAsync(_client.GetUserAsync(new GetUserRequest { Id = id }, Options()));
 
-    public Task<GrpcCallResult<User>> CreateUserAsync(string email, string first, string last) =>
-        CallAsync(async () => await _client.CreateUserAsync(
-            new CreateUserRequest { Email = email, FirstName = first, LastName = last }, headers: _headers));
+    public Task<GrpcCallResult<User>> CreateUserAsync(CreateUserRequest user) =>
+        ResultOfAsync(_client.CreateUserAsync(user, Options()));
 
-    public async Task<List<User>> ListAllUsersAsync(int pageSize)
-    {
-        using AsyncServerStreamingCall<User> call =
-            _client.ListUsers(new ListUsersRequest { PageSize = pageSize }, headers: _headers);
-        var received = new List<User>();
-        await foreach (User user in call.ResponseStream.ReadAllAsync())
-            received.Add(user);
-        return received;
-    }
+    public Task<GrpcCallResult<DeleteUserReply>> DeleteUserAsync(string id) =>
+        ResultOfAsync(_client.DeleteUserAsync(new DeleteUserRequest { Id = id }, Options()));
 
-    public UserService.UserServiceClient Client => _client;   // exposed for the streaming tests
+    public async Task DeleteTeamAsync(string team) =>
+        await _client.DeleteTeamAsync(new DeleteTeamRequest { Team = team }, Options());
 }
 ```
 
+The streaming methods of the same action are in `SKILL.md`, each beside its test.
+
 ### 3. Test — `Tests/UserGrpcTests.cs`
 
-Assert `IsOk` (or the failure `Code`) **first** — that's the gate — then the typed message fields. The channel
-points at the service stood up by Testcontainers. Tests are `async Task` — **async all the way, no
-`.Result`/`.Wait()`**.
+Assert `Code` or go through `Read()` **first** — that's the gate — then the typed message fields. Tests are `async Task` — **async all the way,
+no `.Result`/`.Wait()`**. `BaseGrpcTest` (in `SKILL.md`) owns the channel, and `UserBuilder` (`qa-dotnet:test-data-builder`) gives each user an
+email of its own.
 
 ```csharp
+using Allure.NUnit.Attributes;
 using Example.User.V1;
 using Grpc.Core;
 using NUnit.Framework;
 using Tests.Actions;
+using Tests.Builders;
 
 namespace Tests;
 
-[TestFixture]
-public class UserGrpcTests : BaseGrpcTest        // owns the GrpcChannel lifecycle (see Testcontainers section)
+[AllureFeature("Users")]
+public sealed class UserGrpcTests : BaseGrpcTest
 {
-    [Test]
-    public async Task GetUser_WhenExists_ReturnsUserWithOkStatus()
+    private UserGrpcAction _userAction = null!;
+    private string _team = string.Empty;
+
+    [SetUp]
+    public void StartATeam()
     {
-        var action = UserGrpcAction.Authenticated(Channel);
-
-        GrpcCallResult<User> result = await action.GetUserAsync("1");
-
-        Assert.That(result.IsOk, Is.True);                       // THE gate: the gRPC status, not an HTTP code
-        Assert.That(result.Value!.Email, Is.EqualTo("george.bluth@example.com"));
+        _userAction = new UserGrpcAction(Channel, Env.GrpcToken);
+        _team = $"team-{Guid.NewGuid():N}";
+        Cleanup.Register(() => _userAction.DeleteTeamAsync(_team));
     }
 
     [Test]
-    public async Task GetUser_WhenUnknownId_ReturnsNotFound()
+    public async Task Should_FreeTheEmail_When_TheUserIsDeleted()
     {
-        var action = UserGrpcAction.Authenticated(Channel);
+        CreateUserRequest request = new UserBuilder().InTeam(_team).Build();
+        User first = (await _userAction.CreateUserAsync(request)).Read();
+        (await _userAction.DeleteUserAsync(first.Id)).Read();
 
-        GrpcCallResult<User> result = await action.GetUserAsync("999999");
+        User second = (await _userAction.CreateUserAsync(request)).Read();
 
-        Assert.That(result.IsOk, Is.False);
-        Assert.That(result.Code, Is.EqualTo(StatusCode.NotFound));   // the outcome lives in the status code
-        Assert.That(result.Value, Is.Null);                          // no message on a non-OK result
+        Assert.That(second.Email, Is.EqualTo(request.Email), "email of the second account");
     }
 
     [Test]
-    public async Task CreateUser_WhenEmailBlank_ReturnsInvalidArgument()
+    public async Task Should_HideTheUser_When_TheCallerIsFromAnotherCompany()
     {
-        var action = UserGrpcAction.Authenticated(Channel);
+        User user = (await _userAction.CreateUserAsync(new UserBuilder().InTeam(_team).Build())).Read();
+        UserGrpcAction otherCompanyAction = new(Channel, Env.OtherCompanyGrpcToken);
 
-        GrpcCallResult<User> result = await action.CreateUserAsync("", "A", "B");
+        GrpcCallResult<User> result = await otherCompanyAction.GetUserAsync(user.Id);
 
-        Assert.That(result.Code, Is.EqualTo(StatusCode.InvalidArgument));
-    }
-
-    [Test]
-    public async Task GetUser_WhenNoBearer_ReturnsUnauthenticated()
-    {
-        var action = UserGrpcAction.Anonymous(Channel);   // no bearer metadata
-
-        GrpcCallResult<User> result = await action.GetUserAsync("1");
-
-        Assert.That(result.Code, Is.EqualTo(StatusCode.Unauthenticated));
+        Assert.That(result.Code, Is.EqualTo(StatusCode.NotFound), "status for another company's user");
     }
 }
 ```
+
+**No test per RPC for a missing bearer, an unknown id or a blank field.** The last two are the backend's unit tests. The route walk reads an
+OpenAPI document, which a gRPC service does not have, so its counterpart is one test over the service: every RPC of the descriptor
+(`UserService.Descriptor.Methods`), called without a bearer, answers `Unauthenticated`.

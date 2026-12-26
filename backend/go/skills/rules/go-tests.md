@@ -3,7 +3,7 @@ paths:
   - "**/*_test.go"
 ---
 
-<!-- be-go rules v1 (2026-12-17): tests. Installed by /be-go:rules; the default matches every Go test file, unit and integration. HTTP and end-to-end suites are qa-api-dotnet's, written in C#. -->
+<!-- be-go rules v2 (2026-12-26): tests. Installed by /be-go:rules; the default matches every Go test file, unit and integration. HTTP and end-to-end suites are qa-api-dotnet's, written in C#. -->
 
 # Go test standards
 
@@ -22,6 +22,7 @@ The fence is drawn by what is under test, not by which API is called. *major*
 | The service itself started and driven over HTTP | `qa-api-dotnet` |
 
 - Go-internal tests against a real database are `be-go`'s, behind `//go:build integration`, in `*_integration_test.go`, on `testcontainers-go`, run by `go test -tags integration`. The default `go test ./...` stays in-process and never starts a container: a build tag, not `testing.Short()`. HTTP and end-to-end tests stay with `qa-api-dotnet`. A tagged file is invisible to `go vet`, gopls and the linter until the tag is set in each (`go vet -tags integration`, `run.build-tags`, gopls `buildFlags`), and the lane needs Docker in CI. *major*
+- Field validation and the unknown id are proven here, one table row per rule: no API suite repeats them. *major*
 - A stand-in for Postgres (SQLite, a fake driver) is never a unit test of SQL. *major*
 
 ## Shape of a test

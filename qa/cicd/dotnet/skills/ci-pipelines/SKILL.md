@@ -25,7 +25,11 @@ shared by every tool in the family.
 - The pipeline runs the same commands developers run locally — no CI-only magic.
 - Shard with fail-fast off; always publish JUnit XML + Allure results, including on failure.
 - Secrets via OIDC / the platform's secret store — never in YAML.
+- A manual run offers two lists, the environment and the tier (each host's reference, "The manual run"). Production is never on the list: these
+  tests create data, and production is checked by `qa/dotnet/skills/production-uptime-checks`. The chosen name reaches every job as
+  `TEST_ENVIRONMENT`, which the route walk (`qa/dotnet/skills/test-shapes`) will not run without.
 - Cross-stack conventions live in `qa/cicd/ci-conventions` — load it alongside the tool reference.
+
 ## Sharding NUnit suites: class filters computed once
 
 **Neither `Microsoft.Playwright.NUnit` nor NUnit shards a run.** `-- Playwright.Shard=i/N` is ignored (the
@@ -80,6 +84,38 @@ dotnet test "$project" --list-tests -- NUnit.DisplayName=FullName \
 - `BaseTest`'s failure evidence lands in `UiTests/bin/<cfg>/net10.0/playwright-artifacts/`; every UI shard
   uploads that folder on failure (14 days) and `UiTests/bin/<cfg>/net10.0/allure-results/` on every run. What
   the files are and how to read them is `qa/dotnet/skills/evidence-capture`.
+
+## A private package feed
+
+`nuget.config` at the solution root names both feeds and maps every package to one of them. It is committed and holds no credential:
+
+```xml
+<configuration>
+  <packageSources>
+    <clear />
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+    <add key="company" value="https://nuget.example.test/v3/index.json" />
+  </packageSources>
+  <packageSourceMapping>
+    <packageSource key="nuget.org">
+      <package pattern="*" />
+    </packageSource>
+    <packageSource key="company">
+      <package pattern="Company.*" />
+    </packageSource>
+  </packageSourceMapping>
+</configuration>
+```
+
+- **The mapping is required, not tidy.** Two sources without one raise `NU1507` under Central Package Management, an error here because
+  warnings are errors. It also keeps a package of the company's name from ever being taken from nuget.org: the longest pattern wins.
+- **The credential is the environment variable `NuGetPackageSourceCredentials_company`**, its suffix the source's key, case included, and
+  its value `Username=<user>;Password=<token>`. The pipeline fills it from its secret store on every step that restores: `dotnet restore`,
+  `build`, `test`, and the shard script, which builds. The token can only read packages. NuGet ignores a malformed value without a word,
+  and the restore then fails as if there were none.
+- On a developer's machine the same variable or the user-level NuGet configuration holds it; never `packageSourceCredentials` in the committed file.
+- In an image build it is a secret mount, never an `ARG`: `RUN --mount=type=secret,id=feed,env=NuGetPackageSourceCredentials_company dotnet build …`
+  in the `Dockerfile` (syntax 1.10 or later), and `docker build --secret id=feed,env=NuGetPackageSourceCredentials_company …` on the host.
 
 ## Container lane
 

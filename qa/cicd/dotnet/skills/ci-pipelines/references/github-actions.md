@@ -71,6 +71,19 @@ on:
   schedule:
     - cron: "0 2 * * *"
   workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment to test
+        type: choice
+        required: true
+        default: staging
+        options: [dev, staging]
+      tier:
+        description: Highest tier to run (regression runs every tier)
+        type: choice
+        required: true
+        default: regression
+        options: [smoke, critical, regression]
 
 concurrency:
   group: qa-${{ github.workflow }}-${{ github.ref }}
@@ -86,6 +99,7 @@ jobs:
     uses: ./.github/workflows/_api-tests.yml
     with:
       shard-total: 2
+      environment: ${{ inputs.environment || 'staging' }}
     secrets: inherit
 
   integration-tests:
@@ -96,6 +110,8 @@ jobs:
     uses: ./.github/workflows/_ui-tests.yml
     with:
       shard-total: 4
+      environment: ${{ inputs.environment || 'staging' }}
+      tier: ${{ inputs.tier || '' }}
     secrets: inherit
 
   perf:
@@ -114,6 +130,30 @@ jobs:
 - `if: ${{ !cancelled() }}` is the Actions equivalent of `condition: always()` minus the cancelled case — you want the report on red, but not on a user-cancelled run.
 - **A called workflow does not inherit the caller's `env:`.** Each reusable workflow declares its own block; `_api-tests.yml` shows it, and every other reusable workflow below starts with the same one.
 
+### The manual run
+
+*Run workflow* shows the two lists of `workflow_dispatch`. The other triggers carry no inputs, so `inputs.environment || 'staging'` gives them the default.
+
+- **`environment`** reaches each reusable workflow as an input and its steps as `TEST_ENVIRONMENT`. It picks the Key Vault
+  (`kv-qa-dev`, `kv-qa-staging`, the same secret names in each) and so the address, the accounts and the keys. The route walk reads it too, and refuses to run without it.
+- **Production is not an option**, and has no `kv-qa-…` vault. An environment is added by its vault and its line in `options`.
+- **`tier`** works as the lanes do: `smoke` alone, `critical` with `smoke`, `regression` for everything. The API suite ignores it while it runs whole in under 5 minutes.
+- An input goes into `env:` first and is read as a shell variable, never written as `${{ inputs.… }}` inside `run:`.
+
+### A private feed's credential
+
+`nuget.config` and the variable's name are in this skill's `SKILL.md`, "A private package feed". The value goes into the `env:` of each reusable workflow that restores:
+
+```yaml
+env:
+  NuGetPackageSourceCredentials_company: Username=ci;Password=${{ secrets.COMPANY_FEED_TOKEN }}
+```
+
+- `secrets: inherit` on the caller passes the secret down. A pull request from a fork gets none, so its restore fails: run those after review.
+- **GitHub Packages** (`https://nuget.pkg.github.com/<owner>/index.json`) needs no stored secret: `${{ secrets.GITHUB_TOKEN }}` in its place, and
+  `packages: read` in the top-level workflow's `permissions`. That token reads this repository's packages; for those of another private
+  repository, keep a token with only `read:packages` in `COMPANY_FEED_TOKEN`.
+
 ### Sharded NUnit job — `.github/workflows/_api-tests.yml`
 
 ```yaml
@@ -123,8 +163,12 @@ on:
       shard-total:
         type: number
         default: 2
+      environment:
+        type: string
+        default: staging
 
 env:
+  TEST_ENVIRONMENT: ${{ inputs.environment }}
   DOTNET_VERSION: '10.0.x'
   BUILD_CONFIGURATION: Release
   DOTNET_NOLOGO: 'true'
@@ -182,8 +226,8 @@ jobs:
 
       - name: Fetch test secrets from Key Vault
         run: |
-          echo "API_BASE_URL=$(az keyvault secret show --vault-name kv-qa --name api-base-url --query value -o tsv)" >> "$GITHUB_ENV"
-          SECRET=$(az keyvault secret show --vault-name kv-qa --name auth0-m2m --query value -o tsv)
+          echo "API_BASE_URL=$(az keyvault secret show --vault-name "kv-qa-$TEST_ENVIRONMENT" --name api-base-url --query value -o tsv)" >> "$GITHUB_ENV"
+          SECRET=$(az keyvault secret show --vault-name "kv-qa-$TEST_ENVIRONMENT" --name auth0-m2m --query value -o tsv)
           echo "::add-mask::$SECRET"
           echo "AUTH0_M2M_SECRET=$SECRET" >> "$GITHUB_ENV"
 
@@ -283,8 +327,15 @@ on:
       shard-total:
         type: number
         default: 4
+      environment:
+        type: string
+        default: staging
+      tier:
+        type: string
+        default: ''
 
 env:
+  TEST_ENVIRONMENT: ${{ inputs.environment }}
   DOTNET_VERSION: '10.0.x'
   BUILD_CONFIGURATION: Release
   DOTNET_NOLOGO: 'true'
@@ -318,7 +369,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      TIER_CLAUSE: "${{ github.event_name == 'pull_request' && '&TestCategory=smoke' || github.event_name == 'push' && '&(TestCategory=smoke|TestCategory=critical)' || '' }}"
+      TIER_CLAUSE: "${{ (github.event_name == 'pull_request' || inputs.tier == 'smoke') && '&TestCategory=smoke' || (github.event_name == 'push' || inputs.tier == 'critical') && '&(TestCategory=smoke|TestCategory=critical)' || '' }}"
     strategy:
       fail-fast: false
       matrix:
@@ -347,9 +398,9 @@ jobs:
 
       - name: Fetch test credentials from Key Vault
         run: |
-          echo "BASE_URL=$(az keyvault secret show --vault-name kv-qa --name base-url --query value -o tsv)" >> "$GITHUB_ENV"
-          echo "E2E_USER=$(az keyvault secret show --vault-name kv-qa --name e2e-user --query value -o tsv)" >> "$GITHUB_ENV"
-          PASSWORD=$(az keyvault secret show --vault-name kv-qa --name e2e-password --query value -o tsv)
+          echo "BASE_URL=$(az keyvault secret show --vault-name "kv-qa-$TEST_ENVIRONMENT" --name base-url --query value -o tsv)" >> "$GITHUB_ENV"
+          echo "E2E_USER=$(az keyvault secret show --vault-name "kv-qa-$TEST_ENVIRONMENT" --name e2e-user --query value -o tsv)" >> "$GITHUB_ENV"
+          PASSWORD=$(az keyvault secret show --vault-name "kv-qa-$TEST_ENVIRONMENT" --name e2e-password --query value -o tsv)
           echo "::add-mask::$PASSWORD"
           echo "E2E_PASSWORD=$PASSWORD" >> "$GITHUB_ENV"
 
@@ -393,7 +444,7 @@ jobs:
 - `--with-deps` installs OS packages through `sudo` on the runner. Browsers are pinned per Playwright version, so the 1.63.0 binding installs its own Chromium build. Do not cache them by default (restore time is about the same as a download); the measured exception is *Optional: caching Playwright browsers* below.
 - `BASE_URL`, `E2E_USER` and `E2E_PASSWORD` come through OIDC: `BaseTest` throws without `BASE_URL`, and the root-namespace `AuthSetup` signs in once per shard before any fixture runs.
 - `playwright-artifacts` is uploaded **on failure only**: it holds the screenshot, trace and video of each failed test plus any deliberate recording. A green run leaves it empty.
-- `TIER_CLAUSE` is empty on `schedule` and `workflow_dispatch`, so those run every tier. It is expanded only inside the double-quoted `--filter` argument, which keeps the shell from reading its `&`, `(` and `|`. The API job's filter carries no tier clause while that suite runs whole in under 5 minutes; add the same `$TIER_CLAUSE` to it the day it passes that.
+- `TIER_CLAUSE` is empty on `schedule`, and on a manual run whose tier is `regression`, so those run every tier. It is expanded only inside the double-quoted `--filter` argument, which keeps the shell from reading its `&`, `(` and `|`. The API job's filter carries no tier clause while that suite runs whole in under 5 minutes; add the same `$TIER_CLAUSE` to it the day it passes that.
 - The quarantine lane is a second, non-gating job in this workflow — the same steps without the `plan` job and the matrix, running `--filter "TestCategory=Flaky"` with `continue-on-error: true`, per `qa/reporting/dotnet/skills/flaky-test-quarantine`.
 - **Selenium** suites drop the install step; `ubuntu-latest` ships Chrome and its driver.
 - **Running in the pinned image** instead of installing browsers — what visual baselines need (`qa/dotnet/skills/visual-regression`): give the job `container: { image: mcr.microsoft.com/playwright/dotnet:v1.63.0-noble, options: --user 1001 }` and drop the install step; the image carries the .NET 10 SDK and the browsers. The tag must equal the Playwright version, and there is no `-jammy` .NET image since 1.60. `azure/login` needs the Azure CLI, which the image does not carry, so a container job tests only pages that need no fetched credentials. The visual job is not a container job: it is the `docker run` step in `qa/dotnet/skills/visual-regression/references/playwright-snapshots.md` §8.
@@ -511,7 +562,7 @@ jobs:
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
       - name: Resolve target URL
-        run: echo "K6_BASE_URL=$(az keyvault secret show --vault-name kv-qa --name api-base-url --query value -o tsv)" >> "$GITHUB_ENV"
+        run: echo "K6_BASE_URL=$(az keyvault secret show --vault-name kv-qa-staging --name api-base-url --query value -o tsv)" >> "$GITHUB_ENV"
 
       - name: Install k6 0.52.0 (pinned)
         run: |
@@ -534,7 +585,7 @@ jobs:
 ## Rules
 
 ### Triggers
-- `pull_request: [main]`, `push: [main]` and a nightly `schedule`. Add `workflow_dispatch` so a human can re-run on demand; it runs like the nightly (no tier filter).
+- `pull_request: [main]`, `push: [main]` and a nightly `schedule`. `workflow_dispatch` lets a person pick the environment and the tier from two lists; with its defaults it runs like the nightly. Production is never on the list.
 - PR runs stay under 15 min by skipping perf and visual-regression (`if: github.event_name == 'schedule'`).
 - A `schedule` cron only fires on the **default branch** — don't expect it on PR branches.
 
@@ -595,7 +646,7 @@ jobs:
    - `ci/nunit-shards.sh` from this skill's `SKILL.md`.
    - `.github/workflows/qa-tests.yml` (top-level orchestrator) if missing.
    - `.github/workflows/_{api,integration,ui}-tests.yml`, `_allure-publish.yml`, `_k6-perf.yml` as reusable workflows (`on: workflow_call`), each with its own `env:` block.
-4. Configure one federated identity credential on the Azure AD app (or AWS IAM role) trusting `repo:ORG/REPO:ref:refs/heads/main` and `:pull_request`. Store `client-id` / `tenant-id` / `subscription-id` as repo `vars`, and the Key Vault secrets `base-url`, `e2e-user` and `e2e-password` the UI job reads.
+4. Configure one federated identity credential on the Azure AD app (or AWS IAM role) trusting `repo:ORG/REPO:ref:refs/heads/main` and `:pull_request`. Store `client-id` / `tenant-id` / `subscription-id` as repo `vars`, and in each environment's Key Vault (`kv-qa-dev`, `kv-qa-staging`) the secrets the jobs read: `api-base-url`, `auth0-m2m`, `base-url`, `e2e-user` and `e2e-password`.
 5. Validate locally with `actionlint` (and optionally `act` for a dry run), then open a draft PR and confirm every expected job, one UI job per shard, and the Checks summary appear.
 
 ## Cross-references

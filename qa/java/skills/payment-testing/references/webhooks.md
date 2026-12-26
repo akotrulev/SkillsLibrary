@@ -105,11 +105,12 @@ public final class WebhookSigner {
 }
 ```
 
-- `stripe-java` already ships Gson, so the builder adds no dependency.
+- `stripe-java` brings Gson at run time only; the builder compiles against it, so the build declares it (`stripe-api.md`,
+  Versions).
 - The event's `data.object` is the **real** sandbox PaymentIntent the SUT created (retrieved through
   `StripeSandbox`), so a handler that re-reads the intent from Stripe finds it.
 - `api_version` defaults to the SDK's pinned version; a handler that checks the version sees a match.
-- The payload is sent byte for byte. `WebhookClient.deliver(payload, signature)` sets
+- The payload is sent byte for byte. `WebhookClient` is a `BaseApiClient` with an empty token; `deliver(payload, signature)` sets
   `.contentType(ContentType.JSON).header("Stripe-Signature", signature).body(payload)` with the `String` —
   never a POJO body, which REST Assured re-serialises and breaks the signature.
 
@@ -119,25 +120,62 @@ The SUT in the samples fulfils on `payment_intent.succeeded` only (Stripe's reco
 per order; the pay endpoint itself creates none. Use the side effect your handler owns.
 
 ```java
-public class StripeWebhookTest extends BaseTest {
+package com.example.apitests.tests;
 
-    private StripeSandbox stripe;
-    private CheckoutClient checkout;
+import com.example.apitests.clients.CheckoutClient;
+import com.example.apitests.clients.TokenProvider;
+import com.example.apitests.clients.WebhookClient;
+import com.example.apitests.models.CheckoutOrderDto;
+import com.example.apitests.models.PaymentDto;
+import com.example.apitests.models.ShipmentDto;
+import com.example.apitests.support.BaseApiTest;
+import com.example.apitests.support.CheckoutOrders;
+import com.example.apitests.support.Env;
+import com.example.apitests.support.StripeEventBuilder;
+import com.example.apitests.support.StripeSandbox;
+import com.example.apitests.support.TestCards;
+import com.example.apitests.support.WebhookSigner;
+import com.stripe.exception.StripeException;
+import com.stripe.model.PaymentIntent;
+import io.qameta.allure.Feature;
+import io.restassured.response.Response;
+import org.apache.http.HttpStatus;
+import org.testng.annotations.AfterMethod;
+import org.testng.annotations.BeforeClass;
+import org.testng.annotations.BeforeMethod;
+import org.testng.annotations.Test;
+import org.testng.asserts.SoftAssert;
+
+import java.security.GeneralSecurityException;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+@Feature("Checkout")
+public class StripeWebhookTest extends BaseApiTest {
+    private CheckoutClient checkoutClient;
+    private WebhookClient webhookClient;
     private WebhookSigner signer;
-    private final WebhookClient webhooks = new WebhookClient();
-    private OrderDto order;
-    private String payload;
+    private StripeSandbox stripe;
+    private CheckoutOrderDto order;
+    private String paymentSucceeded;
+
+    @BeforeClass(alwaysRun = true)
+    public void signIn() {
+        checkoutClient = new CheckoutClient(new TokenProvider().tokenFor(TokenProvider.ANA));
+        webhookClient = new WebhookClient();
+        signer = new WebhookSigner(Env.stripeWebhookSecret());
+    }
 
     @BeforeMethod(alwaysRun = true)
-    public void payOrderInSandbox() throws StripeException {
+    public void payAnOrder() throws StripeException {
         stripe = StripeSandbox.fromEnvironment();
-        checkout = new CheckoutClient(TokenProvider.getToken(TestUsers.SHOPPER));
-        signer = new WebhookSigner(Config.required("STRIPE_WEBHOOK_SECRET"));
-        order = checkout.createOrder(Orders.twoMugsIn("EUR"), HttpStatus.SC_CREATED);
-        PaymentDto payment = checkout.pay(order.id(), new PayOrderDto(TestCards.VISA), IdempotencyKey.next(), HttpStatus.SC_OK);
+        order = checkoutClient.createOrder(CheckoutOrders.twoMugsIn("EUR"), HttpStatus.SC_CREATED);
+        PaymentDto payment = checkoutClient.pay(order.id(), TestCards.VISA, UUID.randomUUID(), HttpStatus.SC_OK);
         stripe.track(payment.paymentIntentId());
-        payload = new StripeEventBuilder().ofType("payment_intent.succeeded")
-                .about(stripe.paymentIntent(payment.paymentIntentId())).build();
+        PaymentIntent intent = stripe.paymentIntent(payment.paymentIntentId());
+        paymentSucceeded = new StripeEventBuilder().ofType("payment_intent.succeeded").about(intent).build();
     }
 
     @AfterMethod(alwaysRun = true)
@@ -145,45 +183,52 @@ public class StripeWebhookTest extends BaseTest {
         stripe.cleanUp();
     }
 
-    @Test
-    public void Should_CreateOneShipment_When_SameEventIsDeliveredTwice() throws Exception {
-        Response first = webhooks.deliver(payload, signer.headerFor(payload));
-        Response duplicate = webhooks.deliver(payload, signer.headerFor(payload));
+    @Test(groups = {"checkout", "critical"})
+    public void Should_ShipOnce_When_TheSameEventIsDeliveredTwice() throws GeneralSecurityException {
+        Response first = webhookClient.deliver(paymentSucceeded, signer.headerFor(paymentSucceeded));
+        Response duplicate = webhookClient.deliver(paymentSucceeded, signer.headerFor(paymentSucceeded));
 
-        SoftAssert soft = new SoftAssert();
-        soft.assertEquals(first.getStatusCode(), HttpStatus.SC_OK, first.asString());
-        soft.assertEquals(duplicate.getStatusCode(), HttpStatus.SC_OK, duplicate.asString());
-        soft.assertEquals(checkout.getShipments(order.id(), HttpStatus.SC_OK).size(), 1);
-        soft.assertAll();
+        List<ShipmentDto> shipments = checkoutClient.getShipments(order.id(), HttpStatus.SC_OK);
+        SoftAssert softly = new SoftAssert();
+        softly.assertEquals(first.statusCode(), HttpStatus.SC_OK, "first delivery, with body " + first.asString());
+        softly.assertEquals(duplicate.statusCode(), HttpStatus.SC_OK, "second delivery, with body " + duplicate.asString());
+        softly.assertEquals(shipments.size(), 1, "shipments of the order: " + shipments);
+        softly.assertAll();
     }
 
-    @Test
-    public void Should_Return400AndShipNothing_When_SignatureUsesWrongSecret() throws Exception {
+    @Test(groups = {"checkout", "critical"})
+    public void Should_ShipNothing_When_TheEventIsForged() throws GeneralSecurityException {
         WebhookSigner forger = new WebhookSigner("whsec_not_the_endpoint_secret");
 
-        Response response = webhooks.deliver(payload, forger.headerFor(payload));
+        Response refusal = webhookClient.deliver(paymentSucceeded, forger.headerFor(paymentSucceeded));
 
-        SoftAssert soft = new SoftAssert();
-        soft.assertEquals(response.getStatusCode(), HttpStatus.SC_BAD_REQUEST, response.asString());
-        soft.assertEquals(checkout.getShipments(order.id(), HttpStatus.SC_OK), List.of());
-        soft.assertAll();
+        List<ShipmentDto> shipments = checkoutClient.getShipments(order.id(), HttpStatus.SC_OK);
+        SoftAssert softly = new SoftAssert();
+        softly.assertEquals(refusal.statusCode(), HttpStatus.SC_BAD_REQUEST, "status, with body " + refusal.asString());
+        softly.assertEquals(shipments, List.of(), "shipments of the order: " + shipments);
+        softly.assertAll();
     }
 
-    @Test
-    public void Should_Return400_When_SignatureIsOlderThanTolerance() throws Exception {
-        Response response = webhooks.deliver(payload, signer.headerFor(payload, Instant.now().minus(Duration.ofMinutes(10))));
+    @Test(groups = {"checkout", "regression"})
+    public void Should_ShipNothing_When_TheSignatureIsTooOld() throws GeneralSecurityException {
+        String staleSignature = signer.headerFor(paymentSucceeded, Instant.now().minus(Duration.ofMinutes(10)));
 
-        Assert.assertEquals(response.getStatusCode(), HttpStatus.SC_BAD_REQUEST, response.asString());
+        Response refusal = webhookClient.deliver(paymentSucceeded, staleSignature);
+
+        List<ShipmentDto> shipments = checkoutClient.getShipments(order.id(), HttpStatus.SC_OK);
+        SoftAssert softly = new SoftAssert();
+        softly.assertEquals(refusal.statusCode(), HttpStatus.SC_BAD_REQUEST, "status, with body " + refusal.asString());
+        softly.assertEquals(shipments, List.of(), "shipments of the order: " + shipments);
+        softly.assertAll();
     }
 }
 ```
 
-- `Config.required` is the lane's env reader (`BaseTest` configuration); it throws with the variable's name.
+- `Env.stripeWebhookSecret()` reads `STRIPE_WEBHOOK_SECRET` like the other values of `Env`, and throws with the variable's name.
 - Run this class **without** `stripe listen` forwarding to the same SUT, or the real `payment_intent.succeeded`
   arrives too and the shipment count is no longer the test's to control. Give it its own job or environment.
 - The status your handler returns for a bad signature is the contract's: pin that one value.
-- Also worth a case each: an unknown event type returns `200` and changes nothing; an event for a PaymentIntent
-  the SUT never created returns `200` and changes nothing.
+- Also worth a case: an event for a PaymentIntent the SUT never created returns `200` and ships nothing.
 
 ## 3. The real delivery path: `stripe listen` and `stripe trigger`
 
@@ -202,23 +247,26 @@ stripe listen \
   prefix check as `StripeSandbox` before starting it.
 - Keep `stripe-listen.log` as a CI artifact: it lists every forwarded event id and the SUT's response code.
 
-End-to-end tests on this path drive the SUT's own flow and wait for the webhook-driven state:
+End-to-end tests on this path drive the SUT's own flow and wait for the webhook-driven state. They sit in a class of their
+own, because the class of §2 runs without the listener:
 
 ```java
-@Test
-public void Should_MarkOrderShipped_When_StripeDeliversPaymentSucceeded() throws StripeException {
-    OrderDto order = checkout.createOrder(Orders.twoMugsIn("EUR"), HttpStatus.SC_CREATED);
-    PaymentDto payment = checkout.pay(order.id(), new PayOrderDto(TestCards.VISA), IdempotencyKey.next(), HttpStatus.SC_OK);
+@Test(groups = {"checkout", "critical"})
+public void Should_ShipTheOrder_When_StripeReportsThePayment() {
+    CheckoutOrderDto order = checkoutClient.createOrder(CheckoutOrders.twoMugsIn("EUR"), HttpStatus.SC_CREATED);
+
+    PaymentDto payment = checkoutClient.pay(order.id(), TestCards.VISA, UUID.randomUUID(), HttpStatus.SC_OK);
     stripe.track(payment.paymentIntentId());
 
-    await("order " + order.id() + " shipped")
+    List<ShipmentDto> shipments = await("shipment of order " + order.id())
             .atMost(Duration.ofSeconds(30))
             .pollInterval(Duration.ofMillis(500))
-            .until(() -> checkout.getOrder(order.id(), HttpStatus.SC_OK).status(), "Shipped"::equals);
-
-    Assert.assertEquals(checkout.getShipments(order.id(), HttpStatus.SC_OK).size(), 1);
+            .until(() -> checkoutClient.getShipments(order.id(), HttpStatus.SC_OK), found -> !found.isEmpty());
+    Assert.assertEquals(shipments.size(), 1, "shipments of the paid order: " + shipments);
 }
 ```
+
+The poll ends at the first shipment and the assertion counts them, so an order shipped twice fails.
 
 `stripe trigger payment_intent.succeeded` creates a fresh PaymentIntent the SUT never saw: use it as a smoke check
 that the endpoint answers `200` to an unknown intent (read `stripe-listen.log`), not as an order test.

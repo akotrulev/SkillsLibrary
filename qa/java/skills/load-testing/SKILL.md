@@ -37,26 +37,31 @@ perf-tests/
 
 ```kotlin
 plugins {
-    id("io.gatling.gradle") version "3.11.5"
+    java
+    id("io.gatling.gradle") version "3.16.1"
 }
 
 repositories { mavenCentral() }
 
 gatling {
-    // optional — override default report dir, system props, etc.
     systemProperties = mapOf(
-        "baseUrl"   to (System.getenv("BASE_URL")   ?: "https://api-staging.yourco.com"),
+        "baseUrl" to (System.getenv("BASE_URL") ?: "https://api-staging.yourco.com"),
         "authToken" to (System.getenv("AUTH_TOKEN") ?: "")
     )
 }
 ```
 
-Run: `./gradlew gatlingRun-com.example.orders.OrdersAverageSimulation`.
+Run: `./gradlew gatlingRun --simulation com.example.orders.OrdersAverageSimulation`.
+
+- The `java` plugin is required: without it the Gatling plugin refuses to apply.
+- There is one task, `gatlingRun`, and `--simulation` names the class. With several simulations and none named it asks on a terminal and **fails in CI** (`CI=true` or `--non-interactive`). `--all` runs every one of them, the soak included.
+- 3.11.5 does not run on Gradle 9. From 3.17 `assertions(...)` is deprecated for `slos(...)`: it still works, and the run logs the replacement to paste.
 
 ## Average-load simulation
 
+`src/gatling/java/com/example/orders/OrdersAverageSimulation.java`:
+
 ```java
-// src/gatling/java/com/example/orders/OrdersAverageSimulation.java
 package com.example.orders;
 
 import io.gatling.javaapi.core.Simulation;
@@ -66,8 +71,15 @@ import io.gatling.javaapi.http.HttpProtocolBuilder;
 import java.time.Duration;
 import java.util.concurrent.ThreadLocalRandom;
 
-import static io.gatling.javaapi.core.CoreDsl.*;
-import static io.gatling.javaapi.http.HttpDsl.*;
+import static io.gatling.javaapi.core.CoreDsl.constantUsersPerSec;
+import static io.gatling.javaapi.core.CoreDsl.details;
+import static io.gatling.javaapi.core.CoreDsl.exec;
+import static io.gatling.javaapi.core.CoreDsl.global;
+import static io.gatling.javaapi.core.CoreDsl.rampUsersPerSec;
+import static io.gatling.javaapi.core.CoreDsl.scenario;
+import static io.gatling.javaapi.http.HttpDsl.http;
+import static io.gatling.javaapi.http.HttpDsl.status;
+import static java.net.HttpURLConnection.HTTP_OK;
 
 public class OrdersAverageSimulation extends Simulation {
 
@@ -81,11 +93,11 @@ public class OrdersAverageSimulation extends Simulation {
             int id = ThreadLocalRandom.current().nextInt(1, 6);
             return session.set("orderId", String.format("o-%03d", id));
         })
-        .group("GET /orders/{id}", () -> exec(
-            http("get order")
-                .get(session -> "/orders/" + session.getString("orderId"))
-                .check(status().is(200))
-        ));
+        .group("GET /orders/{id}").on(
+            exec(http("get order")
+                .get("/orders/#{orderId}")
+                .check(status().is(HTTP_OK)))
+        );
 
     {
         setUp(
@@ -127,13 +139,20 @@ setUp(
 ```java
 setUp(
     ordersSpike.injectOpen(
-        constantUsersPerSec(10).during(Duration.ofMinutes(1)),    // baseline
-        rampUsersPerSec(10).to(500).during(Duration.ofSeconds(10)), // spike
-        constantUsersPerSec(500).during(Duration.ofMinutes(1)),    // hold
-        rampUsersPerSec(500).to(10).during(Duration.ofMinutes(1))  // recovery
+        constantUsersPerSec(10).during(Duration.ofMinutes(1)),
+        rampUsersPerSec(10).to(500).during(Duration.ofSeconds(10)),
+        constantUsersPerSec(500).during(Duration.ofMinutes(1)),
+        rampUsersPerSec(500).to(10).during(Duration.ofMinutes(1))
     )
-).protocols(httpProtocol);
+)
+.protocols(httpProtocol)
+.assertions(
+    details("GET /orders/{id}").responseTime().percentile(95.0).lt(1500),
+    global().failedRequests().percent().lt(1.0)
+);
 ```
+
+The four steps are the baseline, the spike, the hold and the recovery. The thresholds are looser than the average load's, and they are the promise made for a spike: a simulation without `assertions` cannot fail.
 
 ## Soak (4-hour endurance)
 
@@ -165,15 +184,13 @@ When any assertion fails, Gatling exits non-zero — the CI step fails the build
 ## Feeders (parameterized data)
 
 ```java
-import io.gatling.javaapi.core.FeederBuilder;
+private final FeederBuilder<String> orderIds = csv("feeders/order-ids.csv").random();
 
-FeederBuilder<String> orderIds = csv("feeders/order-ids.csv").random();
-
-ScenarioBuilder s = scenario("orders_average")
+private final ScenarioBuilder ordersAverage = scenario("orders_average")
     .feed(orderIds)
-    .group("GET /orders/{id}", () -> exec(
-        http("get order").get("/orders/#{orderId}").check(status().is(200))
-    ));
+    .group("GET /orders/{id}").on(
+        exec(http("get order").get("/orders/#{orderId}").check(status().is(HTTP_OK)))
+    );
 ```
 
 CSV at `src/gatling/resources/feeders/order-ids.csv`:
@@ -191,41 +208,51 @@ Use `.circular()` / `.random()` / `.shuffle()` depending on the desired access p
 
 ```java
 private final ScenarioBuilder checkout = scenario("checkout")
-    .group("auth", () -> exec(
-        http("login").post("/auth/login")
-            .body(StringBody("{\"user\":\"perf-001\",\"pwd\":\"perf\"}"))
-            .check(status().is(200))
-            .check(jsonPath("$.token").saveAs("token"))
-    ))
-    .group("checkout", () -> exec(
-        http("post checkout").post("/checkout")
-            .header("Authorization", session -> "Bearer " + session.getString("token"))
+    .exec(session -> session.set("password", System.getProperty("perfPassword")))
+    .group("auth").on(
+        exec(http("login").post("/auth/login")
+            .body(StringBody("""
+                {"user":"perf-001","pwd":"#{password}"}"""))
+            .asJson()
+            .check(status().is(HTTP_OK))
+            .check(jsonPath("$.token").saveAs("token")))
+    )
+    .group("checkout").on(
+        exec(http("post checkout").post("/checkout")
+            .header("Authorization", "Bearer #{token}")
             .body(RawFileBody("bodies/checkout.json"))
-            .check(status().is(201))
-    ));
+            .asJson()
+            .check(status().is(HTTP_CREATED)))
+    );
 ```
+
+The password is one more line in `systemProperties`, read from the environment. This scenario's protocol sets no `authorizationHeader`: the header is the session's own token.
 
 Per-group latencies appear in the HTML report — diagnose where the time goes.
 
 ## Seeded fixtures
 
-Gatling has no `setup/teardown` lifecycle equivalent to k6's. Use a small **bootstrap class** invoked via Gradle `dependsOn` before the simulation runs, and a **cleanup task** after:
+Gatling has no `setup/teardown` lifecycle equivalent to k6's. Use a small **bootstrap class** invoked via Gradle `dependsOn` before the simulation runs, and a **cleanup task** after, in `build.gradle.kts`:
 
 ```kotlin
-// build.gradle.kts
-tasks.register("seedPerfFixtures", JavaExec::class) {
-    mainClass.set("com.example.perf.SeedFixtures")
-    classpath = sourceSets["main"].runtimeClasspath
-    args = listOf("50")
+val seedPerfFixtures = tasks.register<JavaExec>("seedPerfFixtures") {
+    mainClass.set("com.example.orders.SeedFixtures")
+    classpath = sourceSets["gatling"].runtimeClasspath
+    args("50")
 }
 
-tasks.named("gatlingRun-com.example.orders.OrdersAverageSimulation") {
-    dependsOn("seedPerfFixtures")
-    finalizedBy("cleanupPerfFixtures")
+val cleanupPerfFixtures = tasks.register<JavaExec>("cleanupPerfFixtures") {
+    mainClass.set("com.example.orders.CleanupPerfFixtures")
+    classpath = sourceSets["gatling"].runtimeClasspath
+}
+
+tasks.gatlingRun {
+    dependsOn(seedPerfFixtures)
+    finalizedBy(cleanupPerfFixtures)
 }
 ```
 
-Where `SeedFixtures` uses the production HTTP client to create namespaced perf data (`perf-<uuid>` ids) and `CleanupPerfFixtures` deletes them. Never share fixture ids across parallel runs.
+Both classes live beside the simulations in `src/gatling/java`, never in the production source set. `SeedFixtures` creates namespaced perf data (`perf-<uuid>` ids) through the service's API and `CleanupPerfFixtures` deletes them; the cleanup also runs when a threshold is breached. Never share fixture ids across parallel runs.
 
 ## Tool version pinning
 
@@ -233,7 +260,7 @@ Pin the Gatling plugin version in `build.gradle.kts`:
 
 ```kotlin
 plugins {
-    id("io.gatling.gradle") version "3.11.5"
+    id("io.gatling.gradle") version "3.16.1"
 }
 ```
 
@@ -255,7 +282,7 @@ perf-smoke:
       env:
         BASE_URL:   ${{ secrets.STAGING_URL }}
         AUTH_TOKEN: ${{ secrets.STAGING_TOKEN }}
-      run: ./gradlew gatlingRun-com.example.orders.OrdersSmokeSimulation
+      run: ./gradlew gatlingRun --simulation com.example.orders.OrdersSmokeSimulation
     - uses: actions/upload-artifact@v4
       if: always()
       with:
@@ -272,7 +299,8 @@ perf-smoke:
 - task: Gradle@3
   inputs:
     gradleWrapperFile: gradlew
-    tasks: gatlingRun-com.example.orders.OrdersSmokeSimulation
+    tasks: gatlingRun
+    options: --simulation com.example.orders.OrdersSmokeSimulation
   env:
     BASE_URL:   $(STAGING_URL)
     AUTH_TOKEN: $(STAGING_TOKEN)
@@ -288,15 +316,11 @@ For the HTML report, use the `PublishHtmlReport@1` task pointing at the timestam
 
 ## Gatling Enterprise (formerly FrontLine)
 
-For distributed runs, dashboards, history, and trends:
+For distributed runs, dashboards, history, and trends. The tasks come with `io.gatling.gradle`; there is no second plugin.
 
-```kotlin
-plugins {
-    id("io.gatling.enterprise") version "1.8.0"
-}
-```
-
-Push a simulation: `./gradlew gatlingEnterprisePackage gatlingEnterpriseUpload`.
+- `./gradlew gatlingEnterpriseDeploy` creates or updates the package and its simulations from `.gatling/package.conf`.
+- `./gradlew gatlingEnterpriseStart -Dgatling.enterprise.simulationName="<name>" -Dgatling.enterprise.waitForRunEnd=true` starts one and waits for its result.
+- The token is `GATLING_ENTERPRISE_API_TOKEN`, from the secret store.
 
 Pair with Grafana for service-side correlation (`observability/dashboards`).
 
@@ -309,7 +333,7 @@ The standards a simulation must meet are the qa-java rule files, not a list here
 - System properties (`System.getProperty("baseUrl")`) are fed from environment variables through the `gatling { systemProperties = ... }` block.
 - `exec(session -> ...)` mutates the session map; URLs and bodies reference it through `#{key}` placeholders, which keeps simulations DRY.
 - Feeders (`csv(...).random()`) carry parameterized data; resources live under `src/gatling/resources/`, which the Gradle plugin puts on the classpath.
-- `<Name>Simulation` keeps Gradle's `gatlingRun-<FQN>` task name predictable; a breached assertion exits non-zero and fails CI.
+- `<Name>Simulation` is the class `--simulation` names; a breached assertion exits non-zero and fails CI.
 - Perf runs target staging or a dedicated perf environment, never production.
 
 ## Generation steps
@@ -320,5 +344,5 @@ The standards a simulation must meet are the qa-java rule files, not a list here
 4. Add CSV feeders / body files under `src/gatling/resources/` as needed.
 5. Wire seed / cleanup Gradle tasks if the test mutates state; chain via `dependsOn` / `finalizedBy`.
 6. Add CI step (smoke on PR; full on release). Publish `build/reports/gatling/` as a CI artifact.
-7. Run locally with `./gradlew gatlingRun-<FQN>`; confirm per-route assertions; confirm the test fails when an SLO is breached.
+7. Run locally with `./gradlew gatlingRun --simulation <FQN>`; confirm per-route assertions; confirm the test fails when an SLO is breached.
 8. Add the report to the release / change notes (see `_shared` template).

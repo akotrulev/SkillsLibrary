@@ -142,10 +142,9 @@ public sealed class LoginTests : BaseTest
     }
 
     [Test]
-    [AllureStory("Successful login")]
     public async Task Should_RedirectToTheDashboard_When_CredentialsAreValid()
     {
-        var user = UserBuilder.AValidUser().Build();
+        User user = UserBuilder.AValidUser().Build();
 
         await _loginPage.GoToAsync();
         await _loginPage.SignInAsync(user);
@@ -154,10 +153,9 @@ public sealed class LoginTests : BaseTest
     }
 
     [Test]
-    [AllureStory("Rejected login")]
     public async Task Should_ShowAnError_When_ThePasswordIsWrong()
     {
-        var user = UserBuilder.AValidUser().WithPassword($"Wrong-{Guid.NewGuid():N}").Build();
+        User user = UserBuilder.AValidUser().WithPassword($"Wrong-{Guid.NewGuid():N}").Build();
 
         await _loginPage.GoToAsync();
         await _loginPage.SignInAsync(user);
@@ -226,7 +224,8 @@ public sealed class UserBuilder
 
 ### Allure reporting
 
-- Decorate every test with at least `[AllureSuite]`, `[AllureFeature]`, `[AllureStory]` (on the class or the test)
+- `[AllureSuite]` and `[AllureFeature]` sit on the class, `[AllureStory]` too where the project reports by story; none of them on a test, and
+  no severity (`automation.md`)
 - Web failure evidence (trace, video, full-page screenshot) comes from `BaseTest`'s `[TearDown]` into
   `<WorkDirectory>/playwright-artifacts/`, attached to NUnit and Allure — no second hook for the same evidence
   (`qa/dotnet/skills/evidence-capture`)
@@ -235,7 +234,7 @@ public sealed class UserBuilder
 ### API tests
 
 - One typed client per service in `ApiTests/Clients/`
-- Clients return a typed DTO, not `RestResponse`
+- Clients return a typed DTO; only the raw overload a refusal test needs returns the `RestResponse` (`api.md`)
 - Test data via builders, same convention as UI
 - Contract tests (Pact) run before integration tests in the pipeline
 
@@ -251,7 +250,7 @@ Beyond `CLAUDE.md` "Test code rules" and `automation.md`:
 
 - [ ] No literal selectors in page/screen methods; page actions run on `Locator("key")`, never `Page.FillAsync/ClickAsync/InnerTextAsync(selector)`
 - [ ] No URL assertion in a test body; a `Regex`, never a glob, in `ToHaveURLAsync`
-- [ ] Allure decorators present
+- [ ] `[AllureSuite]` and `[AllureFeature]` on the class, `[AllureStep]` on page object methods
 - [ ] Builders provide valid defaults
 
 ## Anti-examples

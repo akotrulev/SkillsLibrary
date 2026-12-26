@@ -97,38 +97,40 @@ namespace Example.UiTests.Support;
 
 public sealed class A11yScan(IPage page)
 {
-    public static readonly IReadOnlyDictionary<string, string> FalsePositives = new Dictionary<string, string>
+    private const string ThirdPartyChat = "[data-testid='Chat.Widget']";
+
+    private static readonly IReadOnlyDictionary<string, string> FalsePositives = new Dictionary<string, string>
     {
         ["scrollable-region-focusable"] = "A11Y-2001: misfires on the virtualized order list",
     };
 
-    public static readonly IReadOnlyDictionary<string, string> KnownViolations = new Dictionary<string, string>
+    private static readonly IReadOnlyDictionary<string, string> KnownViolations = new Dictionary<string, string>
     {
         ["color-contrast"] = "A11Y-1234",
         ["landmark-one-main"] = "A11Y-1235",
     };
 
-    private const string ThirdPartyChat = "[data-testid='Chat.Widget']";
-
-    public async Task<AxeResult> ScanPageAsync()
+    public async Task<A11yReport> ScanPageAsync()
     {
-        var result = await page.RunAxe(new AxeRunContext { Exclude = [new AxeSelector(ThirdPartyChat)] }, Options());
-        Attach(result);
-        return result;
+        AxeResult result = await page.RunAxe(new AxeRunContext { Exclude = [new AxeSelector(ThirdPartyChat)] }, Options());
+        return Report(result);
     }
 
-    public async Task<AxeResult> ScanAsync(ILocator region)
+    public async Task<A11yReport> ScanAsync(ILocator region)
     {
-        var result = await region.RunAxe(Options());
-        Attach(result);
-        return result;
+        AxeResult result = await region.RunAxe(Options());
+        return Report(result);
     }
 
-    public static IEnumerable<string> NewViolations(IEnumerable<AxeResultItem> violations) =>
-        violations.Select(rule => rule.Id).Where(id => !KnownViolations.ContainsKey(id));
-
-    public static IEnumerable<string> BlockingViolations(IEnumerable<AxeResultItem> violations) =>
-        violations.Where(rule => rule.Impact is "critical" or "serious").Select(rule => rule.Id);
+    private static A11yReport Report(AxeResult result)
+    {
+        AttachRules("axe-violations", result.Violations);
+        AttachRules("axe-incomplete", result.Incomplete);
+        return new A11yReport(
+            Violations: [.. result.Violations.Select(rule => rule.Id)],
+            NewViolations: [.. result.Violations.Select(rule => rule.Id).Where(id => !KnownViolations.ContainsKey(id))],
+            BlockingViolations: [.. result.Violations.Where(rule => rule.Impact is "critical" or "serious").Select(rule => rule.Id)]);
+    }
 
     private static AxeRunOptions Options() => new()
     {
@@ -136,15 +138,9 @@ public sealed class A11yScan(IPage page)
         Rules = FalsePositives.Keys.ToDictionary(rule => rule, _ => new RuleOptions { Enabled = false }),
     };
 
-    private static void Attach(AxeResult result)
-    {
-        AttachRules("axe-violations", result.Violations);
-        AttachRules("axe-incomplete", result.Incomplete);
-    }
-
     private static void AttachRules(string name, AxeResultItem[] rules)
     {
-        var text = $"{rules.Length} rule(s)\n{string.Join('\n', rules.Select(Describe))}";
+        string text = $"{rules.Length} rule(s)\n{string.Join('\n', rules.Select(Describe))}";
         AllureApi.AddAttachment(name, "text/plain", Encoding.UTF8.GetBytes(text), ".txt");
     }
 
@@ -152,6 +148,20 @@ public sealed class A11yScan(IPage page)
         $"[{rule.Impact}] {rule.Id}: {rule.Help} ({rule.HelpUrl})\n  {string.Join(", ", rule.Nodes.Select(node => node.Target))}";
 }
 ```
+
+What a test asserts on, `Support/A11yReport.cs`:
+
+```csharp
+namespace Example.UiTests.Support;
+
+public sealed record A11yReport(
+    IReadOnlyList<string> Violations,
+    IReadOnlyList<string> NewViolations,
+    IReadOnlyList<string> BlockingViolations);
+```
+
+- **The report holds rule ids, already picked**: all of them, those that are not known debt, those of critical or
+  serious impact. A test asserts on one list and never queries axe's result.
 
 - **The tags are the WCAG level.** `wcag22aa` is the 2.2 AA addition; `best-practice` adds axe's own
   recommendations beyond WCAG — add it here deliberately, never per test.
@@ -177,21 +187,20 @@ public sealed class SignupPage
 {
     private readonly IPage _page;
     private readonly ILocator _submit;
+    private readonly ILocator _errorSummary;
 
     public SignupPage(IPage page)
     {
         _page = page;
         Form = page.GetByTestId("Signup.Form").Describe("Sign-up form");
         Email = Form.GetByTestId("Signup.Email").Describe("Email field");
-        ErrorSummary = Form.GetByTestId("Signup.ErrorSummary").Describe("Error summary");
         _submit = Form.GetByTestId("Signup.Submit");
+        _errorSummary = Form.GetByTestId("Signup.ErrorSummary");
     }
 
     public ILocator Form { get; }
 
     public ILocator Email { get; }
-
-    public ILocator ErrorSummary { get; }
 
     public async Task OpenAsync()
     {
@@ -199,11 +208,12 @@ public sealed class SignupPage
         await Form.WaitForAsync();
     }
 
-    public async Task SubmitEmptyAsync()
+    public async Task SubmitTakenEmailAsync(string email)
     {
         await OpenAsync();
+        await Email.FillAsync(email);
         await _submit.ClickAsync();
-        await ErrorSummary.WaitForAsync();
+        await _errorSummary.WaitForAsync();
     }
 }
 ```
@@ -233,39 +243,40 @@ public class SignupAccessibilityTests : BaseTest
     {
         await _signupPage.OpenAsync();
 
-        var result = await _a11y.ScanAsync(_signupPage.Form);
+        A11yReport report = await _a11y.ScanAsync(_signupPage.Form);
 
-        Assert.That(result.Violations.Select(rule => rule.Id), Is.Empty, "axe violations in the empty sign-up form");
+        Assert.That(report.Violations, Is.Empty, "axe violations in the empty sign-up form");
     }
 
     [Test]
-    public async Task Should_HaveNoWcagViolations_When_ValidationErrorsShow()
+    public async Task Should_HaveNoWcagViolations_When_SignupIsRefused()
     {
-        await _signupPage.SubmitEmptyAsync();
+        await _signupPage.SubmitTakenEmailAsync(RequiredEnv("E2E_USER"));
 
-        var result = await _a11y.ScanAsync(_signupPage.Form);
+        A11yReport report = await _a11y.ScanAsync(_signupPage.Form);
 
-        Assert.That(result.Violations.Select(rule => rule.Id), Is.Empty, "axe violations in the sign-up form with errors");
+        Assert.That(report.Violations, Is.Empty, "axe violations in the sign-up form with an error");
     }
 
     [Test]
-    public async Task Should_AnnounceEmailRequired_When_SignupSubmittedEmpty()
+    public async Task Should_AnnounceTheRefusal_When_EmailAlreadyHasAnAccount()
     {
-        await _signupPage.SubmitEmptyAsync();
+        await _signupPage.SubmitTakenEmailAsync(RequiredEnv("E2E_USER"));
 
-        await Expect(_signupPage.Email, "email field after an empty submit").ToHaveAccessibleErrorMessageAsync("Enter an email address");
+        await Expect(_signupPage.Email, "email field after the refusal").ToHaveAccessibleErrorMessageAsync("This email already has an account");
     }
 }
 ```
 
 - axe analyzes the DOM **at call time**, so the page object drives the state and waits on a condition first:
-  `OpenAsync()` returns once the form is visible, `SubmitEmptyAsync()` once the error summary is. An open menu,
-  an expanded accordion and a form showing errors are different DOMs with different accessibility
+  `OpenAsync()` returns once the form is visible, `SubmitTakenEmailAsync()` once the error summary is. An open menu,
+  an expanded accordion and a form showing an error are different DOMs with different accessibility
   surfaces — scan each one. Never `Task.Delay` or `WaitForTimeoutAsync` before a scan.
 - Asserting the **rule ids** makes the failure message the list of ids; the attachment holds the detail. One
   logical assertion per test, with a message naming the subject.
 - The third test is §3's native assertion: the scan proves no rule broke; this test proves the field says
-  what the story requires. `Expect(locator, "message")` [1.60] names the subject in the failure.
+  what the story requires. It takes a rule of the business, one account per email, with the suite's own account as the
+  taken address. A field's own message ("Enter an email address") is the frontend's unit test. `Expect(locator, "message")` [1.60] names the subject in the failure.
 - `GotoAsync("/signup")` resolves against `BaseTest`'s `BaseURL` from `BASE_URL`. The `a11y` category runs in
   the normal UI job; it is only a filter handle.
 
@@ -274,12 +285,12 @@ public class SignupAccessibilityTests : BaseTest
 In order of preference:
 
 1. **Gate new violations only.** Known debt lives in `KnownViolations`, each with its ticket; the dictionary
-   only shrinks: `Assert.That(A11yScan.NewViolations(result.Violations), Is.Empty, "new axe violations on the dashboard")`.
+   only shrinks: `Assert.That(report.NewViolations, Is.Empty, "new axe violations on the dashboard")`.
 2. **Disable a documented false positive** through `FalsePositives` (§4), never in a test.
 3. **Read the incompletes.** `axe-incomplete` is attached on every scan; reviewing it is part of accepting a
    new screen. There is no `if` and no `Console.WriteLine` for them in a test.
 4. **Ratchet by impact** when even the debt is large:
-   `Assert.That(A11yScan.BlockingViolations(result.Violations), Is.Empty, "critical and serious violations")`,
+   `Assert.That(report.BlockingViolations, Is.Empty, "critical and serious violations")`,
    then widen to every impact once the backlog clears.
 
 ## 7. CI

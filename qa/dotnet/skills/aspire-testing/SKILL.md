@@ -54,6 +54,7 @@ on the machine and the CI agent.
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Testing;
+using IntegrationTests.Clients;
 using IntegrationTests.Email;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -68,15 +69,16 @@ public abstract class AppHostFixture
     private DistributedApplication? _app;
 
     protected DistributedApplication App => _app ?? throw new InvalidOperationException("The AppHost did not start.");
-    protected HttpClient Api { get; private set; } = null!;
+    protected OrderClient OrderClient { get; private set; } = null!;
+    protected StockClient StockClient { get; private set; } = null!;
     protected MailpitClient Mail { get; private set; } = null!;
 
     [OneTimeSetUp]
     public async Task StartAppHostAsync()
     {
-        using var startup = new CancellationTokenSource(StartupBudget);
+        using CancellationTokenSource startup = new(StartupBudget);
 
-        var builder = await DistributedApplicationTestingBuilder.CreateAsync<Projects.Shop_AppHost>(
+        IDistributedApplicationTestingBuilder builder = await DistributedApplicationTestingBuilder.CreateAsync<Projects.Shop_AppHost>(
             ["--environment=Testing", "UseVolumes=false"],
             startup.Token);
 
@@ -93,9 +95,12 @@ public abstract class AppHostFixture
         await _app.ResourceNotifications.WaitForResourceHealthyAsync(
             "api", WaitBehavior.StopOnResourceUnavailable, startup.Token);
         await _app.ResourceNotifications.WaitForResourceHealthyAsync(
+            "inventory", WaitBehavior.StopOnResourceUnavailable, startup.Token);
+        await _app.ResourceNotifications.WaitForResourceHealthyAsync(
             "mailpit", WaitBehavior.StopOnResourceUnavailable, startup.Token);
 
-        Api = _app.CreateHttpClient("api");
+        OrderClient = new OrderClient(_app.CreateHttpClient("api"));
+        StockClient = new StockClient(_app.CreateHttpClient("inventory"));
         Mail = new MailpitClient(_app.GetEndpoint("mailpit", "http"));
     }
 
@@ -121,7 +126,9 @@ public abstract class AppHostFixture
   (`.WithHttpHealthCheck("/health")`). `WaitBehavior.StopOnResourceUnavailable` fails fast when a resource fails to
   start instead of waiting out the budget.
 - **One cancellation budget for startup**; the first run on a clean agent pulls images, so 3 minutes, not 30 s.
-- **No retry handler on the test's `HttpClient`.** A standard resilience handler turns a real 5xx into a pass on the
+- **The tests get typed clients, not the `HttpClient`.** `CreateHttpClient("api")` knows the random port; `OrderClient` is the suite's client
+  (`api-client-writer`) built on it, which RestSharp allows with `new RestClient(httpClient)`.
+- **No retry handler on that `HttpClient`.** A standard resilience handler turns a real 5xx into a pass on the
   second try; the health wait already removes the startup race.
 - **Ports stay randomized** (the default) so fixtures and parallel CI jobs do not collide; never pass
   `DcpPublisher:RandomizePorts=false` unless a resource genuinely needs a fixed port.
@@ -144,8 +151,9 @@ needs a fake belongs in the AppHost's configuration or in a `WebApplicationFacto
 
 ```csharp
 using System.Net;
-using System.Net.Http.Json;
+using IntegrationTests.Builders;
 using IntegrationTests.Fixtures;
+using IntegrationTests.Models;
 using NUnit.Framework;
 
 namespace IntegrationTests.Orders;
@@ -153,23 +161,26 @@ namespace IntegrationTests.Orders;
 public sealed class PlaceOrderTests : AppHostFixture
 {
     [Test]
-    public async Task Should_ReturnCreated_When_AValidOrderIsPosted()
+    public async Task Should_ReserveTheStock_When_AnOrderIsPlaced()
     {
-        var request = new PlaceOrderRequestBuilder().Build();
+        StockDto stock = await StockClient.CreateAsync(new NewStockDto { Sku = $"sku-{Guid.NewGuid():N}", Units = 5 }, HttpStatusCode.Created);
 
-        var response = await Api.PostAsJsonAsync("/orders", request);
+        await OrderClient.CreateAsync(new OrderBuilder().WithLine(stock.Sku, quantity: 2).Build(), HttpStatusCode.Created);
 
-        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Created), await response.Content.ReadAsStringAsync());
+        StockDto left = await StockClient.GetAsync(stock.Sku, HttpStatusCode.OK);
+        Assert.That(left.Units, Is.EqualTo(3), $"units left of {stock.Sku}");
     }
 }
 ```
+
+The rule crosses two resources: the order goes to one, its effect is read from the other. A rule that stays inside one API needs no AppHost.
 
 ## Email — Mailpit as an Aspire resource
 
 When the AppHost sends mail, model the sink in the AppHost instead of starting a second container from the test:
 
 ```csharp
-var mailpit = builder.AddMailPit("mailpit");
+IResourceBuilder<MailPitContainerResource> mailpit = builder.AddMailPit("mailpit");
 
 builder.AddProject<Projects.Shop_Api>("api")
     .WithReference(mailpit)
@@ -179,20 +190,19 @@ builder.AddProject<Projects.Shop_Api>("api")
 `AddMailPit` exposes an `smtp` endpoint (the connection string the API receives) and an `http` endpoint (the
 Mailpit API and UI). The fixture builds the `MailpitClient` from `email-testing/references/mailpit.md` on
 `App.GetEndpoint("mailpit", "http")`, clears it in `[SetUp]`, and the test waits for the message with
-`Mail.WaitForAsync(recipient, subject)`:
+`Mail.WaitForAsync(recipient, subject)`. The wait already proves the recipient and the subject, so the assertion is on what the mail says:
 
 ```csharp
 [Test]
-public async Task Should_SendTheConfirmation_When_AnOrderIsPlaced()
+public async Task Should_ConfirmTheOrderByEmail_When_ItIsPlaced()
 {
-    var request = new PlaceOrderRequestBuilder().WithEmail($"buyer-{Guid.NewGuid():N}@test.local").Build();
+    NewOrderDto newOrder = new OrderBuilder().WithEmail($"buyer-{Guid.NewGuid():N}@test.local").Build();
 
-    var response = await Api.PostAsJsonAsync("/orders", request);
-    Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Created), await response.Content.ReadAsStringAsync());
+    OrderDto order = await OrderClient.CreateAsync(newOrder, HttpStatusCode.Created);
 
-    var confirmation = await Mail.WaitForAsync(request.Email, "Order confirmation");
-
-    Assert.That(confirmation.To, Has.Exactly(1).Matches<MailpitAddress>(a => a.Address == request.Email));
+    MailpitMessageSummary summary = await Mail.WaitForAsync(newOrder.Email, "Order confirmation");
+    MailpitMessage confirmation = await Mail.GetAsync(summary.Id);
+    Assert.That(confirmation.Text, Does.Contain(order.Number), "order number in the confirmation");
 }
 ```
 

@@ -101,7 +101,8 @@ IntegrationTests/
 ├── Fixtures/
 │   └── RabbitMqFixture.cs          ← boots the broker, declares exchanges/queues/bindings, exposes the connection
 ├── Messaging/
-│   ├── RabbitProbe.cs              ← test-side reader: bounded BasicGet poll over a bound test queue (the "drain")
+│   ├── RabbitSeeder.cs             ← publishes the input message of a consumer test
+│   ├── RabbitProbe.cs              ← test-side reader: bounded BasicGet poll over a bound test queue, typed messages (the "drain")
 │   └── WaitFor.cs                  ← bounded condition-wait for consumer side-effects
 └── OrderPublishingTests.cs
 ```
@@ -110,11 +111,17 @@ IntegrationTests/
 
 There is no in-memory RabbitMQ. For deterministic local + CI tests, run a **real broker in a container** and
 point the client at its connection string. The `Testcontainers.RabbitMq` module wires it up, waits for
-readiness, and hands you the AMQP URI via `GetConnectionString()`. Reuse the fixture discipline (boot once per fixture; **never `Task.Delay` for readiness** — the module owns
-the wait strategy). **Declare the topology — exchanges, queues, bindings — up front in the fixture** (RabbitMQ
-auto-declares nothing, and routing happens at publish time, so the bindings must pre-exist).
+readiness, and hands you the AMQP URI (`amqp://user:password@host:port`) via `GetConnectionString()`. Reuse the fixture
+discipline: boot once per fixture, pin the image tag (never `latest`), and **never `Task.Delay` for readiness**, because
+the module owns the wait strategy.
+
+**Declare the topology — exchanges, queues, bindings — up front in the fixture**: RabbitMQ auto-declares nothing, and
+routing happens at publish time, so the bindings must pre-exist. The consumer's work queue `orders.q` dead-letters what
+it rejects or lets expire to `orders.dlx`; `orders.dlq` is the queue you assert on. A fanout exchange ignores the
+routing key, so its binding's key is empty.
 
 ```csharp
+using IntegrationTests.Messaging;
 using NUnit.Framework;
 using RabbitMQ.Client;
 using Testcontainers.RabbitMq;
@@ -125,43 +132,79 @@ public abstract class RabbitMqFixture
 {
     private RabbitMqContainer _broker = null!;
 
-    // Intent, not the container handle. The connection string is surfaced, never logged.
-    protected string ConnectionString { get; private set; } = null!;
+    protected IConnection Connection { get; private set; } = null!;
+    protected RabbitSeeder Seeder { get; private set; } = null!;
+    protected RabbitProbe Probe { get; private set; } = null!;
 
     [OneTimeSetUp]
     public async Task StartBrokerAsync()
     {
-        // The module declares its own readiness wait strategy. Pin the image tag, never `latest`.
-        _broker = new RabbitMqBuilder("rabbitmq:3.13-management")
-            .Build();
+        _broker = new RabbitMqBuilder("rabbitmq:3.13-management").Build();
         await _broker.StartAsync();
-        ConnectionString = _broker.GetConnectionString();   // amqp://guest:guest@host:port
+
+        ConnectionFactory factory = new() { Uri = new Uri(_broker.GetConnectionString()) };
+        Connection = await factory.CreateConnectionAsync();
+        Seeder = new RabbitSeeder(Connection);
+        Probe = new RabbitProbe(Connection);
 
         await DeclareTopologyAsync();
     }
 
     [OneTimeTearDown]
-    public async Task StopBrokerAsync() => await _broker.DisposeAsync();
+    public async Task StopBrokerAsync()
+    {
+        await Connection.DisposeAsync();
+        await _broker.DisposeAsync();
+    }
 
-    // Declare the AMQP topology once: the order exchange, the consumer's queue (with a DLX), the
-    // dead-letter exchange + queue, and the bindings. Routing is at publish time, so this must pre-exist.
     private async Task DeclareTopologyAsync()
     {
-        var factory = new ConnectionFactory { Uri = new Uri(ConnectionString) };
-        await using var conn = await factory.CreateConnectionAsync();
-        await using var channel = await conn.CreateChannelAsync();
+        await using IChannel channel = await Connection.CreateChannelAsync();
 
         await channel.ExchangeDeclareAsync("orders", ExchangeType.Topic, durable: false, autoDelete: false);
         await channel.ExchangeDeclareAsync("orders.dlx", ExchangeType.Fanout, durable: false, autoDelete: false);
 
-        // The consumer's work queue dead-letters rejected/expired messages to orders.dlx.
-        await channel.QueueDeclareAsync("orders.q", durable: false, exclusive: false, autoDelete: false,
-            arguments: new Dictionary<string, object?> { ["x-dead-letter-exchange"] = "orders.dlx" });
+        Dictionary<string, object?> deadLettering = new() { ["x-dead-letter-exchange"] = "orders.dlx" };
+        await channel.QueueDeclareAsync("orders.q", durable: false, exclusive: false, autoDelete: false, arguments: deadLettering);
         await channel.QueueBindAsync("orders.q", "orders", routingKey: "order.#");
 
-        // The dead-letter queue you assert on.
         await channel.QueueDeclareAsync("orders.dlq", durable: false, exclusive: false, autoDelete: false);
-        await channel.QueueBindAsync("orders.dlq", "orders.dlx", routingKey: "");   // fanout ignores the key
+        await channel.QueueBindAsync("orders.dlq", "orders.dlx", routingKey: "");
+
+        await channel.QueueDeclareAsync("orders.eu.q", durable: false, exclusive: false, autoDelete: false);
+        await channel.QueueBindAsync("orders.eu.q", "orders", routingKey: "order.eu.*");
+        await channel.QueueDeclareAsync("orders.us.q", durable: false, exclusive: false, autoDelete: false);
+        await channel.QueueBindAsync("orders.us.q", "orders", routingKey: "order.us.*");
+
+        await channel.ExchangeDeclareAsync("shipments", ExchangeType.Fanout, durable: false, autoDelete: false);
+        await channel.QueueDeclareAsync("shipments.q", durable: false, exclusive: false, autoDelete: false);
+        await channel.QueueBindAsync("shipments.q", "shipments", routingKey: "");
+    }
+}
+```
+
+The seeder publishes the input of a consumer test. It goes through the exchange, as production does:
+
+```csharp
+using System.Text;
+using System.Text.Json;
+using RabbitMQ.Client;
+
+namespace IntegrationTests.Messaging;
+
+public sealed class RabbitSeeder(IConnection connection)
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    public Task PublishAsync<T>(string exchange, string routingKey, T message, string correlationId) =>
+        PublishRawAsync(exchange, routingKey, JsonSerializer.Serialize(message, Json), correlationId);
+
+    public async Task PublishRawAsync(string exchange, string routingKey, string body, string correlationId)
+    {
+        await using IChannel channel = await connection.CreateChannelAsync();
+        BasicProperties properties = new() { ContentType = "application/json", CorrelationId = correlationId };
+        await channel.BasicPublishAsync(
+            exchange, routingKey, mandatory: false, basicProperties: properties, body: Encoding.UTF8.GetBytes(body));
     }
 }
 ```
@@ -175,94 +218,127 @@ public abstract class RabbitMqFixture
 ## The test-side reader — `RabbitProbe` (the "drain" analogue)
 
 The test reads a queue by **polling `BasicGetAsync` in a bounded loop** until a message appears or a deadline
-passes — that loop *is* the condition-wait. `BasicGetAsync` is a single synchronous pull (returns a message or
-`null` immediately), so the loop, not the call, supplies the wait. The probe acks what it reads so the queue
-empties cleanly.
+passes — that loop *is* the condition-wait. `BasicGetAsync` is a single pull (returns a message or
+`null` immediately), so the loop, not the call, supplies the wait.
+
+- **It acks what it reads**, so the queue empties cleanly: a probe drains, it does not requeue.
+- **It returns typed messages.** Deserializing lives here, and a payload that does not fit names the queue, the field
+  and the body. A test never sees a `BasicGetResult`.
+- **`Receive` fails by itself when nothing arrives**, naming the queue and the window. `Count` returns what arrived,
+  for "exactly N" and "none".
 
 ```csharp
+using System.Text;
+using System.Text.Json;
 using RabbitMQ.Client;
 
 namespace IntegrationTests.Messaging;
 
-public sealed class RabbitProbe
+public sealed record ReceivedMessage<T>(T Body, string? Type, string? CorrelationId);
+
+public sealed class RabbitProbe(IConnection connection)
 {
-    private readonly string _connectionString;
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    public RabbitProbe(string connectionString) => _connectionString = connectionString;
-
-    /// Pull one message from `queue` within `timeout`, polling on a bounded loop. Returns the body bytes,
-    /// or null if nothing arrived in the window. Acks what it reads (a test probe drains, it doesn't requeue).
-    public async Task<byte[]?> GetAsync(string queue, TimeSpan timeout)
+    public async Task<ReceivedMessage<T>> ReceiveAsync<T>(string queue, TimeSpan timeout)
     {
-        var factory = new ConnectionFactory { Uri = new Uri(_connectionString) };
-        await using var conn = await factory.CreateConnectionAsync();
-        await using var channel = await conn.CreateChannelAsync();
-
-        using var cts = new CancellationTokenSource(timeout);
-        while (!cts.IsCancellationRequested)
-        {
-            BasicGetResult? result = await channel.BasicGetAsync(queue, autoAck: false);   // single pull
-            if (result is not null)
-            {
-                await channel.BasicAckAsync(result.DeliveryTag, multiple: false);          // drain → ack
-                return result.Body.ToArray();
-            }
-            await Task.Delay(TimeSpan.FromMilliseconds(100), cts.Token);   // poll cadence, not an assertion sleep
-        }
-        return null;   // nothing arrived in the window → a failed produce, asserted by the caller
+        BasicGetResult message = await PullOneAsync(queue, timeout);
+        return new ReceivedMessage<T>(
+            Deserialize<T>(queue, message), message.BasicProperties.Type, message.BasicProperties.CorrelationId);
     }
 
-    public async Task DrainAsync(string queue)
+    public async Task<string> ReceiveRawAsync(string queue, TimeSpan timeout)
     {
-        while (await GetAsync(queue, TimeSpan.FromMilliseconds(300)) is not null) { }
+        BasicGetResult message = await PullOneAsync(queue, timeout);
+        return Encoding.UTF8.GetString(message.Body.Span);
+    }
+
+    public async Task<int> CountAsync(string queue, int max, TimeSpan timeout) =>
+        (await PullAsync(queue, max, timeout)).Count;
+
+    public async Task PurgeAsync(string queue)
+    {
+        await using IChannel channel = await connection.CreateChannelAsync();
+        await channel.QueuePurgeAsync(queue);
+    }
+
+    private async Task<BasicGetResult> PullOneAsync(string queue, TimeSpan timeout) =>
+        (await PullAsync(queue, max: 1, timeout)).SingleOrDefault()
+        ?? throw new TimeoutException($"No message reached '{queue}' within {timeout}.");
+
+    private async Task<List<BasicGetResult>> PullAsync(string queue, int max, TimeSpan timeout)
+    {
+        await using IChannel channel = await connection.CreateChannelAsync();
+        List<BasicGetResult> pulled = [];
+        DateTime deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline && pulled.Count < max)
+        {
+            BasicGetResult? message = await channel.BasicGetAsync(queue, autoAck: false);
+            if (message is null)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(100));
+                continue;
+            }
+            await channel.BasicAckAsync(message.DeliveryTag, multiple: false);
+            pulled.Add(message);
+        }
+        return pulled;
+    }
+
+    private static T Deserialize<T>(string queue, BasicGetResult message)
+    {
+        string body = Encoding.UTF8.GetString(message.Body.Span);
+        try
+        {
+            return JsonSerializer.Deserialize<T>(body, Json) ?? throw new JsonException("the body is null");
+        }
+        catch (JsonException e)
+        {
+            throw new InvalidOperationException($"'{queue}': {e.Path} does not fit {typeof(T).Name}. Body: {body}", e);
+        }
     }
 }
 ```
 
 > `Task.Delay` appears **only** as the poll cadence *inside* the bounded loop, between `BasicGet` pulls — never
 > as a bare `await Task.Delay(5000)` standing in for "the message probably arrived by now". The loop returns
-> the instant a message is there and *fails the assert* (via `Is.Not.Null`) if the window passes empty; a bare
+> the instant a message is there, and `Receive` *fails the test* if the window passes empty; a bare
 > sleep races the broker.
 
 ## Core pattern 1 — producer-assert (the SUT produced message X)
 
 The SUT publishes to the **exchange**; the test reads the **bound queue** and asserts the body and properties.
 Because RabbitMQ routes at publish time, the queue must be **declared and bound before the SUT publishes** —
-the fixture's `DeclareTopologyAsync` did that. An empty result means "nothing routed here within the window" —
-a failed produce, asserted deterministically.
+the fixture's `DeclareTopologyAsync` did that. An empty queue means "nothing routed here within the window" —
+a failed produce, reported by the probe. `OrderPublisher` is production code, constructor-injected with the connection,
+and the order comes from the builder of `qa-dotnet:test-data-builder`.
 
 ```csharp
 public class OrderPublishingTests : RabbitMqFixture
 {
-    private RabbitProbe _probe = null!;
-    private IConnection _conn = null!;
-    private OrderPublisher _sut = null!;   // production code, constructor-injected with the connection
+    private OrderPublisher _sut = null!;
 
     [SetUp]
     public async Task SetUp()
     {
-        _probe = new RabbitProbe(ConnectionString);
-        var factory = new ConnectionFactory { Uri = new Uri(ConnectionString) };
-        _conn = await factory.CreateConnectionAsync();
-        _sut = new OrderPublisher(_conn);   // constructor injection — no static connection
+        await Probe.PurgeAsync("orders.q");
+        _sut = new OrderPublisher(Connection);
     }
 
-    [TearDown]
-    public async Task TearDown() => await _conn.DisposeAsync();
-
     [Test]
-    public async Task Should_publish_OrderPlaced_When_an_order_is_submitted()
+    public async Task Should_PublishOrderPlaced_When_AnOrderIsSubmitted()
     {
-        var order = Orders.Pending().WithTotal(1999).Build();   // builder (qa/dotnet/skills/test-data-builder)
+        Order order = Orders.Pending().WithTotal(1999).Build();
 
-        await _sut.SubmitAsync(order);                          // SUT publishes to the "orders" exchange
+        await _sut.SubmitAsync(order);
 
-        // Read the bound test queue; the bounded BasicGet poll is the condition-wait. Never a fixed Task.Delay.
-        var body = await _probe.GetAsync("orders.q", TimeSpan.FromSeconds(10));
-
-        Assert.That(body, Is.Not.Null, "no message was routed to 'orders.q' within the wait window");
-        var placed = JsonSerializer.Deserialize<OrderPlaced>(body!);
-        Assert.That(placed!.OrderId, Is.EqualTo(order.Id));     // one logical assertion: the published fact
+        ReceivedMessage<OrderPlaced> placed = await Probe.ReceiveAsync<OrderPlaced>("orders.q", TimeSpan.FromSeconds(10));
+        Assert.Multiple(() =>
+        {
+            Assert.That(placed.Type, Is.EqualTo("OrderPlaced"), "message type");
+            Assert.That(placed.CorrelationId, Is.EqualTo(order.Id.ToString()), "correlation id");
+            Assert.That(placed.Body.TotalMinor, Is.EqualTo(1999), "total of the placed order");
+        });
     }
 }
 ```
@@ -272,39 +348,35 @@ public class OrderPublishingTests : RabbitMqFixture
 > auto-delete test queue** bound to the same exchange + routing key in `[SetUp]`, and read *that* — a topic/
 > direct exchange delivers a copy to every matching binding, so your probe queue and the real queue each get
 > one. (This is the fanout-style "give me my own copy" trick; it only works because the binding pre-exists the
-> publish.)
+> publish.) An exclusive queue belongs to the connection that declared it, so declare it on the probe's `Connection`.
 
 ## Core pattern 2 — consumer-assert (the SUT consumed → side-effect Y)
 
-Here the SUT is a **consumer**. The test **publishes an input message**, lets the consumer run, and waits for
-the observable side-effect (a DB row, another message) — eventually consistent, so poll a **probe** on a
-condition. This reuses `qa-dotnet:db-connection`'s `WaitForAsync` verbatim.
+Here the SUT is a **consumer** (built on `AsyncEventingBasicConsumer`), already running when the test starts. The test
+**publishes an input message** to the exchange the consumer's queue is bound to, and waits for
+the observable side-effect — eventually consistent, so poll on a condition, never on a clock. Read the effect through
+the API that shows it (`_shipments` is a `ShipmentClient`); a database probe goes in its place only for a fact no API
+shows, when the project's rule file names the case.
 
 ```csharp
 [Test]
-public async Task Should_write_a_shipment_row_When_an_OrderPaid_message_is_consumed()
+public async Task Should_PrepareTheShipment_When_TheOrderIsPaid()
 {
-    var orderId = Guid.NewGuid();
+    Guid orderId = Guid.NewGuid();
 
-    // 1. Publish the input message to the exchange the consumer's queue is bound to.
-    await using var channel = await _conn.CreateChannelAsync();
-    var props = new BasicProperties { ContentType = "application/json", CorrelationId = orderId.ToString() };
-    await channel.BasicPublishAsync(
-        exchange: "orders", routingKey: "order.paid", mandatory: false,
-        basicProperties: props, body: JsonSerializer.SerializeToUtf8Bytes(new OrderPaid(orderId)));
+    await Seeder.PublishAsync("orders", "order.paid", new OrderPaid(orderId), correlationId: orderId.ToString());
 
-    // 2. The SUT (an AsyncEventingBasicConsumer-based consumer) is already running and picks it up.
-
-    // 3. Wait on the SIDE-EFFECT, not on a clock. Poll the DB probe until the row appears (or time out).
-    var shipment = await WaitFor.Async(
-        probe:     ct => _shipmentsProbe.GetByOrderId(orderId, ct),
-        predicate: s  => s.Status == "Ready",
+    ShipmentDto shipment = await WaitFor.Async(
+        probe:     ct => _shipments.FindByOrderIdAsync(orderId, ct),
+        predicate: s  => s.Status != "Pending",
         timeout:   TimeSpan.FromSeconds(10),
         interval:  TimeSpan.FromMilliseconds(200));
-
-    Assert.That(shipment.OrderId, Is.EqualTo(orderId));         // one logical assertion: the side-effect
+    Assert.That(shipment.Status, Is.EqualTo("Ready"), $"shipment of order {orderId}");
 }
 ```
+
+The condition is "no longer pending", not "ready": a shipment that ends as `Failed` then fails the assertion at once,
+with its status, in place of a timeout.
 
 The `WaitFor.Async` wait condition is the same bounded poll as `qa-dotnet:db-connection` — included here so the
 node is self-contained:
@@ -319,15 +391,15 @@ public static class WaitFor
         TimeSpan                          interval,
         CancellationToken                 ct = default) where T : class
     {
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(timeout);
-        while (!cts.IsCancellationRequested)
+        T? last = null;
+        DateTime deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
         {
-            var value = await probe(cts.Token);
-            if (value is not null && predicate(value)) return value;
-            await Task.Delay(interval, cts.Token);   // poll cadence INSIDE the wait condition, not an assertion sleep
+            last = await probe(ct);
+            if (last is not null && predicate(last)) return last;
+            await Task.Delay(interval, ct);
         }
-        throw new TimeoutException($"Side-effect did not satisfy the predicate within {timeout}.");
+        throw new TimeoutException($"No {typeof(T).Name} met the condition within {timeout}. Last seen: {last}");
     }
 }
 ```
@@ -349,18 +421,19 @@ depend on, so model it the way production does:
 | Permanent failure, dead-letter | `BasicNackAsync(tag, requeue: false)` | Don't requeue → routed to the DLX (or discarded if none) |
 | Single-message reject | `BasicRejectAsync(tag, requeue: false)` | Like nack, but exactly one message |
 
-```csharp
-// Consumer settlement — manual ack on an AsyncEventingBasicConsumer:
-await using var channel = await _conn.CreateChannelAsync();
-await channel.BasicQosAsync(prefetchSize: 0, prefetchCount: 10, global: false);   // back-pressure (optional)
+A consumer that acks what it processed and dead-letters what it cannot; `BasicQosAsync` is optional back-pressure:
 
-var consumer = new AsyncEventingBasicConsumer(channel);
-consumer.ReceivedAsync += async (_, ea) =>
+```csharp
+await using IChannel channel = await connection.CreateChannelAsync();
+await channel.BasicQosAsync(prefetchSize: 0, prefetchCount: 10, global: false);
+
+AsyncEventingBasicConsumer consumer = new(channel);
+consumer.ReceivedAsync += async (_, delivery) =>
 {
-    if (CanProcess(ea.Body))
-        await channel.BasicAckAsync(ea.DeliveryTag, multiple: false);             // done — remove it
+    if (CanProcess(delivery.Body))
+        await channel.BasicAckAsync(delivery.DeliveryTag, multiple: false);
     else
-        await channel.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: false);  // → dead-letter exchange
+        await channel.BasicNackAsync(delivery.DeliveryTag, multiple: false, requeue: false);
 };
 await channel.BasicConsumeAsync("orders.q", autoAck: false, consumer);
 ```
@@ -368,76 +441,70 @@ await channel.BasicConsumeAsync("orders.q", autoAck: false, consumer);
 > **Un-acked messages come back.** If a consumer reads with `autoAck: false` and the channel closes before it
 > acks, the broker **requeues** the message — so a crashed consumer never silently loses work. In tests this
 > means: ack (or nack) every message you consume, or you'll see it **redelivered** into the next test. The
-> redelivery is also *assertable* — `ea.Redelivered` is `true` on a second delivery.
+> redelivery is also visible: `delivery.Redelivered` is `true` on a second delivery.
 
 ## Dead-letter-exchange assertions
 
 A common, high-value assertion: **a message that failed processing landed in the dead-letter queue.** The
 work queue was declared with `x-dead-letter-exchange = orders.dlx` (fixture topology), so a
 `BasicNackAsync(..., requeue: false)` / `BasicRejectAsync(..., requeue: false)` — or a TTL expiry, or a
-max-length drop — routes the message through the DLX to `orders.dlq`. Read **that** queue:
+max-length drop — routes the message through the DLX to `orders.dlq`. Read **that** queue. The original payload is not
+JSON, so the probe's raw read is used:
 
 ```csharp
 [Test]
-public async Task Should_dead_letter_the_message_When_the_order_payload_is_invalid()
+public async Task Should_ParkTheMessage_When_ThePayloadIsInvalid()
 {
-    await using var channel = await _conn.CreateChannelAsync();
-    var props = new BasicProperties { ContentType = "application/json" };
-    await channel.BasicPublishAsync(
-        exchange: "orders", routingKey: "order.paid", mandatory: false,
-        basicProperties: props, body: Encoding.UTF8.GetBytes("{ not valid order json }"));
+    await Seeder.PublishRawAsync("orders", "order.paid", "{ not valid order json }", correlationId: Guid.NewGuid().ToString());
 
-    // The consumer (SUT) rejects it with requeue:false → it routes through orders.dlx to orders.dlq.
-    // Bounded BasicGet poll the DLQ — wait on the condition (a message lands), not a sleep.
-    var dead = await _probe.GetAsync("orders.dlq", TimeSpan.FromSeconds(10));
-
-    Assert.That(dead, Is.Not.Null, "expected the poison message in the dead-letter queue");
-    Assert.That(Encoding.UTF8.GetString(dead!), Does.Contain("not valid order json"));   // the original payload
+    string parked = await Probe.ReceiveRawAsync("orders.dlq", TimeSpan.FromSeconds(10));
+    Assert.That(parked, Is.EqualTo("{ not valid order json }"), "payload on the dead-letter queue");
 }
 ```
 
 > RabbitMQ adds an `x-death` header (count, reason — `rejected` / `expired` / `maxlen` — original exchange and
-> routing key) to a dead-lettered message. Assert on `x-death` when you need to prove **why** it was
-> dead-lettered, not just that it landed.
+> routing key) to a dead-lettered message. Return its reason from the probe and assert on it when you need to prove
+> **why** the message was dead-lettered, not just that it landed.
 
 ## Exchanges, routing keys & bindings
 
 The AMQP routing model is the distinctive part. Assert the **routing**, not just the publish — that a message
-with routing key K reached the queues bound for K, and didn't reach the ones that weren't.
+with routing key K reached the queues bound for K, and didn't reach the ones that weren't. Here the publisher derives
+the key `order.eu.placed` from the order's region, and the fixture topology binds `orders.eu.q` with
+`order.eu.*` and `orders.us.q` with `order.us.*`:
 
 ```csharp
 [Test]
-public async Task Should_route_only_eu_orders_to_the_eu_queue_When_publishing_by_region()
+public async Task Should_ReachOnlyTheEuQueue_When_TheOrderIsFromTheEu()
 {
-    await using var channel = await _conn.CreateChannelAsync();
-    // Topic exchange "orders"; eu.q bound with "order.eu.*", us.q bound with "order.us.*" (in fixture setup).
+    Order order = Orders.Pending().WithRegion("EU").Build();
 
-    await channel.BasicPublishAsync("orders", routingKey: "order.eu.placed", mandatory: false,
-        basicProperties: new BasicProperties(), body: JsonSerializer.SerializeToUtf8Bytes(new OrderPlaced(Guid.NewGuid())));
+    await _sut.SubmitAsync(order);
 
-    var toEu = await _probe.GetAsync("orders.eu.q", TimeSpan.FromSeconds(10));
-    var toUs = await _probe.GetAsync("orders.us.q", TimeSpan.FromSeconds(2));   // short window — expect nothing
-
-    Assert.Multiple(() =>                                   // one behaviour: the topic routing
+    ReceivedMessage<OrderPlaced> toEu = await Probe.ReceiveAsync<OrderPlaced>("orders.eu.q", TimeSpan.FromSeconds(10));
+    int toUs = await Probe.CountAsync("orders.us.q", max: 1, timeout: TimeSpan.FromSeconds(2));
+    Assert.Multiple(() =>
     {
-        Assert.That(toEu, Is.Not.Null, "EU order did not reach the EU queue");
-        Assert.That(toUs, Is.Null,     "EU order was wrongly routed to the US queue");
+        Assert.That(toEu.Body.OrderId, Is.EqualTo(order.Id), "order on the EU queue");
+        Assert.That(toUs, Is.Zero, "messages on the US queue");
     });
 }
 ```
+
+"Nothing arrived" can only be seen by waiting the window out. The broker copies to every matching queue at publish time,
+so once the EU copy is there, a short window on the US queue is enough.
 
 A **fanout** exchange (routing key ignored) is the broadcast / SNS-fan-out analogue — every bound queue gets a
 copy; assert each one received it. A **direct** exchange routes on an exact routing-key match.
 
 ## Receiving a batch / draining
 
-To assert "exactly N messages were produced", pull in a bounded loop and count — the timeout stops it hanging
-when fewer than N arrive. (Extend `RabbitProbe` with a `GetManyAsync(queue, max, timeout)` that loops
-`BasicGetAsync` until `max` or the deadline; it acks each.)
+To assert "exactly N messages were produced", ask the probe for **more than you expect**: a read that stops at N cannot
+see the N+1th, and the timeout stops it hanging when fewer arrive.
 
 ```csharp
-var batch = await _probe.GetManyAsync("orders.q", max: 10, timeout: TimeSpan.FromSeconds(5));
-Assert.That(batch, Has.Count.EqualTo(3));                   // SUT produced exactly 3
+int produced = await Probe.CountAsync("orders.q", max: 10, timeout: TimeSpan.FromSeconds(5));
+Assert.That(produced, Is.EqualTo(3), "messages on 'orders.q'");
 ```
 
 ## Anti-patterns
@@ -459,74 +526,63 @@ Assert.That(batch, Has.Count.EqualTo(3));                   // SUT produced exac
   `x-dead-letter-exchange` queue argument, not application code. *Fix:* declare the DLX + DLQ in the topology
   and assert the **DLQ**; don't look for a `<topic>.DLT`.
 - **Treating a `null` `BasicGet` result as success.** `null` means nothing was on the queue in the window —
-  that's a failed produce, not a pass. *Fix:* `Assert.That(body, Is.Not.Null, ...)` before deserializing.
+  that's a failed produce, not a pass. *Fix:* the probe's `Receive` throws, naming the queue and the window; use
+  `CountAsync` only where a number is the expectation.
 - **Sharing one queue across parallel test classes.** Competing consumers steal each other's messages; asserts
   go non-deterministic. *Fix:* a **uniquely named queue per fixture** (or `[Parallelizable(ParallelScope.None)]`
-  on the messaging fixtures), and drain leftovers in `[SetUp]`.
+  on the messaging fixtures), and purge leftovers in `[SetUp]`.
 - **Reading the connection string inside a `[Test]` / hard-coding it.** *Fix:* surface it from the fixture
   (container) or env (shared broker), inject it; never log it.
 
 ## Examples
 
-**End-to-end: a consume → process → publish flow, asserted on the output queue, with the poison case routed to
-the DLQ.**
+**End-to-end: a consume → process → publish flow, asserted on the output queue.** The poison case of the same consumer
+is the dead-letter test above. The consumer publishes to the `shipments` exchange, which the fixture binds to `shipments.q`.
 
 ```csharp
 public class FulfilmentConsumerTests : RabbitMqFixture
 {
-    private RabbitProbe _probe = null!;
-    private IConnection _conn = null!;
-
     [SetUp]
     public async Task SetUp()
     {
-        _probe = new RabbitProbe(ConnectionString);
-        var factory = new ConnectionFactory { Uri = new Uri(ConnectionString) };
-        _conn = await factory.CreateConnectionAsync();
-        await _probe.DrainAsync("orders.q");          // independent tests — start from empty
-        await _probe.DrainAsync("shipments.q");
+        await Probe.PurgeAsync("orders.q");
+        await Probe.PurgeAsync("shipments.q");
     }
-
-    [TearDown]
-    public async Task TearDown() => await _conn.DisposeAsync();
 
     [Test]
-    public async Task Should_publish_ShipmentReady_When_a_valid_OrderPaid_is_consumed()
+    public async Task Should_AnnounceTheShipment_When_TheOrderIsPaid()
     {
-        var orderId = Guid.NewGuid();
-        await using var channel = await _conn.CreateChannelAsync();
-        var props = new BasicProperties { ContentType = "application/json", CorrelationId = orderId.ToString() };
-        await channel.BasicPublishAsync("orders", "order.paid", mandatory: false,
-            basicProperties: props, body: JsonSerializer.SerializeToUtf8Bytes(new OrderPaid(orderId)));
+        Guid orderId = Guid.NewGuid();
 
-        // The SUT consumer processes "orders.q" and publishes onto the "shipments" exchange → "shipments.q".
-        var ready = await _probe.GetAsync("shipments.q", TimeSpan.FromSeconds(10));
+        await Seeder.PublishAsync("orders", "order.paid", new OrderPaid(orderId), correlationId: orderId.ToString());
 
-        Assert.That(ready, Is.Not.Null, "consumer did not publish a ShipmentReady message");
-        var shipment = JsonSerializer.Deserialize<ShipmentReady>(ready!);
-        Assert.That(shipment!.OrderId, Is.EqualTo(orderId));   // correlation preserved
+        ReceivedMessage<ShipmentReady> ready = await Probe.ReceiveAsync<ShipmentReady>("shipments.q", TimeSpan.FromSeconds(10));
+        Assert.Multiple(() =>
+        {
+            Assert.That(ready.Body.OrderId, Is.EqualTo(orderId), "order the shipment belongs to");
+            Assert.That(ready.CorrelationId, Is.EqualTo(orderId.ToString()), "correlation id");
+        });
     }
-
 }
 ```
 
 Lifecycle for this test:
-1. `[OneTimeSetUp]` (in `RabbitMqFixture`) boots the broker once and declares the exchanges/queues/bindings;
-   the connection string is surfaced.
-2. `[SetUp]` opens a connection and drains the queues so the test starts from empty — tests stay independent
+1. `[OneTimeSetUp]` (in `RabbitMqFixture`) boots the broker once, opens the connection and declares the
+   exchanges/queues/bindings.
+2. `[SetUp]` purges the queues so the test starts from empty — tests stay independent
    and order-free.
-3. The test publishes an input message; the running SUT consumer publishes onto the output exchange; the test
-   **polls** the output queue (the condition-wait) and asserts correlation was preserved.
-4. `[TearDown]` disposes the connection; `[OneTimeTearDown]` disposes the broker.
+3. The test publishes an input message; the running SUT consumer publishes onto the output exchange; the probe
+   **polls** the output queue (the condition-wait) and the test asserts correlation was preserved.
+4. `[OneTimeTearDown]` disposes the connection and the broker.
 
-**Test-data builder for message payloads (4+ fields → builder, per the global rules).**
+**Test-data builder for message payloads (4+ fields → builder, per the global rules).** `OrderBuilder` carries
+`WithTotal(...)`, `WithRegion(...)`, `WithCustomer(...)` and `Build()`: see `qa-dotnet:test-data-builder`.
 
 ```csharp
 public static class Orders
 {
     public static OrderBuilder Pending() => new OrderBuilder().WithStatus("Pending");
 }
-// OrderBuilder.WithTotal(...).WithCurrency(...).WithCustomer(...).Build() — see qa/dotnet/skills/test-data-builder
 ```
 
 ## Rules (hard constraints)
@@ -542,15 +598,15 @@ public static class Orders
   Never leave a message un-acked into the next test — it requeues and redelivers.
 - **Dead-lettering is broker-native** — declare `x-dead-letter-exchange` + a DLX + a dead-letter queue and
   assert the **DLQ**; don't expect a Kafka-style app-level DLT.
-- Assert the **fact**, not the absence: a `null` `BasicGet` result is a *failed* produce — assert
-  `Is.Not.Null` before reading the body.
+- Assert the **fact**, not the absence: a `null` `BasicGet` result is a *failed* produce, and the probe's
+  `Receive` throws on it.
 - **Async all the way** — `await` every RabbitMQ call; `await using` connections/channels; never `.Result` /
   `.Wait()`.
-- **Independent tests:** a uniquely named queue per fixture **or** drain-to-empty in `[SetUp]`; integration
+- **Independent tests:** a uniquely named queue per fixture **or** a purge in `[SetUp]`; integration
   fixtures `[Parallelizable(ParallelScope.None)]` unless verified isolated.
 - Local broker = **RabbitMQ via Testcontainers** (pinned image); a shared test broker's AMQP URI/credentials
   come from **env, read lazily, never logged**.
-- Test names `Should_X_When_Y`; one logical assertion per test; builders for 4+-field payloads; structured
+- Test names `Should_<Outcome>_When_<Condition>`; one logical assertion per test; builders for 4+-field payloads; structured
   logging; no secrets in code.
 
 ## Cross-references

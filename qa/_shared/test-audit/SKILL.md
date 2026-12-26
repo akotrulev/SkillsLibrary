@@ -80,6 +80,14 @@ A match is a candidate unless the retention bar names the contract it guards.
 - Expected values derived from the code under test — the expectation is computed by calling the production
   function, its helper or its mapper (`expected = PriceCalculator.Total(order)`), so the test passes whatever
   the code does. The expected value is a literal, a builder default or an independent oracle
+- **What an automated API, UI or mobile suite does not hold** (`CLAUDE.md`, "Test code rules"). Report each as a
+  *candidate to delete*: verdict `retire`, severity `minor`, `stronger_proof` naming where it is proven instead. Where
+  that proof does not exist yet, the card says it is written first. A unit test of the same thing is not a finding
+  - a field's own validation, or the `404` for an unknown id → the backend's unit tests; a form message → the frontend's
+  - a `401` or `403` per endpoint → the route walk
+  - a create, get or update that only echoes what was sent, one test per changed field → the test of a rule that
+    writes and reads back
+  - page size, sort order, one screen's rendering → a manual case
 - AI-written test smells:
   - **Closed loop** — the same agent run wrote the code and its test in one pass, so the test restates the
     implementation's reading of the requirement, including its mistakes. Check `git log` for code and test
@@ -94,7 +102,8 @@ A match is a candidate unless the retention bar names the contract it guards.
 ## Retention bar
 
 **Retain** a test that independently enforces a public API, protocol, configuration, migration, storage,
-security, platform, default, generated-output or architecture contract; call order when order is observable;
+security, platform, default, generated-output or architecture contract (the route walk is the security contract, not
+the per-endpoint `401` it replaces); call order when order is observable;
 source inspection when it is the cheapest independent guard. Never propose retiring anything reachable from a
 package entrypoint (exports, main, index re-exports). Slow or static is not a reason to cut. A test the user
 or an earlier round of this audit marked as kept is listed as **suppressed**, not re-argued.
@@ -152,7 +161,7 @@ The file opens with `**Date:** <YYYY-MM-DD>` and `**Auditor:** \`test-audit\``, 
 - **blocker**: a test that passes while the behaviour it names is broken — it hides a defect
 - **major**: a test with no regression it could catch, or a duplicate or implementation-coupled test whose
   upkeep exceeds what it protects
-- **minor**: a test that protects a real behaviour but breaks a house test rule
+- **minor**: a test that protects a real behaviour but breaks a house test rule, or a candidate to delete
 - **nit**: optional tidy-up
 
 ## Examples

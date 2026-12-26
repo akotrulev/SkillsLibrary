@@ -1,0 +1,6 @@
+orders.MapPost("/{id:guid}/cancellation", IResult (Guid id, NewCancellation body) =>
+    Problem(StatusCodes.Status501NotImplemented, "not-implemented", "Cancelling an order is not built yet"))
+    .Produces<Order>()
+    .ProducesProblem(StatusCodes.Status400BadRequest)
+    .ProducesProblem(StatusCodes.Status404NotFound)
+    .ProducesProblem(StatusCodes.Status409Conflict);

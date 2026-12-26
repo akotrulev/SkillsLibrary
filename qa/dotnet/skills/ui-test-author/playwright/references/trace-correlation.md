@@ -48,11 +48,11 @@ public async Task StartTracing()
 private async Task CorrelateTracesAsync()
 {
     _traceId = ActivityTraceId.CreateRandom().ToHexString();
-    TestContext.Out.WriteLine($"trace-id {_traceId}");
-    var appOrigin = new Uri(RequiredEnv("BASE_URL")).GetLeftPart(UriPartial.Authority);
+    await TestContext.Out.WriteLineAsync($"trace-id {_traceId}");
+    string appOrigin = new Uri(RequiredEnv("BASE_URL")).GetLeftPart(UriPartial.Authority);
     await Context.RouteAsync(url => url.StartsWith(appOrigin + "/", StringComparison.Ordinal), async route =>
     {
-        var headers = new Dictionary<string, string>(route.Request.Headers)
+        Dictionary<string, string> headers = new(route.Request.Headers)
         {
             ["traceparent"] = $"00-{_traceId}-{ActivitySpanId.CreateRandom().ToHexString()}-01",
         };
@@ -66,7 +66,7 @@ private async Task CorrelateTracesAsync()
 `test-reports`:
 
 ```csharp
-var links = TelemetryLinks.UriList(_traceId);
+string? links = TelemetryLinks.UriList(_traceId);
 if (links is not null)
 {
     AllureApi.AddAttachment("telemetry", "text/uri-list", Encoding.UTF8.GetBytes(links), ".uri");

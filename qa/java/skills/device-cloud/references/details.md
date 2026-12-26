@@ -183,6 +183,7 @@ The test reads like any Appium test from `qa/java/skills/ui-test-author/appium`;
 package tests;
 
 import io.appium.java_client.android.AndroidDriver;
+import org.testng.Assert;
 import org.testng.annotations.AfterClass;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Factory;
@@ -193,8 +194,6 @@ import support.farm.FarmCredentials;
 import support.farm.RealDeviceDriverFactory;
 
 import java.net.MalformedURLException;
-
-import static org.assertj.core.api.Assertions.assertThat;
 
 public class BiometricLoginTest {
     private final String deviceName;
@@ -220,7 +219,7 @@ public class BiometricLoginTest {
         }
     }
 
-    @Test
+    @Test(groups = {"login", "critical"})
     public void Should_LogIn_When_BiometricIsApproved() {
         LoginPage login = new LoginPage(driver);
         login.tapBiometricSignIn();
@@ -228,7 +227,7 @@ public class BiometricLoginTest {
 
         DashboardPage dashboard = login.awaitDashboard();
 
-        assertThat(dashboard.isLoaded()).as("dashboard shown after approved biometric on %s", deviceName).isTrue();
+        Assert.assertTrue(dashboard.isLoaded(), "dashboard shown after an approved biometric on " + deviceName);
     }
 }
 ```

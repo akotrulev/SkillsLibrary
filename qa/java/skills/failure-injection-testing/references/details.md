@@ -2,174 +2,205 @@
 
 Sections moved out of SKILL.md for on-demand loading. Read what the task needs.
 
-## The mechanism — proxy BETWEEN app and dependency (idea #2)
+## The fault injector — `support/chaos/ChaosProxy.java`
 
-Stand the dependency and Toxiproxy up on a **shared Docker `Network`**, create a proxy whose **upstream** is the
-dependency and whose **listen** side is what the app connects to, then **point the app at the proxy's mapped
-port**. Everything downstream flows through the fault point.
+One fault injector owns the proxy handle and exposes **intent-named** fault operations and a **heal** for the lifecycle, so
+tests read `CHAOS.injectLatency(...)`, `CHAOS.cutConnection()`, `CHAOS.heal()` — never raw
+`proxy.toxics().timeout(...)` scattered across `@Test` methods.
 
 ```java
 package support.chaos;
 
 import eu.rekawek.toxiproxy.Proxy;
 import eu.rekawek.toxiproxy.ToxiproxyClient;
-import org.testcontainers.containers.Network;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.containers.ToxiproxyContainer;
-import org.testng.annotations.AfterClass;
-import org.testng.annotations.BeforeClass;
+import eu.rekawek.toxiproxy.model.ToxicDirection;
+import org.testcontainers.toxiproxy.ToxiproxyContainer;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 
-/** Stands the dependency + Toxiproxy up on one Network and exposes the proxied connection point. */
-public abstract class BaseChaosTest {
-    private static final Network NETWORK = Network.newNetwork();
+public final class ChaosProxy {
+    private static final int LISTEN_PORT = 8666;
 
-    protected static PostgreSQLContainer<?> dependency;       // the dependency under fault (example)
-    protected static ToxiproxyContainer toxiproxy;
-    protected ChaosProxy chaos;                               // the intent-named toxic fixture
+    private final ToxiproxyClient client;
+    private final Proxy proxy;
+    private final String host;
+    private final int port;
 
-    @BeforeClass(alwaysRun = true)
-    public void startInfrastructure() throws IOException {
-        dependency = new PostgreSQLContainer<>("postgres:16-alpine")
-                .withNetwork(NETWORK)
-                .withNetworkAliases("db");                    // the upstream host on the shared network
-        toxiproxy = new ToxiproxyContainer("ghcr.io/shopify/toxiproxy:2.11.0")
-                .withNetwork(NETWORK);
-        dependency.start();
-        toxiproxy.start();
-
-        ToxiproxyClient client = new ToxiproxyClient(toxiproxy.getHost(), toxiproxy.getControlPort());
-        // listen on 8666 inside the proxy; upstream = the dependency by its network alias + internal port.
-        Proxy proxy = client.createProxy("db", "0.0.0.0:8666", "db:5432");
-
-        // The app connects HERE — the proxy's mapped listen port, NOT the real dependency's port.
-        String proxiedHost = toxiproxy.getHost();
-        int proxiedPort = toxiproxy.getMappedPort(8666);
-        chaos = new ChaosProxy(proxy, proxiedHost, proxiedPort);
+    private ChaosProxy(ToxiproxyClient client, Proxy proxy, String host, int port) {
+        this.client = client;
+        this.proxy = proxy;
+        this.host = host;
+        this.port = port;
     }
 
-    @AfterClass(alwaysRun = true)
-    public void stopInfrastructure() {
-        if (toxiproxy != null) toxiproxy.stop();
-        if (dependency != null) dependency.stop();
+    public static ChaosProxy inFrontOf(String upstream, ToxiproxyContainer toxiproxy) {
+        ToxiproxyClient client = new ToxiproxyClient(toxiproxy.getHost(), toxiproxy.getControlPort());
+        try {
+            Proxy proxy = client.createProxy(upstream, "0.0.0.0:" + LISTEN_PORT, upstream);
+            return new ChaosProxy(client, proxy, toxiproxy.getHost(), toxiproxy.getMappedPort(LISTEN_PORT));
+        } catch (IOException e) {
+            throw new UncheckedIOException("No proxy in front of " + upstream, e);
+        }
+    }
+
+    public String host() {
+        return host;
+    }
+
+    public int port() {
+        return port;
+    }
+
+    public void injectLatency(long millis) throws IOException {
+        proxy.toxics().latency("latency", ToxicDirection.DOWNSTREAM, millis);
+    }
+
+    public void hang() throws IOException {
+        proxy.toxics().timeout("hang", ToxicDirection.UPSTREAM, 0);
+    }
+
+    public void cutConnection() throws IOException {
+        cutConnections(1.0f);
+    }
+
+    public void cutConnections(float toxicity) throws IOException {
+        proxy.toxics().resetPeer("reset", ToxicDirection.DOWNSTREAM, 0).setToxicity(toxicity);
+    }
+
+    public void throttle(long kilobytesPerSecond) throws IOException {
+        proxy.toxics().bandwidth("bandwidth", ToxicDirection.DOWNSTREAM, kilobytesPerSecond);
+    }
+
+    public void truncateAfter(long bytes) throws IOException {
+        proxy.toxics().limitData("limit", ToxicDirection.DOWNSTREAM, bytes);
+    }
+
+    public void heal() throws IOException {
+        client.reset();
     }
 }
 ```
 
-> The app under test must be configured to talk to `chaos.host():chaos.port()` (the JDBC URL / base URL / broker
-> bootstrap server pointed at the proxy), **not** the dependency directly. That redirection *is* the chaos setup —
-> if the app bypasses the proxy, no toxic can reach it.
+| Method | What the app sees |
+|---|---|
+| `injectLatency` | every answer arrives late: the dependency is slow. `setJitter` on the returned toxic varies it |
+| `hang` | the request disappears and the connection stays open. With a timeout above 0 Toxiproxy closes it after that many milliseconds |
+| `cutConnection` | the connection is reset, the fault that exercises retries and the breaker |
+| `cutConnections` | the same for a share of the connections: `0.7f` resets about seven in ten |
+| `throttle` | the dependency is starved of bandwidth (server side: not device-network conditioning) |
+| `truncateAfter` | the answer stops after that many bytes: a partial answer the app must not save |
+| `heal` | every toxic is gone (`POST /reset`, which also re-enables a disabled proxy) |
 
-## The toxic fixture — `support/chaos/ChaosProxy.java`
+## The mechanism — proxy BETWEEN app and dependency (idea #2)
 
-One fixture owns the proxy handle and exposes **intent-named** fault operations and a **lifecycle** primitive, so
-tests read `chaos.injectLatency(...)`, `chaos.cutConnection()`, `chaos.healed()` — never raw
-`proxy.toxics().timeout(...)` scattered across `@Test` methods. Each injected toxic is named so it can be removed.
+Stand the dependency and Toxiproxy up on a **shared Docker `Network`** and create a proxy whose **upstream** is the
+dependency (its network alias and internal port) and whose **listen** side is what the app connects to. Then **point the
+app at the proxy's mapped port**, never at the dependency's own.
 
 ```java
 package support.chaos;
 
-import eu.rekawek.toxiproxy.Proxy;
-import eu.rekawek.toxiproxy.model.Toxic;
-import eu.rekawek.toxiproxy.model.ToxicDirection;
+import org.testcontainers.containers.Network;
+import org.testcontainers.lifecycle.Startables;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.toxiproxy.ToxiproxyContainer;
+import org.testng.annotations.AfterMethod;
 
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.List;
 
-/** Intent-named fault injection over a single Toxiproxy proxy, with a remove-all "heal" for the lifecycle. */
-public final class ChaosProxy {
-    private final Proxy proxy;
-    private final String host;
-    private final int port;
-    private final List<String> injected = new ArrayList<>();
+public abstract class BaseChaosTest {
+    private static final Network NETWORK = Network.newNetwork();
+    private static final PostgreSQLContainer DATABASE = new PostgreSQLContainer("postgres:17-alpine")
+            .withNetwork(NETWORK)
+            .withNetworkAliases("db");
+    private static final ToxiproxyContainer TOXIPROXY = new ToxiproxyContainer("ghcr.io/shopify/toxiproxy:2.12.0")
+            .withNetwork(NETWORK);
+    protected static final ChaosProxy CHAOS = startInfrastructure();
 
-    public ChaosProxy(Proxy proxy, String host, int port) {
-        this.proxy = proxy; this.host = host; this.port = port;
+    @AfterMethod(alwaysRun = true)
+    public void healConnection() throws IOException {
+        CHAOS.heal();
     }
 
-    public String host() { return host; }   // the app points its connection string here…
-    public int port()    { return port; }   // …and at this port
-
-    /** Slow every response by `millis` (+ jitter) — the "dependency is slow" fault. */
-    public Toxic injectLatency(long millis, long jitter) throws IOException {
-        Toxic t = proxy.toxics().latency("latency", ToxicDirection.DOWNSTREAM, millis).setJitter(jitter);
-        injected.add("latency");
-        return t;
+    protected static String proxiedJdbcUrl() {
+        return "jdbc:postgresql://" + CHAOS.host() + ":" + CHAOS.port() + "/" + DATABASE.getDatabaseName()
+                + "?user=" + DATABASE.getUsername() + "&password=" + DATABASE.getPassword()
+                + "&sslmode=disable&gssEncMode=disable";
     }
 
-    /** Stop all data and close the connection after `millis` — the "dependency hangs then drops" fault. */
-    public void injectTimeout(long millis) throws IOException {
-        proxy.toxics().timeout("timeout", ToxicDirection.UPSTREAM, millis);
-        injected.add("timeout");
-    }
-
-    /** Reset the TCP peer after `millis` — the "connection dropped" fault that exercises retry/breaker code. */
-    public Toxic cutConnection(long millis) throws IOException {
-        Toxic t = proxy.toxics().resetPeer("reset", ToxicDirection.DOWNSTREAM, millis);
-        injected.add("reset");
-        return t;
-    }
-
-    /** Throttle the backend dependency to `rateKbps` KB/s — bandwidth starvation (NOT device conditioning). */
-    public void throttle(long rateKbps) throws IOException {
-        proxy.toxics().bandwidth("bw", ToxicDirection.DOWNSTREAM, rateKbps);
-        injected.add("bw");
-    }
-
-    /** Cut the response after `bytes` — a partial/truncated response the app must not persist as valid. */
-    public void truncateAfter(long bytes) throws IOException {
-        proxy.toxics().limitData("limit", ToxicDirection.DOWNSTREAM, bytes);
-        injected.add("limit");
-    }
-
-    /** Make a toxic probabilistic (0..1) for an intermittent/flappy fault. */
-    public Toxic withToxicity(Toxic toxic, float toxicity) throws IOException {
-        toxic.setToxicity(toxicity);
-        return toxic;
-    }
-
-    /** Remove ALL injected toxics — the dependency is "healed" (lifecycle step: assert recovery after this). */
-    public void healed() throws IOException {
-        for (String name : injected) proxy.toxics().get(name).remove();
-        injected.clear();
+    private static ChaosProxy startInfrastructure() {
+        Startables.deepStart(DATABASE, TOXIPROXY).join();
+        return ChaosProxy.inFrontOf("db:5432", TOXIPROXY);
     }
 }
 ```
 
-## Partial / garbled response — `slicer` / `limitData` (don't persist corruption)
+- The app under test is configured with `proxiedJdbcUrl()` (for another dependency: the base URL or bootstrap server
+  at `CHAOS.host():CHAOS.port()`). That redirection *is* the chaos setup.
+- One attempt of the app is one connection. With `sslmode=prefer`, the driver's default, a failed connection is tried a second
+  time without TLS, which hides a fault from the retry policy and changes the odds of `toxicity`.
+- The module opens ports 8666 to 8697 for proxies. A second dependency gets its own proxy on the next one.
+- The containers are `static final`, shared by every class, and nothing stops them: Ryuk removes them when the JVM ends. The
+  toxics are one shared state, so chaos classes do not run in parallel.
+- An application that runs in its own container joins `NETWORK` and connects to Toxiproxy's network alias on port 8666.
 
-A response cut mid-stream must surface as an error the app handles — it must **not** be parsed and persisted as a
-valid (truncated) record. Inject `limitData` (cut after N bytes) or `slicer` (fragment the stream), drive a read,
-and assert the app rejects the partial result and leaves state uncorrupted.
+## Retry count — assert exactly the contracted attempts
+
+resilience4j's `maxAttempts` counts the **first call too**: 4 means three retries, where Polly's `MaxRetryAttempts` of 3 means
+the same. The number comes from what the app reports (here its receipt), or from the `Retry` metrics.
 
 ```java
-@Test
-public void shouldRejectAndNotPersistATruncatedResponse() throws Exception {
-    chaos.truncateAfter(64);                                  // cut every response after 64 bytes
-    CatalogService app = CatalogService.connectedTo(chaos.host(), chaos.port());
+@Test(groups = {"resilience", "critical"})
+public void Should_QueueTheOrderAfterThreeRetries_When_ConnectionsAreReset() throws Exception {
+    CHAOS.cutConnection();
 
-    CatalogResult result = app.loadCatalog();
+    OrderReceipt receipt = orderService.place("sku-1");
 
-    assertThat(result.isError()).as("partial response surfaces as an error").isTrue();
-    assertThat(app.lastPersistedCatalog()).as("no truncated record persisted").isNull();
+    Assert.assertEquals(receipt, new OrderReceipt(OrderStatus.QUEUED, 4), "receipt after every attempt was reset");
 }
 ```
 
 ## Probabilistic faults — `toxicity` for flappy dependencies
 
-A `toxicity` below 1.0 applies the toxic to only a *fraction* of connections — an intermittent, flappy dependency.
-Assert the app's retries smooth over the failing fraction so the user-visible outcome stays correct.
+Toxiproxy throws the dice once per connection, so "every order is confirmed" is a flaky assertion at any toxicity. Assert
+what must hold **whichever** connections fail. At 70% and four attempts about one order in four fails every attempt, so a
+batch of 20 exercises both the retries and the queue:
 
 ```java
-@Test
-public void shouldTolerateAnIntermittentlyResettingDependency() throws Exception {
-    chaos.withToxicity(chaos.cutConnection(0), 0.3f);
-    OrderService app = OrderService.connectedTo(chaos.host(), chaos.port());
+@Test(groups = {"resilience", "critical"})
+public void Should_StoreEveryOrderOnce_When_TheConnectionFlaps() throws Exception {
+    CHAOS.cutConnections(0.7f);
+    orderFlow.placeMany("sku-flappy", 20);
+    CHAOS.heal();
 
-    List<OrderResult> results = new OrderLoad(app, "sku-1").placeWithRetry(20);
+    orderService.storeQueuedOrders();
 
-    assertThat(results).as("retries absorb a 30% connection-reset rate").hasSize(20).allMatch(OrderResult::isSuccess);
+    Assert.assertEquals(orderService.countStored("sku-flappy"), 20, "stored orders after 20 were placed");
+}
+```
+
+> A pooled connection keeps its throw for many calls, so this app opens one per attempt; `proxiedJdbcUrl()` turns off the
+> driver's own second connection.
+
+## Partial / garbled response — `slicer` / `limitData` (don't persist corruption)
+
+The supplier's price list is longer than the limit, and the limit is above what the connection handshake needs: cut below
+the handshake and the test proves a failed connection, not a truncated answer.
+
+```java
+@Test(groups = {"resilience", "critical"})
+public void Should_KeepTheSavedPrices_When_TheNewListIsCutShort() throws Exception {
+    priceImport.run();
+    supplier.changeEveryPrice(new BigDecimal("9.99"));
+    CHAOS.truncateAfter(20_000);
+
+    ImportResult result = priceImport.run();
+
+    SoftAssert softly = new SoftAssert();
+    softly.assertEquals(result, ImportResult.FAILED, "import of a list that was cut short");
+    softly.assertEquals(priceImport.lowestSavedPrice(), new BigDecimal("5.00"), "lowest saved price");
+    softly.assertEquals(priceImport.highestSavedPrice(), new BigDecimal("5.00"), "highest saved price");
+    softly.assertAll();
 }
 ```

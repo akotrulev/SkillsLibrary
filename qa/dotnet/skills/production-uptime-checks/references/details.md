@@ -115,11 +115,12 @@ public sealed record ProbeSettings(string BaseUrl, string User, string Password,
 
     public static string Required(string name)
     {
-        var value = Environment.GetEnvironmentVariable(name);
+        string? value = Environment.GetEnvironmentVariable(name);
         if (string.IsNullOrWhiteSpace(value))
         {
             throw new InvalidOperationException($"Environment variable {name} is not set (synthetic probe configuration)");
         }
+
         return value;
     }
 }
@@ -141,9 +142,9 @@ public sealed class ProbeEvidence(ProbeSettings settings, ILogger<ProbeEvidence>
 
     public async Task<IReadOnlyList<string>> KeepAsync(string check, IBrowserContext context, IPage page, bool failed, CancellationToken cancellationToken)
     {
-        var video = page.Video ?? throw new InvalidOperationException("No video recorded: the probe's context needs RecordVideoDir");
-        var name = $"{check}.{DateTimeOffset.UtcNow:yyyyMMddTHHmmssZ}";
-        var kept = new List<string>();
+        IVideo video = page.Video ?? throw new InvalidOperationException("No video recorded: the probe's context needs RecordVideoDir");
+        string name = $"{check}.{DateTimeOffset.UtcNow:yyyyMMddTHHmmssZ}";
+        List<string> kept = [];
         if (failed)
         {
             kept.Add(await KeepTraceAsync(context, name));
@@ -153,12 +154,14 @@ public sealed class ProbeEvidence(ProbeSettings settings, ILogger<ProbeEvidence>
         {
             await context.Tracing.StopAsync();
         }
+
         await context.CloseAsync();
         if (failed)
         {
             kept.Add(await KeepVideoAsync(video, name));
             logger.LogWarning("Synthetic check {Check} failed; evidence kept: {Evidence}", check, kept);
         }
+
         await video.DeleteAsync();
         cancellationToken.ThrowIfCancellationRequested();
         return kept;
@@ -166,21 +169,21 @@ public sealed class ProbeEvidence(ProbeSettings settings, ILogger<ProbeEvidence>
 
     private async Task<string> KeepTraceAsync(IBrowserContext context, string name)
     {
-        var path = Path.Combine(settings.EvidenceDirectory, $"{name}.zip");
+        string path = Path.Combine(settings.EvidenceDirectory, $"{name}.zip");
         await context.Tracing.StopAsync(new() { Path = path });
         return path;
     }
 
     private async Task<string> KeepScreenshotAsync(IPage page, string name)
     {
-        var path = Path.Combine(settings.EvidenceDirectory, $"{name}.png");
+        string path = Path.Combine(settings.EvidenceDirectory, $"{name}.png");
         await page.ScreenshotAsync(new() { Path = path, FullPage = true });
         return path;
     }
 
     private async Task<string> KeepVideoAsync(IVideo video, string name)
     {
-        var path = Path.Combine(settings.EvidenceDirectory, $"{name}.webm");
+        string path = Path.Combine(settings.EvidenceDirectory, $"{name}.webm");
         await video.SaveAsAsync(path);
         return path;
     }
@@ -206,16 +209,16 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Monitoring.Probes;
 
-var builder = Host.CreateApplicationBuilder(args);
+HostApplicationBuilder builder = Host.CreateApplicationBuilder(args);
 builder.Services.AddApplicationInsightsTelemetryWorkerService(options =>
     options.ConnectionString = ProbeSettings.Required("APPLICATIONINSIGHTS_CONNECTION_STRING"));
 builder.Services.AddSingleton(ProbeSettings.FromEnvironment());
 builder.Services.AddSingleton<ProbeEvidence>();
 builder.Services.AddSingleton<CheckoutJourneyProbe>();
 
-using var host = builder.Build();
+using IHost host = builder.Build();
 await host.StartAsync();
-var stopping = host.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
+CancellationToken stopping = host.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
 await host.Services.GetRequiredService<CheckoutJourneyProbe>().RunAsync(ProbeSettings.Required("REGION_NAME"), stopping);
 await host.StopAsync();
 ```

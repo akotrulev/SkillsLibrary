@@ -3,6 +3,8 @@ package com.example.uitests.clients;
 import com.microsoft.playwright.APIRequestContext;
 import com.microsoft.playwright.APIResponse;
 
+import java.util.Arrays;
+
 public final class PageHtmlClient {
     private final APIRequestContext request;
 
@@ -17,5 +19,12 @@ public final class PageHtmlClient {
     }
 
     public record PageHtml(int status, String cacheControl, String markup) {
+        public boolean contains(String content) {
+            return markup.contains(content);
+        }
+
+        public boolean hasCacheDirective(String name) {
+            return Arrays.asList(cacheControl.split("[\\s,=]+")).contains(name);
+        }
     }
 }

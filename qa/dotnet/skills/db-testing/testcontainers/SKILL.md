@@ -8,6 +8,10 @@ disable-model-invocation: true
 
 Scaffolds NUnit fixtures that boot a real database container per fixture (or per assembly), run schema migrations once on startup, and reset row data between tests with Respawn. Optimised for `dotnet test` locally and in Azure Pipelines.
 
+**The container is what the rule runs on, not what the test looks into.** The API is the evidence, the database the exception: a test here acts
+and reads through the API. A seeder or probe is written only for a fact no API shows, named with its reason in the project's own rule file.
+`qa/dotnet/skills/db-testing/connection` opens with that question.
+
 ## Inputs needed
 
 Ask at most 2 questions; infer the rest.
@@ -35,67 +39,69 @@ Infer the rest from project layout: test framework (NUnit per global default), n
 NUnit lacks `IAsyncLifetime`, so use `[OneTimeSetUp]` + `[OneTimeTearDown]` with `ValueTask`/`Task`. Inherit fixtures from a common base.
 
 ```csharp
-using System.Data.Common;
+using IntegrationTests.DbClients;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using NUnit.Framework;
 using Respawn;
+using Respawn.Graph;
 using Testcontainers.PostgreSql;
 
 namespace IntegrationTests.Fixtures;
 
 public abstract class PostgresFixture
 {
-    private static readonly PostgreSqlContainer Container = new PostgreSqlBuilder("postgres:17.2")
+    private readonly PostgreSqlContainer _container = new PostgreSqlBuilder("postgres:17.2")
         .WithDatabase("appdb")
         .WithUsername("test")
         .WithPassword("test")
         .Build();
 
-    private DbConnection _connection = null!;
     private Respawner _respawner = null!;
 
-    protected string ConnectionString => Container.GetConnectionString();
-    protected AppDbContext Db { get; private set; } = null!;
+    protected string ConnectionString => _container.GetConnectionString();
+    protected DbConnectionFactory Connections { get; private set; } = null!;
 
     [OneTimeSetUp]
-    public async Task InitContainerAsync()
+    public async Task StartDatabaseAsync()
     {
-        await Container.StartAsync();
+        await _container.StartAsync();
+        Connections = new DbConnectionFactory(ConnectionString);
 
         DbContextOptions<AppDbContext> options = new DbContextOptionsBuilder<AppDbContext>()
             .UseNpgsql(ConnectionString)
             .Options;
+        await using AppDbContext db = new(options);
+        await db.Database.MigrateAsync();
 
-        Db = new AppDbContext(options);
-        await Db.Database.MigrateAsync();
-
-        _connection = new NpgsqlConnection(ConnectionString);
-        await _connection.OpenAsync();
-
-        _respawner = await Respawner.CreateAsync(_connection, new RespawnerOptions
+        await using NpgsqlConnection connection = await Connections.OpenAsync();
+        _respawner = await Respawner.CreateAsync(connection, new RespawnerOptions
         {
             DbAdapter = DbAdapter.Postgres,
             SchemasToInclude = ["public"],
-            TablesToIgnore = [new Respawn.Graph.Table("__EFMigrationsHistory")],
+            TablesToIgnore = [new Table("__EFMigrationsHistory")],
         });
     }
 
     [SetUp]
     public async Task ResetRowsAsync()
     {
-        await _respawner.ResetAsync(_connection);
+        await using NpgsqlConnection connection = await Connections.OpenAsync();
+        await _respawner.ResetAsync(connection);
     }
 
     [OneTimeTearDown]
-    public async Task TearDownContainerAsync()
+    public async Task StopDatabaseAsync()
     {
-        await Db.DisposeAsync();
-        await _connection.DisposeAsync();
-        await Container.DisposeAsync();
+        await Connections.DisposeAsync();
+        await _container.DisposeAsync();
     }
 }
 ```
+
+- **The container is an instance field.** NUnit makes one instance per fixture class, so each class gets its own database. A `static` one in this
+  base is shared by every class that inherits it, and the first class to finish disposes it under the others.
+- `DbConnectionFactory` is the one from `qa/dotnet/skills/db-testing/connection`, for the seeders and probes of a fixture that needs them.
 
 Testcontainers 4.10+ takes the image in the builder's constructor; the parameterless constructor (and `.WithImage` after it) is `[Obsolete]`. Pin `Testcontainers.*` packages to one 4.x version (4.16.0 verified 2026-11).
 
@@ -130,52 +136,62 @@ using Microsoft.AspNetCore.Mvc.Testing;
 
 namespace IntegrationTests.Fixtures;
 
-public sealed class ApiFactory : WebApplicationFactory<Program>
+public sealed class ApiFactory(string connectionString) : WebApplicationFactory<Program>
 {
-    public required string ConnectionString { get; init; }
-
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
-        builder.UseSetting("ConnectionStrings:AppDb", ConnectionString);
+        builder.UseSetting("ConnectionStrings:AppDb", connectionString);
         builder.UseEnvironment("Test");
     }
 }
+```
 
-[TestFixture]
-public class TransactionsIntegrationTests : PostgresFixture
+```csharp
+using System.Net;
+using IntegrationTests.Builders;
+using IntegrationTests.Clients;
+using IntegrationTests.Fixtures;
+using IntegrationTests.Models;
+using NUnit.Framework;
+
+namespace IntegrationTests;
+
+public sealed class TransactionTests : PostgresFixture
 {
     private ApiFactory _factory = null!;
-    private HttpClient _client = null!;
+    private TransactionClient _transactionClient = null!;
 
     [OneTimeSetUp]
-    public void CreateFactory()
+    public void StartApi()
     {
-        _factory = new ApiFactory { ConnectionString = ConnectionString };
-        _client = _factory.CreateClient();
+        _factory = new ApiFactory(ConnectionString);
+        _transactionClient = new TransactionClient(_factory.CreateClient());
     }
 
     [OneTimeTearDown]
-    public void DisposeFactory()
+    public void StopApi()
     {
-        _client.Dispose();
+        _transactionClient.Dispose();
         _factory.Dispose();
     }
 
     [Test]
-    public async Task PostTransaction_PersistsRow()
+    public async Task Should_BookTheTransactionOnce_When_TheRequestIsRepeated()
     {
-        HttpResponseMessage response = await _client.PostAsJsonAsync(
-            "/transactions",
-            new { Amount = 12.50m, Currency = "EUR" });
+        NewTransactionDto transaction = new TransactionBuilder().WithAmount(12.50m).Build();
 
-        Assert.Multiple(() =>
-        {
-            Assert.That(response.StatusCode, Is.EqualTo(System.Net.HttpStatusCode.Created));
-            Assert.That(Db.Transactions.Count(), Is.EqualTo(1));
-        });
+        await _transactionClient.CreateAsync(transaction, HttpStatusCode.Created);
+        await _transactionClient.CreateAsync(transaction, HttpStatusCode.OK);
+
+        decimal balance = await _transactionClient.GetBalanceAsync(transaction.AccountId, HttpStatusCode.OK);
+        Assert.That(balance, Is.EqualTo(12.50m), $"balance of account {transaction.AccountId}");
     }
 }
 ```
+
+- `TransactionClient` is the suite's typed client (`api-client-writer`) over the factory's in-memory `HttpClient`: RestSharp takes it in
+  `new RestClient(httpClient)`.
+- **The balance is read through the API**, although the database is one connection away.
 
 ### A service that is not .NET
 
@@ -184,7 +200,7 @@ There is no `WebApplicationFactory` for a service in another language: the servi
 ### SQL Server variant
 
 ```csharp
-private static readonly MsSqlContainer Container = new MsSqlBuilder("mcr.microsoft.com/mssql/server:2022-CU14-ubuntu-22.04")
+private readonly MsSqlContainer _container = new MsSqlBuilder("mcr.microsoft.com/mssql/server:2022-CU14-ubuntu-22.04")
     .WithPassword("Str0ng!Passw0rd")
     .Build();
 ```
@@ -194,19 +210,21 @@ Use `DbAdapter.SqlServer` in `RespawnerOptions` and `SchemasToInclude = ["dbo"]`
 ### MongoDB / Redis (no Respawn — clean explicitly)
 
 ```csharp
-private static readonly MongoDbContainer Mongo = new MongoDbBuilder("mongo:7.0")
-    .Build();
+private readonly MongoDbContainer _container = new MongoDbBuilder("mongo:7.0").Build();
 
 [SetUp]
-public async Task ClearCollectionsAsync()
+public async Task EmptyCollectionsAsync()
 {
-    IMongoDatabase db = new MongoClient(Mongo.GetConnectionString()).GetDatabase("appdb");
-    foreach (string name in (await db.ListCollectionNamesAsync()).ToList())
+    IMongoDatabase db = _mongoClient.GetDatabase("appdb");
+    List<string> names = await (await db.ListCollectionNamesAsync()).ToListAsync();
+    foreach (string name in names)
     {
-        await db.DropCollectionAsync(name);
+        await db.GetCollection<BsonDocument>(name).DeleteManyAsync(FilterDefinition<BsonDocument>.Empty);
     }
 }
 ```
+
+`_mongoClient` is built once in `[OneTimeSetUp]`. The rows go, the collections stay: dropping a collection drops its unique indexes too.
 
 Redis: `await redis.GetServer(...).FlushDatabaseAsync()` in `[SetUp]`.
 
@@ -228,13 +246,13 @@ The standards this skill's output must meet are the qa-dotnet rule files, not a 
 
 ## Conventions
 
-- One fixture base per engine; concrete `[TestFixture]` classes inherit it. The container is `static readonly` in the base; one per fixture by default, one per assembly is acceptable. `DisposeAsync` in `[OneTimeTearDown]` is idempotent.
+- One fixture base per engine; concrete `[TestFixture]` classes inherit it. The container is an instance field of the base: one per fixture class. One per assembly is acceptable when a `[SetUpFixture]` starts and disposes it, never a `static` field that a fixture disposes.
 - Record the production version the tag is pinned to, with the date, and bump the tag in a dedicated PR.
 - Migrate once in `[OneTimeSetUp]` with the same `DbContext` / Flyway / FluentMigrator that production runs; seed data every test needs after the migrations and exclude those tables from Respawn (`TablesToIgnore`).
-- Respawn by default; transactional rollback only when the whole test, SUT included, runs in one ambient `TransactionScope`. Mongo / Redis: drop collections or flush in `[SetUp]`.
-- The connection string is read from `Container.GetConnectionString()` and injected with `WebApplicationFactory.UseSetting("ConnectionStrings:AppDb", ...)`.
+- Respawn by default; transactional rollback only when the whole test, SUT included, runs in one ambient `TransactionScope`. Mongo / Redis: empty the collections or flush in `[SetUp]`.
+- The connection string is read from `_container.GetConnectionString()` and injected with `WebApplicationFactory.UseSetting("ConnectionStrings:AppDb", ...)`.
 - Default to serial fixtures (`[assembly: LevelOfParallelism(1)]`); to parallelize, one container per fixture, and prove Respawn isolation by running the suite twice in a row.
-- On failure attach `await Container.GetLogsAsync()` to Allure (`postgres.log`); the publish step is `qa/reporting/dotnet/skills/test-reports`.
+- On failure attach `await _container.GetLogsAsync()` to Allure (`postgres.log`); the publish step is `qa/reporting/dotnet/skills/test-reports`.
 - Wait for the database with the module's built-in wait strategy; never mix in-memory and Testcontainers providers in one fixture.
 
 ## Generation steps
@@ -246,4 +264,4 @@ The standards this skill's output must meet are the qa-dotnet rule files, not a 
    - `IntegrationTests/Fixtures/{Resource}IntegrationTests.cs` (concrete fixture) inheriting from the base.
    - `IntegrationTests/IntegrationTests.csproj` updates: add `Testcontainers.PostgreSql` / `.MsSql` / `.MongoDb`, `Respawn`, `Microsoft.AspNetCore.Mvc.Testing` if HTTP surface is exercised.
 4. Run `dotnet test IntegrationTests/IntegrationTests.csproj --filter "FullyQualifiedName~{Resource}IntegrationTests"` — expect green or a real assertion failure (not a setup crash).
-5. Cross-link: in the fixture file's header comment, point to `qa/dotnet/skills/db-testing/verification-queries` for assertion-query rules and `qa/dotnet/skills/test-data-builder` for seed builders.
+5. Report the fixture, the pinned image tag and any fact that no API shows. A query for one follows `qa/dotnet/skills/db-testing/verification-queries`; its seed objects come from `qa/dotnet/skills/test-data-builder`.

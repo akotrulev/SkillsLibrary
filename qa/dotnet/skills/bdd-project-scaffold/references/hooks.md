@@ -23,13 +23,13 @@ public sealed class BrowserHooks(ScenarioState state, FeatureContext feature, Sc
 {
     private const int AfterEveryOtherHook = 20_000;
 
-    private static string ArtifactsDirectory => Path.Combine(TestContext.CurrentContext.WorkDirectory, "playwright-artifacts");
-
-    private static string RawVideoDirectory => Path.Combine(TestContext.CurrentContext.WorkDirectory, "playwright-videos");
-
     private IPlaywright _playwright = null!;
     private IBrowser _browser = null!;
     private IBrowserContext _context = null!;
+
+    private static string ArtifactsDirectory => Path.Combine(TestContext.CurrentContext.WorkDirectory, "playwright-artifacts");
+
+    private static string RawVideoDirectory => Path.Combine(TestContext.CurrentContext.WorkDirectory, "playwright-videos");
 
     [BeforeScenario(Order = 0)]
     public async Task OpenBrowserAsync()
@@ -56,11 +56,11 @@ public sealed class BrowserHooks(ScenarioState state, FeatureContext feature, Sc
     [AfterScenario(Order = AfterEveryOtherHook)]
     public async Task KeepEvidenceAndCloseAsync()
     {
-        using var playwright = _playwright;
-        await using var browser = _browser;
-        var failed = scenario.TestError is not null;
-        var name = EvidenceName();
-        var video = state.Page.Video ?? throw new InvalidOperationException("No video recorded: the scenario's context needs RecordVideoDir");
+        using IPlaywright playwright = _playwright;
+        await using IBrowser browser = _browser;
+        bool failed = scenario.TestError is not null;
+        string name = EvidenceName();
+        IVideo video = state.Page.Video ?? throw new InvalidOperationException("No video recorded: the scenario's context needs RecordVideoDir");
         if (failed)
         {
             await KeepTraceAsync(name);
@@ -70,37 +70,22 @@ public sealed class BrowserHooks(ScenarioState state, FeatureContext feature, Sc
         {
             await _context.Tracing.StopAsync();
         }
+
         await _context.CloseAsync();
         if (failed)
         {
             await KeepVideoAsync(video, name);
         }
+
         await video.DeleteAsync();
-    }
-
-    private async Task KeepTraceAsync(string name)
-    {
-        var path = Artifact(name, "zip");
-        await _context.Tracing.StopAsync(new() { Path = path });
-        Attach("trace", "application/vnd.allure.playwright-trace", path);
-    }
-
-    private async Task KeepScreenshotAsync(string name)
-    {
-        var path = Artifact(name, "png");
-        await state.Page.ScreenshotAsync(new() { Path = path, FullPage = true });
-        Attach("screenshot", "image/png", path);
     }
 
     private static async Task KeepVideoAsync(IVideo video, string name)
     {
-        var path = Artifact(name, "webm");
+        string path = Artifact(name, "webm");
         await video.SaveAsAsync(path);
         Attach("video", "video/webm", path);
     }
-
-    private string EvidenceName() =>
-        Regex.Replace($"{feature.FeatureInfo.Title}.{scenario.ScenarioInfo.Title}", "[^A-Za-z0-9._-]", "_");
 
     private static string Artifact(string name, string extension) =>
         Path.Combine(ArtifactsDirectory, $"{name}.{extension}");
@@ -110,6 +95,23 @@ public sealed class BrowserHooks(ScenarioState state, FeatureContext feature, Sc
         TestContext.AddTestAttachment(path, name);
         AllureApi.AddAttachment(name, contentType, path);
     }
+
+    private async Task KeepTraceAsync(string name)
+    {
+        string path = Artifact(name, "zip");
+        await _context.Tracing.StopAsync(new() { Path = path });
+        Attach("trace", "application/vnd.allure.playwright-trace", path);
+    }
+
+    private async Task KeepScreenshotAsync(string name)
+    {
+        string path = Artifact(name, "png");
+        await state.Page.ScreenshotAsync(new() { Path = path, FullPage = true });
+        Attach("screenshot", "image/png", path);
+    }
+
+    private string EvidenceName() =>
+        Regex.Replace($"{feature.FeatureInfo.Title}.{scenario.ScenarioInfo.Title}", "[^A-Za-z0-9._-]", "_");
 }
 ```
 
@@ -128,7 +130,7 @@ public sealed class BrowserHooks(ScenarioState state, FeatureContext feature, Sc
   screenshot (it needs the live page), close the context (the video is complete only then), `SaveAsAsync`, and
   always `DeleteAsync` the raw recording. A pass calls `StopAsync()` with no path, which discards the trace.
 - **No catch** (plan D31's reasoning). A screenshot of a crashed page throws; the trace is already saved, only
-  the video is lost. `using var playwright` and `await using var browser` close the driver and the browser on
+  the video is lost. The two `using` declarations close the driver and the browser on
   the way out whatever happened, without a `try`/`finally`.
 - **It runs after every other `[AfterScenario]`.** Reqnroll runs hooks of one kind in ascending `Order`
   (default 10000), so the data cleanup hooks `gherkin-step-code` adds still have an open page when they run.

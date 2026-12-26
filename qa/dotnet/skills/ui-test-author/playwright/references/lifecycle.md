@@ -72,7 +72,7 @@ fixtures run in parallel, the tests inside one fixture run one after another.
 ```csharp
 public override BrowserNewContextOptions ContextOptions()
 {
-    var options = base.ContextOptions();
+    BrowserNewContextOptions options = base.ContextOptions();
     options.StorageStatePath = AuthSetup.UserState;
     return options;
 }
@@ -95,7 +95,7 @@ different launch arguments (a feature flag, a proxy) gets its **own `.runsetting
 |---|---|---|
 | `BASE_URL` | `BaseTest.ContextOptions()`, `AuthSetup` | `BaseURL`, so `GotoAsync("/login")` and `Page.APIRequest.PostAsync("/api/…")` resolve. Missing → `InvalidOperationException` naming it |
 | `HEADED` | the Playwright adapter | `1` runs headed, overriding the runsettings `Headless` |
-| `BROWSER` | the Playwright adapter | `chromium`, `firefox` or `webkit`; overrides `BrowserName` |
+| `BROWSER` | the Playwright adapter | `chromium`, `firefox` or `webkit`; overrides `BrowserName`. Any other value fails every test, and some shells and agents set `BROWSER=true`: unset it |
 | `E2E_USER`, `E2E_PASSWORD` | `LoginTests`, `AuthSetup` | The test account |
 | `PWDEBUG` | Playwright | `1` opens the Inspector, headed, with no timeouts |
 | `DEBUG` | Playwright | `pw:api` logs every Playwright call to stderr |
@@ -168,7 +168,7 @@ the raw recording from `<WorkDirectory>/playwright-videos/`.
   never written and every signed-in test fails.
 - It honours the runsettings browser: `playwright[PlaywrightSettingsProvider.BrowserName]
   .LaunchAsync(PlaywrightSettingsProvider.LaunchOptions)`, the same values `PageTest` uses.
-- `await using var browser` closes the browser even when sign-in fails; `using var playwright` disposes the
+- `await using IBrowser browser` closes the browser even when sign-in fails; `using IPlaywright playwright` disposes the
   driver after it.
 - The assertion before `StorageStateAsync` waits for the sign-in to finish; saving straight after the
   click saves a signed-out state. `StorageStateAsync` does not create folders, which is why the file sits
@@ -182,30 +182,32 @@ the raw recording from `<WorkDirectory>/playwright-videos/`.
 
 A record a test needs is created through the API in the test class's own `[SetUp]` and deleted in its
 `[TearDown]`, which run inside the `BaseTest` hooks (§2). `Page.APIRequest` shares the context's
-`BaseURL` and cookies.
+`BaseURL` and cookies, so the client is built from it.
 
 ```csharp
-private string _orderLocation = null!;
+private static readonly DateOnly PlacedOn = new(2026, 11, 2);
+
+private readonly TeardownRegistry _cleanup = new();
+private OrdersClient _ordersClient = null!;
 
 [SetUp]
 public async Task SeedOrder()
 {
-    var created = await Page.APIRequest.PostAsync("/api/orders",
-        new() { DataObject = new { Sku = $"SKU-{Guid.NewGuid()}", Qty = 1 } });
-    Assert.That(created.Status, Is.EqualTo(201), await created.TextAsync());
-    _orderLocation = created.Headers["location"];
+    _ordersClient = new OrdersClient(Page.APIRequest);
+    string orderLocation = await _ordersClient.CreateAsync(new NewOrder($"Order {Guid.NewGuid():N}", PlacedOn));
+    _cleanup.Register(() => _ordersClient.DeleteAsync(orderLocation));
 }
 
 [TearDown]
-public async Task DeleteOrder()
-{
-    var deleted = await Page.APIRequest.DeleteAsync(_orderLocation);
-    Assert.That(deleted.Status, Is.EqualTo(204), await deleted.TextAsync());
-}
+public Task DeleteOrder() => _cleanup.RunAsync();
 ```
 
-The status is asserted exactly, with the body as the message. Never `Assert.That(res.Ok, Is.True)` or
-`Expect(response).ToBeOKAsync()` — both accept any 2xx and print nothing useful. Never seed in
+NUnit runs the `[TearDown]` of a class whose `[SetUp]` failed, so a record is registered in `assets/TeardownRegistry.cs` once it
+exists. Deleting from a field instead reports a failed seed twice.
+
+`OrdersClient` derives from `assets/BaseApiClient.cs`, which asserts the exact status of every call (`201` on create, `204`
+on delete) with the URL and the body as the message, and returns the `Location` header. Never `Assert.That(res.Ok, Is.True)`
+or `Expect(response).ToBeOKAsync()`: both accept any 2xx and print nothing useful. Never seed in
 `[OneTimeSetUp]`: no `Page` exists there, and a record shared by a fixture's tests couples them.
 
 Three patterns sit beside create-and-teardown; the rules are the `test-data.md` rule file:

@@ -101,10 +101,10 @@ the confirmation into a search box).
   message, popup, download):
 
   ```csharp
-  var pageError = new TaskCompletionSource<string>();
-  Page.PageError += (_, error) => pageError.TrySetResult(error);
+  TaskCompletionSource<string> pageError = new();
+  Page.PageError += (_, message) => pageError.TrySetResult(message);
   await _checkoutPage.PlaceOrderAsync();
-  var error = await pageError.Task.WaitAsync(TimeSpan.FromSeconds(5));
+  string error = await pageError.Task.WaitAsync(TimeSpan.FromSeconds(5));
   ```
 
   Then assert the value with `Assert.That`. `WaitAsync` throws `TimeoutException` when the event never
@@ -126,7 +126,7 @@ wrong element. Every assertion names its subject.
 |---|---|
 | `Expect(locator, "message")` [1.60] | The message prefixes the failure: `Expect(_loginPage.Error, $"sign-in error for {user}")`. The same overloads exist for `Expect(page, message)` and `Expect(response, message)` |
 | `Expect(locator)` | `Describe("Success banner")` on the locator, so the failure and the trace print the description |
-| NUnit on a value | The message argument with the evidence: `Assert.That(created.Status, Is.EqualTo(201), await created.TextAsync())` |
+| NUnit on a value | The message argument with the evidence: `Assert.That(status, Is.EqualTo(HttpStatusCode.Created), await saved.TextAsync())` |
 
 Describe every locator a test asserts on, and add the message where the record or the user matters. Java
 has no message parameter and relies on `describe()` alone; TypeScript passes the message to `expect`.
@@ -136,7 +136,7 @@ has no message parameter and relies on `describe()` alone; TypeScript passes the
 - **An expected exception from async code is `Assert.ThrowsAsync<T>`**, which awaits the delegate:
 
   ```csharp
-  var error = Assert.ThrowsAsync<InvalidOperationException>(() => _ordersClient.CancelShippedAsync(orderId));
+  InvalidOperationException? error = Assert.ThrowsAsync<InvalidOperationException>(() => _ordersClient.CancelShippedAsync(orderId));
   Assert.That(error!.Message, Does.Contain(orderId));
   ```
 
@@ -145,10 +145,10 @@ has no message parameter and relies on `describe()` alone; TypeScript passes the
   thrown. An `async () => …` lambda passed to `Assert.Throws` is `async void`, which NUnit rejects. On NUnit
   4, `Assert.ThrowsAsync` blocks and returns the exception; NUnit 5 makes it awaitable, which is one reason
   this library stays on 4.x. Never a `try`/`catch` in a test.
-- **Assert the exact status with the body as the message:**
-  `Assert.That(created.Status, Is.EqualTo(201), await created.TextAsync())`. Never
-  `Assert.That(res.Ok, Is.True)` or `ToBeOKAsync()` — both accept any 2xx and print nothing useful. Seeding
-  with `Page.APIRequest` is in `lifecycle.md` §8.
+- **Assert the exact status with the body as the message**, against the `HttpStatusCode` constant. Playwright's `Status` is
+  an `int`, so it is cast into a named value first. Never `Assert.That(res.Ok, Is.True)` or `ToBeOKAsync()`: both accept
+  any 2xx and print nothing useful. A call through `Page.APIRequest` goes through a client that does this once
+  (`AssertStatusAsync` in `assets/BaseApiClient.cs`, `lifecycle.md` §8).
 - **`RunAndWaitForResponseAsync` returns `IResponse`.** Match on the URL and method, then assert the status,
   so a `500` fails with evidence instead of timing out. It lives in a page object method:
 
@@ -159,4 +159,10 @@ has no message parameter and relies on `describe()` alone; TypeScript passes the
           response => response.Url.EndsWith("/api/orders") && response.Request.Method == "POST");
   ```
 
-  The test then asserts `Assert.That(saved.Status, Is.EqualTo(201), await saved.TextAsync())`.
+  The test then asserts the status of that response:
+
+  ```csharp
+  IResponse saved = await _orderPage.SaveOrderAsync();
+  HttpStatusCode status = (HttpStatusCode)saved.Status;
+  Assert.That(status, Is.EqualTo(HttpStatusCode.Created), await saved.TextAsync());
+  ```

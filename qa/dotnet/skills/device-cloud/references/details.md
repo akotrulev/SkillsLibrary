@@ -21,23 +21,24 @@ public sealed class AppUploader(HttpClient http, BrowserStackCredentials credent
 
     public async Task<string> UploadAsync(string buildPath, string customId, CancellationToken cancellationToken = default)
     {
-        using var content = new MultipartFormDataContent();
-        var file = new ByteArrayContent(await File.ReadAllBytesAsync(buildPath, cancellationToken));
+        using MultipartFormDataContent content = new();
+        ByteArrayContent file = new(await File.ReadAllBytesAsync(buildPath, cancellationToken));
         file.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
         content.Add(file, "file", Path.GetFileName(buildPath));
         content.Add(new StringContent(customId), "custom_id");
 
-        using var request = new HttpRequestMessage(HttpMethod.Post, UploadUrl) { Content = content };
-        var basic = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{credentials.UserName}:{credentials.AccessKey}"));
+        using HttpRequestMessage request = new(HttpMethod.Post, UploadUrl) { Content = content };
+        string basic = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{credentials.UserName}:{credentials.AccessKey}"));
         request.Headers.Authorization = new AuthenticationHeaderValue("Basic", basic);
 
-        using var response = await http.SendAsync(request, cancellationToken);
-        var body = await response.Content.ReadAsStringAsync(cancellationToken);
+        using HttpResponseMessage response = await http.SendAsync(request, cancellationToken);
+        string body = await response.Content.ReadAsStringAsync(cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
             throw new InvalidOperationException($"Upload of {Path.GetFileName(buildPath)} failed with {(int)response.StatusCode}: {body}");
         }
-        using var json = JsonDocument.Parse(body);
+
+        using JsonDocument json = JsonDocument.Parse(body);
         return json.RootElement.GetProperty("app_url").GetString()
             ?? throw new InvalidOperationException($"Upload response has no app_url: {body}");
     }
@@ -60,14 +61,18 @@ On App Automate every session is a **real device** by default. You pick it with 
 `farm-devices.json` is copied to the output folder (`<None Update="farm-devices.json" CopyToOutputDirectory="PreserveNewest" />`) and read once:
 
 ```csharp
-using System.Text.Json;
-
 namespace AppiumTests.Support.Farm;
 
 public sealed record TargetDevice(string DeviceName, string OsVersion)
 {
     public override string ToString() => $"{DeviceName} ({OsVersion})";
 }
+```
+
+```csharp
+using System.Text.Json;
+
+namespace AppiumTests.Support.Farm;
 
 public static class DeviceMatrix
 {
@@ -97,8 +102,8 @@ public sealed class RealDeviceDriverFactory(BrowserStackCredentials credentials)
 
     public AndroidDriver Create(TargetDevice device, string appReference, string sessionName)
     {
-        var options = new AppiumOptions { AutomationName = "UiAutomator2", PlatformName = "Android" };
-        var bstack = new Dictionary<string, object>
+        AppiumOptions options = new() { AutomationName = "UiAutomator2", PlatformName = "Android" };
+        Dictionary<string, object> bstack = new()
         {
             ["userName"] = credentials.UserName,
             ["accessKey"] = credentials.AccessKey,
@@ -169,14 +174,14 @@ public class BiometricLoginTests
     private static IEnumerable<TargetDevice> Devices => DeviceMatrix.Devices;
 
     [TearDown]
-    public void QuitDriver() => _driver?.Quit();
+    public void QuitDriver() => _driver?.Dispose();
 
     [TestCaseSource(nameof(Devices))]
     public void Should_ReachDashboard_When_BiometricIsApproved(TargetDevice device)
     {
         _driver = new RealDeviceDriverFactory(BrowserStackCredentials.FromEnvironment())
             .Create(device, appReference: "checkout-app", sessionName: $"biometric-login@{device}");
-        var login = new LoginPage(_driver);
+        LoginPage login = new(_driver);
         login.TapBiometricSignIn();
 
         DeviceFeatures.ApproveBiometric(_driver);

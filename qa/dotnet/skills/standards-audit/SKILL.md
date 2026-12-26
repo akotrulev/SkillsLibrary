@@ -76,9 +76,9 @@ rg -n "LevelOfParallelism|Parallelizable" --glob '*.cs'
 git log --oneline -5
 ```
 
-Record: **runner** (NUnit primary / xUnit / MSTest) · **TFM + `Nullable`** · **UI driver** (Playwright .NET and its version / Selenium 4 / Appium / none) · **API stack** (RestSharp / Playwright `APIRequestContext` / HttpClient) · **assertion library** (`Assert.That` house rule vs FluentAssertions) · **BDD** (Reqnroll present?) · **Testcontainers / DB access?** · **Allure wired?** · **CI host** · **parallelism settings** · **perf tool** (NBomber?).
+Record: **runner** (NUnit primary / xUnit / MSTest) · **TFM + `Nullable`** · **UI driver** (Playwright .NET and its version / Selenium 4 / Appium / none) · **API stack** (RestSharp / Playwright `APIRequestContext` / HttpClient) · **assertion library** (NUnit constraints; FluentAssertions is banned, A3) · **BDD** (Reqnroll present?) · **Testcontainers / DB access?** · **Allure wired?** · **CI host** · **parallelism settings** · **perf tool** (NBomber?).
 
-**The lane gates every finding.** Do not flag a suite for lacking a tool it doesn't use (no Playwright → the Playwright rows are N/A, not violations), and judge assertion/DI style against the **project's** stated convention where one exists (a documented FluentAssertions house style is a deviation to note, not a finding). A suite on xUnit is not "wrong" for lacking NUnit attributes — map the rule to the runner in use and say so.
+**The lane gates every finding.** Do not flag a suite for lacking a tool it doesn't use (no Playwright → the Playwright rows are N/A, not violations), and judge assertion/DI style against the **project's** stated convention where one exists (a FluentAssertions style the project's own rule file documents is a deviation to note, not a finding). A suite on xUnit is not "wrong" for lacking NUnit attributes — map the rule to the runner in use and say so.
 
 Then read 2–3 representative files (a test fixture, a page object or API client, a builder) to calibrate conventions.
 

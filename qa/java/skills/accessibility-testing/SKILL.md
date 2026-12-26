@@ -53,12 +53,13 @@ reach `localhost` or a firewalled host.
 - **Every sample extends `com.example.uitests.support.BaseTest`**, which owns Playwright, the browser, the
   context, the page and the failure evidence. A class changes the launch only through `launchOptions()` and
   the context only through `contextOptions()`; it never adds its own `Playwright.create()` or failure hook.
-- Scan per state, not per page — open menus, dialogs and validation errors are where violations hide.
+- Scan per state, not per page — open menus, dialogs and forms showing an error are where violations hide.
 - Gate on new violations; known debt sits in a ticketed allow-list that only shrinks.
 - Scans ride on page objects and one scan probe built in the class's own `@BeforeMethod`; a test never builds an
   `AxeBuilder` or calls `page`.
 - Evidence is an attachment, never a `println`: `Allure.attachment(name, type, stream,
   AttachmentOptions.withFileExtension(ext))` (allure-java 3.0), made before the assertion runs.
-- Results that are not locators — a violation list, a score — are asserted with AssertJ and `.as(...)`.
+- Results that are not locators — violation ids, scores under the minimum — come from the probe as a list or a map and are
+  asserted empty with TestNG's `Assert`, the values in the message.
 - Automation is the floor (roughly a third of WCAG). Keyboard, focus order and screen-reader behaviour still
   need manual testing (`qa-<stack>:exploratory-charter-writer`).

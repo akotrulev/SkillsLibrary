@@ -6,115 +6,104 @@ disable-model-invocation: true
 
 # qa-dotnet:api-models
 
-Generator skill. Scaffolds a single DTO file in the Accelerator `ApiTests` project.
+Generator skill. Scaffolds the DTO files of a .NET API suite, in `ApiTests/Models/`. Finished ones are in
+[`test-shapes`](../test-shapes/SKILL.md): [`OrderDto.cs`](../test-shapes/assets/Models/OrderDto.cs),
+[`NewOrderDto.cs`](../test-shapes/assets/Models/NewOrderDto.cs) and [`ProblemDto.cs`](../test-shapes/assets/Models/ProblemDto.cs).
 
 ## Folder & naming convention
 
 ```
 ApiTests/Models/
-├── {Api}/
-│   ├── {Resource}Models/
-│   │   └── {Resource}Dto.cs
-│   └── CommonModels/        ← DTOs shared across clients in the same API group
-│       └── {Name}Dto.cs
-└── CommonModels/            ← DTOs shared across API groups
-    └── {Name}Dto.cs
+├── OrderDto.cs           ← what the API answers
+├── NewOrderDto.cs        ← the body that creates one
+├── QuantityDto.cs        ← the body that changes one thing
+├── OrderModDto.cs        ← the body of a PATCH
+├── OrderListDto.cs       ← a page of them
+├── ProblemDto.cs         ← a refusal, shared by every client
+├── Billing/InvoiceDto.cs ← one folder per API, only when the suite covers several
+└── V2/OrderDto.cs        ← only a DTO whose shape differs in that version
 ```
 
-### API group reference
-
-| API Group | Example model folders |
-|-----------|------------------------|
-| User      | `Models/User/UserModels/`, `Models/User/KycModels/`, `Models/User/AssessmentModels/`, etc. |
+One DTO per file. The namespace follows the folder: `Example.ApiTests.Models`, `Example.ApiTests.Models.Billing`,
+`Example.ApiTests.Models.V2`. The folders are those of the clients (`qa/dotnet/skills/api-client-writer`), so a client and its DTOs are found
+in the same place.
 
 ## Templates
 
-### Primary DTO (response)
+### Response
 
 ```csharp
 using System.Text.Json.Serialization;
 
-namespace ApiTests.Models.{Api}.{Resource}Models;
+namespace Example.ApiTests.Models;
 
-public class {Name}Dto
+public sealed record {Resource}Dto
 {
-    [JsonPropertyName("{json_key}")]
-    public int Id { get; set; }
+    [JsonPropertyName("id")]
+    public Guid Id { get; init; }
 
     [JsonPropertyName("{json_key}")]
-    public string {PropertyName} { get; set; } = string.Empty;
+    public string {PropertyName} { get; init; } = string.Empty;
 
-    [JsonPropertyName("{json_key}")]
-    public DateTimeOffset {PropertyName} { get; set; }
+    [JsonPropertyName("createdAt")]
+    public DateTimeOffset CreatedAt { get; init; }
 }
 ```
 
-### InDto (request body)
+### Body that creates one
 
 ```csharp
 using System.Text.Json.Serialization;
 
-namespace ApiTests.Models.{Api}.{Resource}Models;
+namespace Example.ApiTests.Models;
 
-public class {Name}InDto
+public sealed record New{Resource}Dto
 {
     [JsonPropertyName("{json_key}")]
-    public string {PropertyName} { get; set; } = string.Empty;
-
-    [JsonPropertyName("{json_key}")]
-    public int {PropertyName} { get; set; }
+    public string {PropertyName} { get; init; } = string.Empty;
 }
 ```
 
-### ModDto (patch body — all nullable)
+A body that changes one thing is the same shape, named for the thing (`QuantityDto`), and goes with the client's `Change{Field}Async`.
+
+### Body of a PATCH
 
 ```csharp
 using System.Text.Json.Serialization;
 
-namespace ApiTests.Models.{Api}.{Resource}Models;
+namespace Example.ApiTests.Models;
 
-public class {Name}ModDto
+public sealed record {Resource}ModDto
 {
     [JsonPropertyName("{json_key}")]
-    public string? {PropertyName} { get; set; }
-
-    [JsonPropertyName("{json_key}")]
-    public bool? {PropertyName} { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? {PropertyName} { get; init; }
 }
 ```
 
-### Wrapper DTO (envelope / paginated response)
+The one DTO whose properties are all nullable: `null` means "not in this request". `JsonIgnore` keeps such a property out of the body; without it
+the body carries `null`, which a merge-patch endpoint reads as "clear this field".
+
+### Page of results
 
 ```csharp
 using System.Text.Json.Serialization;
 
-namespace ApiTests.Models.{Api}.{Resource}Models;
+namespace Example.ApiTests.Models;
 
-public class {Resource}ListDto
+public sealed record {Resource}ListDto
 {
     [JsonPropertyName("data")]
-    public List<{Resource}Dto> Data { get; set; } = [];
+    public IReadOnlyList<{Resource}Dto> Data { get; init; } = [];
 
     [JsonPropertyName("page")]
-    public int Page { get; set; }
+    public int Page { get; init; }
 
     [JsonPropertyName("total")]
-    public int Total { get; set; }
+    public int Total { get; init; }
 
-    [JsonPropertyName("total_pages")]
-    public int TotalPages { get; set; }
-
-    public {Resource}ListDto(
-        List<{Resource}Dto>? data = null,
-        int page = 0,
-        int total = 0,
-        int totalPages = 0)
-    {
-        Data = data ?? [];
-        Page = page;
-        Total = total;
-        TotalPages = totalPages;
-    }
+    [JsonPropertyName("totalPages")]
+    public int TotalPages { get; init; }
 }
 ```
 
@@ -126,14 +115,10 @@ The standards this skill's output must meet are the qa-dotnet rule files, not a 
 
 ### Naming
 
-- `{Resource}Dto` — PascalCase resource noun + `Dto` (e.g. `UserDto`, `OrderDto`).
-- `{Resource}InDto` for request bodies, `{Resource}ModDto` for PATCH bodies, `{Resource}ListDto` for envelopes.
-
-### Folder & namespace
-
-- DTOs live in `Models/{Api}/{Resource}Models/`. Namespace: `ApiTests.Models.{Api}.{Resource}Models`.
-- Shared within an API group → `Models/{Api}/CommonModels/`, namespace `ApiTests.Models.{Api}.CommonModels`.
-- Shared across API groups → `Models/CommonModels/`, namespace `ApiTests.Models.CommonModels`.
+- `{Resource}Dto` for a response, `New{Resource}Dto` for the body that creates one, `{Field}Dto` for the body that changes one thing,
+  `{Resource}ModDto` for a PATCH, `{Resource}ListDto` for a page.
+- The parameters of a search are a `{Resource}Query` record with a builder (`qa/dotnet/skills/test-data-builder`), not a DTO: they are never JSON.
+- A suite that already names its bodies another way keeps its way.
 
 ### Properties
 
@@ -142,38 +127,40 @@ Type mappings (`[JsonPropertyName]` on every property, defaults over nullable):
   | JSON type        | C# type           | Default          |
   |------------------|-------------------|------------------|
   | string           | `string`          | `string.Empty`   |
-  | integer          | `int`             | `0`              |
+  | integer          | `int`, `long` past 2³¹ | `0`         |
+  | UUID string      | `Guid`            | *(none needed)*  |
   | decimal          | `decimal`         | `0`              |
   | boolean          | `bool`            | `false`          |
   | ISO date string  | `DateTimeOffset`  | *(none needed)*  |
-  | array of T       | `List<T>`         | `[]`             |
-  | nested object    | another DTO       | `null!`          |
+  | array of T       | `IReadOnlyList<T>` | `[]`            |
+  | nested object    | another DTO       | `new()`          |
 
 ### Strict deserialization
 
-The response DTO is the contract. The suite's `Deserialize<T>` reads with options that disallow unmapped members (System.Text.Json, .NET 8+), so a response field the DTO does not declare throws a `JsonException`, which `Deserialize<T>` rethrows with the path and the body:
+The response DTO is the contract. The suite's `Deserialize<T>` reads with options that disallow unmapped members (System.Text.Json, .NET 8+), so a response field the DTO does not declare throws a `JsonException`, which `Deserialize<T>` rethrows with the path and the body. The options are those of the suite's
+[`BaseApiClient`](../test-shapes/assets/Clients/BaseApiClient.cs):
 
 ```csharp
-private static readonly JsonSerializerOptions StrictJson = new()
+private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
 {
     UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
 };
 ```
 
 - A response DTO declares **every** field the API returns, not only the ones a test asserts. A new response field is a DTO change made here; the failing parse is how the suite notices it.
-- Request DTOs (`InDto`, `ModDto`) are only serialized; the setting does not touch them.
+- Request DTOs are only serialized; the setting does not touch them.
 - Never `[JsonExtensionData]` on a response DTO: it collects the unmapped fields the check exists to catch.
 
 ### Usage
 
-- Use object initializer in tests: `new {Name}InDto { Prop = value, ... }`.
-- Deserialization happens in tests/clients, never inside the DTO.
+- A test sets a small body with an object initializer: `new NewOrderDto { Quantity = 5 }`. One with four or more fields comes from a builder.
+- Deserialization happens in the client, never in a test or in the DTO.
 
 ## Generation steps
 
-0. If an **OpenAPI/Swagger spec** is supplied, derive the answers to steps 1–3 from it (API group from the path/tags, resource from the schema name, properties + types from the schema definition) — do not ask.
-1. Ask: which **API group**? (User / Assessment / Legal / Reference / Auth)
-2. Ask: resource name and DTO kind (`Dto`, `InDto`, `ModDto`, nested, wrapper).
+0. If an **OpenAPI/Swagger spec** is supplied, derive the answers to steps 1–3 from it (API from the document, resource from the schema name, properties + types from the schema definition) — do not ask.
+1. Read the existing `Models/` folder and match it. Ask which API the DTO belongs to only when the suite covers several.
+2. Ask: resource name and DTO kind (response, body that creates, body that changes one thing, PATCH, page, nested).
 3. List every property the response returns, from the spec or a sample response; strict deserialization fails on an undeclared one.
-4. Generate at `ApiTests/Models/{Api}/{Resource}Models/{Name}Dto.cs`.
+4. Generate at `ApiTests/Models/{Name}Dto.cs`, in the API's or the version's folder where there is one.
 5. Run `dotnet build ApiTests/ApiTests.csproj` — expect 0 errors.

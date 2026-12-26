@@ -14,7 +14,7 @@ Parses `.feature` files (and the **Step Catalog** from `feature-file-writer`) in
 - Java 21; `@Given/@When/@Then` from `io.cucumber.java.en`
 - Page objects from the existing UI/mobile project (`qa/java/skills/page-object-design`) — for web, the
   `ui-test-author/playwright` page objects, whose constructor takes a `Page`
-- Playwright `assertThat` (web-first) or AssertJ for `Then` steps — match the existing UI project
+- `Then` steps: Playwright's `assertThat` on a locator; for a value, JUnit's `Assertions` on the JUnit Platform, TestNG's `Assert` on its TestNG runner
 
 ## Inputs needed
 
@@ -26,7 +26,7 @@ Confirm at most 2–3.
 
 ## Rules
 
-The standards this skill's output must meet are the qa-java rule files, not a list here: `qa-java-bdd.md`, `qa-java-page-objects.md` (the page objects steps call) and `qa-java.md` (core). Read the project's copy in `.claude/rules/qa-java/`, or the plugin's in `qa/java/skills/rules/` when the project has not installed them (`/qa-java:rules` does). Where they and this skill's recipes disagree, the rule files win.
+The standards this skill's output must meet are the qa-java rule files, not a list here: `qa-java-bdd.md`, `qa-java-page-objects.md` (the page objects steps call) and `qa-java.md` (core). Read the project's copy in `.claude/rules/qa-java/`, or the plugin's in `qa/java/skills/rules/` when the project has not installed them (`/qa-java:rules` does). Where they and this skill's recipes disagree, the rule files win. A finished scenario with its steps, shared context and flow is in [`test-shapes`](../test-shapes/SKILL.md) (`shipped-order.feature`, `ShippedOrderSteps.java`): read it before the first binding.
 
 How the bindings are built:
 
@@ -40,6 +40,18 @@ How the bindings are built:
 - `Then` asserts with web-first `assertThat(...)` on a locator the page object exposes.
 - The `feature-file-writer` Cleanup handoff becomes an `@After` hook in the support layer; the scaffold owns hook placement.
 - A step that needs a page object or method that does not exist stops here: build it with `page-object-design` / `page-objects-from-url`, or hand it to `qa-ui-java` / `qa-mobile-java`.
+
+## One step for `Given` and `When`; no step calls a step
+
+What one scenario does as its action is another one's precondition. That is one method with **one** annotation: Cucumber ignores the
+keyword when it matches, so `@When("the operator ships the order")` also serves a `Given` line. A second method with the same text is a
+duplicate, and the run stops with `DuplicateStepDefinitionException`.
+
+A step never calls another step. What two steps share is a sequence, and it lives in a flow both call. `the operator ships the order` in
+[`ShippedOrderSteps.java`](../test-shapes/assets/src/test/java/com/example/apitests/steps/ShippedOrderSteps.java) shows both: one method whose
+body is one call of [`ShippingFlow`](../test-shapes/assets/src/test/java/com/example/apitests/flows/ShippingFlow.java).
+
+A step that is also needed as `Then` is two steps with two texts: `Then` asserts and the others never do.
 
 ## Templates
 
@@ -103,8 +115,9 @@ import com.example.support.TestContext;
 import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
+import org.junit.jupiter.api.Assertions;
 
-import static org.assertj.core.api.Assertions.assertThat;
+import java.util.Set;
 
 public class DealSearchSteps {
     private final TestContext context;
@@ -135,15 +148,13 @@ public class DealSearchSteps {
 
     @Then("every listed deal has Deal Type {string}")
     public void everyListedDealHasDealType(String dealType) {
-        assertThat(context.dealResults().columnValues("Deal Type"))
-                .as("Deal Type of every listed deal")
-                .isNotEmpty()
-                .allSatisfy(value -> assertThat(value).isEqualTo(dealType));
+        Set<String> listedTypes = Set.copyOf(context.dealResults().columnValues("Deal Type"));
+        Assertions.assertEquals(Set.of(dealType), listedTypes, "Deal Type of every listed deal");
     }
 }
 ```
 
-`dealType()` returns the `<select>`'s `Locator`, so the step makes its one interaction on the element itself; `region()` returns a `Combobox` control (`ui-test-author/playwright/references/components.md`), whose `choose` is the interaction; `search()` is a page method because it clicks and then waits for the app's loading bar. `dealSeeder()` is an API seeder that takes the suite's HTTP client and deletes every deal with that name, so a crashed run cannot poison the next one. `dealResults()` is the results `DataGrid`; the `Then` asserts the column is not empty before asserting on every value.
+`dealType()` returns the `<select>`'s `Locator`, so the step makes its one interaction on the element itself; `region()` returns a `Combobox` control (`ui-test-author/playwright/references/components.md`), whose `choose` is the interaction; `search()` is a page method because it clicks and then waits for the app's loading bar. `dealSeeder()` is an API seeder that takes the suite's HTTP client and deletes every deal with that name, so a crashed run cannot poison the next one. `dealResults()` is the results `DataGrid`; the `Then` compares the column's distinct values with the one expected, so an empty result fails too.
 
 ### Custom parameter type — `support/ParameterTypes.java`
 
@@ -193,8 +204,8 @@ public void iSignInWith(String email, String password) {
 
 1. Read the `.feature` files + Step Catalog + Cleanup handoff and the available page objects.
 2. For each distinct catalog step, write **one** step method in the right domain glue class; reuse for repeats.
-3. Pick the binding annotation (`@Given`/`@When`/`@Then`) from the catalog; use Cucumber-Expression params matching the catalog's `{...}` placeholders and `Examples` columns.
-4. Implement each body with one or two page-object calls (an intent method, or one interaction on an exposed element or control); put assertions in `Then` with web-first `assertThat`, or AssertJ over a column's values.
+3. Pick the binding annotation (`@Given`/`@When`/`@Then`) from the catalog; one annotation even when scenarios use the step as `Given` and as `When`; use Cucumber-Expression params matching the catalog's `{...}` placeholders and `Examples` columns.
+4. Implement each body with one or two page-object calls (an intent method, or one interaction on an exposed element or control); put assertions in `Then`: web-first `assertThat` on a locator, or one comparison of a column's distinct values. A sequence two steps need goes into a flow.
 5. For any missing page object/method, build it (`page-object-design`/`page-objects-from-url`) before binding the step.
 6. Ensure the Cleanup is implemented as the `@After` hook (scaffold layer), not as steps.
 7. `./gradlew test`, then run the features: every step bound (no undefined/ambiguous), the smoke scenario green.

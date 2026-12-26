@@ -7,8 +7,8 @@ disable-model-invocation: true
 # QA — Allure Reporting (Java / TestNG & JUnit Jupiter)
 
 Wires Allure into a Java 21 test project (TestNG primary, JUnit Jupiter secondary) on **allure-java 3.0** —
-adapter, `@Step` weaving, attachments, the `@Feature` / `@Story` / `@Severity` hierarchy, CI publish, history,
-triage categories. Playwright's failure evidence is not wired here: J1's `BaseTest` keeps and attaches it.
+adapter, `@Step` weaving, attachments, the labels (`@Feature` on the class, the case id on the test), CI publish,
+history, triage categories. Playwright's failure evidence is not wired here: J1's `BaseTest` keeps and attaches it.
 
 ## Versions
 
@@ -19,7 +19,7 @@ One pin set. Every Allure coordinate in this skill, and in every Java skill, use
 | `io.qameta.allure` Gradle plugin | **4.3.0** | The first release with Allure Java 3 support (2026-09-17). Its adapter default stays 2.x, so the build opts in with `allureJavaVersion.set("3.0.0")` |
 | Every `io.qameta.allure:allure-*` module (`allure-testng`, `allure-jupiter`, `allure-rest-assured`, `allure-cucumber7-jvm`, …) | **3.0.0** | Java 17+ for the test JVM; TestNG 7.10+. One major per test runtime — the plugin rejects 2.x and 3.x adapters on one classpath |
 | Report generator | **allure2 `allure-commandline` 2.46.1** (Allure Report 2) | `allure.version` in Gradle; `npm i -g allure-commandline@2.46.1` in CI, on a runner with a Java runtime. The same pin as `qa/cicd/ci-conventions` |
-| TestNG | 7.12.0 | |
+| TestNG | 7.12.0 | Stay on it: 7.13.0 deprecates `Assert` |
 
 Checked 2026-10-10: Allure's *Migrating to Allure Java 3* guide says Allure Java 3 results open in Allure Report
 2 and 3 and the file format is unchanged; allure2 2.46.0 renders the run-level errors 3.0 writes. So Java keeps
@@ -86,37 +86,44 @@ tasks.test {
   random id) is excluded: `Allure.parameter("startedAt", startedAt, true)`.
 - **Attachments are shown as steps**, in the order they were created among the other steps.
 
-## Hierarchy: Feature → Story → Test
+## Labels: on the class, and on the test
 
 Behavior view (stakeholders): **Epic → Feature → Story**. Suite view (engineers): **Suite → Class → Method**.
 
-| Annotation | Use |
-|---|---|
-| `@Epic("Orders")` | Cross-feature theme (rare) |
-| `@Feature("Refunds")` | User-facing feature under test |
-| `@Story("Issue partial refund")` | User-story slice |
-| `@Severity(SeverityLevel.BLOCKER / CRITICAL / NORMAL / MINOR / TRIVIAL)` | Triage signal |
-| `@Description("…")` | Long description / link to spec |
-| `@Issue("ORDERS-512")` / `@TmsLink("TC-456")` | Bidirectional links |
-| `@Tag("smoke")` (JUnit Jupiter) or `@Test(groups = {...})` (TestNG) | Filters |
+| Annotation | Where | Use |
+|---|---|---|
+| `@Feature("Refunds")` | the class, always | The user-facing feature under test |
+| `@Epic("Orders")`, `@Story("Partial refunds")`, `@Owner("payments")` | the class, when the team reads the report by them | A wider theme; one story per class; who answers for it |
+| `@Test(groups = {"orders", "critical"})` | the test | The area and the one tier (`qa/manual/suite-tiers`). They select a run; **allure-testng writes no label for a group**, so the report cannot be filtered by them. For a report of one tier, run that tier |
+| `@TmsLink("TC-456")` | the test | The one id. Not `description`: the report then shows that text in place of the test's name |
+| `@Issue("ORDERS-512")`, `@Flaky` | a quarantined test | The ticket behind the `flaky` group |
+
+The links get their address from `src/test/resources/allure.properties`; without a pattern the id is shown and opens nothing:
+
+```properties
+allure.link.tms.pattern=https://tms.example.com/cases/{}
+allure.link.issue.pattern=https://tracker.example.com/browse/{}
+```
 
 ```java
 @Feature("Refunds")
-public class RefundTests extends BaseApiTest {
+public class RefundRuleTest extends BaseApiTest {
+    @Test(groups = {"refunds", "critical"})
+    @TmsLink("TC-REF-001")
+    public void Should_ReturnTheShippingFee_When_TheWholeOrderIsRefunded() {
+        RefundDto refund = refundClient.refund(paidOrder.id(), HttpStatus.SC_CREATED);
 
-    @Test(groups = "regression")
-    @Story("Issue partial refund")
-    @Severity(SeverityLevel.CRITICAL)
-    @Issue("ORDERS-512")
-    public void Should_IssuePartialRefund_When_AmountIsBelowOrderTotal() {
-        Refund refund = refunds.issue(Orders.paid().withTotal(2000).build(), 500);
-
-        assertThat(refund.status()).as(refund.toString()).isEqualTo(RefundStatus.ISSUED);
+        Assert.assertEquals(refund.shippingFee(), new BigDecimal("4.90"), "shipping fee of refund " + refund.id());
     }
 }
 ```
 
-Severity = **test** severity. `BLOCKER` = "ship is blocked if this fails"; `NORMAL` = "regression on a non-critical flow".
+**Severity is not written.** The tier already says how much a failure matters. Allure files a result without a severity as
+`normal`, so its severity chart says nothing. A project that reports by story or severity per test says so in its own rule file, and
+that file wins.
+
+**Cucumber differs.** `allure-cucumber7-jvm` writes a scenario's tags as report tags (`@regression`, `@AC-1`), except one named like a
+severity: `@critical` becomes the severity and is not among the tags. Filter that tier by severity there.
 
 ## Attachments (mandatory on failure path)
 
@@ -284,17 +291,18 @@ The standards this skill's output must meet are the qa-java rule files, not a li
 - `Allure.attachment(..., AttachmentOptions.withFileExtension(ext))` for every attachment; `Allure.addAttachment(...)` does not exist in 3.0.
 - The generator is `allure-commandline` 2.46.1, as `allure.version` in Gradle and the npm pin in CI, equal to `qa/cicd/ci-conventions`.
 - The `AllureRestAssured` filter is wired in `BaseApiClient`, so the HTTP exchange attaches itself; redact it with `configureHttpExchange()`. Playwright failure evidence is `BaseTest`'s; this skill adds no Playwright hook, listener or attacher.
-- No `@Feature("misc")` catch-all and no `@Description` that paraphrases the test name; describe behaviour or link the spec.
+- `@Feature` on every test class, never a `"misc"` catch-all; on a test, its groups and one `@TmsLink`. No severity, no story on a method, no `@Description`.
 - A failed test carries the `telemetry` link attachment when `GRAFANA_URL` is set (`references/trace-links.md`); its absence never fails a test.
 - Logs larger than a few hundred KB are linked to Loki, not attached.
 - History is preserved across runs (the last 20–30); the report publishes from `main` to a stable URL, and PR builds publish to a PR-scoped URL or skip publishing.
 
 ## Generation steps
 
-1. Confirm runner (TestNG vs JUnit Jupiter), CI, publishing target, feature/severity taxonomy.
+1. Confirm runner (TestNG vs JUnit Jupiter), CI, publishing target, feature names, the tracker and TMS addresses.
 2. Apply the Gradle Kotlin DSL block above (plugin 4.3.0, `allure.version` 2.46.1, `allureJavaVersion` 3.0.0).
 3. Add the `AllureRestAssured` filter to `BaseApiClient`.
-4. Add `@Feature` + `@Story` + `@Severity` annotations to existing tests.
+4. Add `@Feature` to each test class, and the tier group to each test that lacks one. Severity and story annotations an existing suite already
+   has are left, and named in the report. Set the link patterns in `allure.properties`.
 5. UI: confirm the project's `BaseTest` matches J1's; add nothing for Playwright evidence.
 6. Drop `categories.json` into `src/test/resources/`.
 7. Wire CI per the snippet for the team's CI platform; configure history retention.

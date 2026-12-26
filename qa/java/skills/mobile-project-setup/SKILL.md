@@ -19,8 +19,8 @@ The table is the **Versions** table of `ui-test-author/appium/SKILL.md`, and `as
 | Language | Java toolchain | **21** | `languageVersion.set(JavaLanguageVersion.of(21))`; 17 minimum on a down-level repo |
 | Appium client | `io.appium:java-client` | **11.0.0** | Needs Appium 3. W3C `UiAutomator2Options` and `XCUITestOptions` |
 | Selenium | `org.seleniumhq.selenium:selenium-support` | **4.51.0** | java-client 11 no longer pulls it in; `WebDriverWait` needs it declared |
-| Test runner | `org.testng:testng` | **7.12.0** | |
-| Assertions | `org.assertj:assertj-core` | **3.27.7** | |
+| Test runner | `org.testng:testng` | **7.12.0** | The assertion library too: `Assert`, and `SoftAssert` with `assertAll()`. Stay on it: 7.13.0 deprecates `Assert` |
+| Style check | Checkstyle | **14.5.0** | The config and the Gradle block are [`lint.md`](../api-project-setup/references/lint.md) of `api-project-setup` |
 | Reporting | `io.qameta.allure:allure-testng` | **3.0.0** | The Gradle plugin `io.qameta.allure` 4.3.0 pins the Allure CLI 2.46.1 |
 | Appium server | `appium` (npm) | **3.8.0** | Needs Node ^20.19 \|\| ^22.12 \|\| ≥ 24; use **Node 24** (22 is the maintenance lane) |
 | Android driver | `appium-uiautomator2-driver` | **8.x** | `appium driver install uiautomator2`. Majors ≥ 5 need Appium 3 |
@@ -60,16 +60,18 @@ appium
 
 ```
 <product>-mobile-tests/
-├── build.gradle.kts                 # assets/build.gradle.kts
+├── build.gradle.kts                 # assets/build.gradle.kts: pins, tiers, Allure
 ├── settings.gradle.kts              # assets/settings.gradle.kts
 ├── testng.xml                       # assets/testng.xml: parallel="classes", thread-count="1"
 ├── .gitignore
 ├── .env.example
-├── README.md
+├── config/checkstyle/checkstyle.xml # api-project-setup/references/lint.md
+├── README.md                        # this skill's assets/README.md: run, tiers, settings, report
 └── src/test/java/com/example/mobiletests/
     ├── support/
     │   ├── Env.java                 # the one required-variable reader
     │   ├── AppiumDriverFactory.java # AndroidDriver / IOSDriver from env
+    │   ├── OrderSeeder.java         # the example's data, through the app's API
     │   └── BaseMobileTest.java      # driver per class, evidence hooks
     ├── pages/
     │   ├── BaseAppiumPage.java      # waits and the test-id finders
@@ -80,7 +82,9 @@ appium
         └── OrdersTest.java
 ```
 
-Copy the eleven asset files into those places, rename the package root `com.example.mobiletests` to the project's group, and update the `<package name>` entry in `testng.xml` to match. `LoginPage`, `OrdersPage`, `OrderRow` and `OrdersTest` are the worked example: replace them with the app's own screens, or delete them and keep the base classes. The Gradle project is a test-only one, so screens live under `src/test/java` beside the tests; a repo that already keeps page objects under `src/main/java` keeps them there. Add `gradle wrapper` output (`gradlew`, `gradle/`) to the repo.
+The assets are in `qa/java/skills/ui-test-author/appium/assets/`, and the README in this skill's own `assets/`. Copy the twelve asset files into those places, rename the package root `com.example.mobiletests` to the project's group, and update the `<package name>` entry in `testng.xml` to match. `LoginPage`, `OrdersPage`, `OrderRow`, `OrderSeeder` and `OrdersTest` are the worked example: replace them with the app's own screens, or delete them and keep the base classes. The Gradle project is a test-only one, so screens live under `src/test/java` beside the tests; a repo that already keeps page objects under `src/main/java` keeps them there. Add `gradle wrapper` output (`gradlew`, `gradle/`) to the repo.
+
+Add the style check: the config of [`lint.md`](../api-project-setup/references/lint.md) to `config/checkstyle/checkstyle.xml`, and its `checkstyle` lines to the build. The asset's `tasks.test` already picks the tier: `-Ptier` takes `smoke`, `critical` (with `smoke`) or `regression` (everything, the default), and another name fails the build.
 
 ## Capabilities and configuration
 
@@ -94,7 +98,7 @@ Copy the eleven asset files into those places, rename the package root `com.exam
 | `PLATFORM_VERSION` | iOS only: the simulator or device OS version |
 | `APPIUM_URL` | Optional; defaults to `http://127.0.0.1:4723`; a grid or cloud hub URL |
 | `E2E_USER`, `E2E_PASSWORD` | The test account the example flow signs in with |
-| `E2E_ORDER_NUMBER`, `E2E_ORDER_TITLE` | The seeded data the example test asserts |
+| `API_URL`, `E2E_API_TOKEN` | The API the example test creates its order through, and its token |
 | `DEVICE_FARM` | Set on a device cloud: skips the local screen recording |
 
 `.env.example`, committed, with no real values:
@@ -107,8 +111,8 @@ PLATFORM_VERSION=
 APPIUM_URL=http://127.0.0.1:4723
 E2E_USER=
 E2E_PASSWORD=
-E2E_ORDER_NUMBER=
-E2E_ORDER_TITLE=
+API_URL=
+E2E_API_TOKEN=
 ```
 
 Load a local copy with `set -a; source .env; set +a`; CI injects the same names from its secret store. Credentials and the app path never go into source or `build.gradle.kts`.
@@ -140,7 +144,7 @@ import org.testng.annotations.Test;
 
 public class SmokeTest extends BaseMobileTest {
 
-    @Test(groups = "smoke")
+    @Test(groups = {"login", "smoke"})
     public void Should_ShowLandingScreen_When_AppLaunches() {
         new LoginPage(driver).verifyPageLoaded();
     }
@@ -155,7 +159,7 @@ public class SmokeTest extends BaseMobileTest {
 mkdir <product>-mobile-tests && cd <product>-mobile-tests
 git init
 gradle wrapper --gradle-version 9.6
-./gradlew compileTestJava
+./gradlew compileTestJava checkstyleTest
 ```
 
 Then, with `appium` running and a device booted (`adb devices` or `xcrun simctl list devices booted` shows it):
@@ -163,10 +167,11 @@ Then, with `appium` running and a device booted (`adb devices` or `xcrun simctl 
 ```bash
 PLATFORM=android DEVICE_NAME=Pixel_7_API_34 APP_PATH=/abs/app.apk ./gradlew test --tests '*SmokeTest'
 PLATFORM=ios DEVICE_NAME="iPhone 15" PLATFORM_VERSION=17.4 APP_PATH=/abs/App.app ./gradlew test --tests '*SmokeTest'
+./gradlew test -Ptier=smoke
 ./gradlew allureReport
 ```
 
-The exit gate for the project: it compiles, `appium driver doctor` is clean for each driver in use, and the smoke runs green on one device. The reporting wiring beyond the base test (history, publishing) is `qa-reporting-java`'s.
+The exit gate for the project: it compiles, Checkstyle reports nothing, `appium driver doctor` is clean for each driver in use, and the smoke runs green on one device. The reporting wiring beyond the base test (history, publishing) is `qa-reporting-java`'s.
 
 ## Conventions (the shell only)
 
@@ -186,8 +191,9 @@ The exit gate for the project: it compiles, `appium driver doctor` is clean for 
 - [ ] Node 24 (22 supported), JDK 21, `ANDROID_HOME` and an emulator image present; Xcode and a simulator on macOS
 - [ ] `appium@3.8.0` installed; UiAutomator2 8.x and XCUITest 12.x listed by `appium driver list --installed`; `appium driver doctor` clean
 - [ ] `build.gradle.kts`, `settings.gradle.kts` and `testng.xml` from the assets; `parallel="classes"`
+- [ ] The Checkstyle config and lines in place, no AssertJ; `README.md` in the root with the project's own values
 - [ ] `support/`, `pages/`, `tests/` under `src/test/java`; package root renamed in code and in `testng.xml`
 - [ ] `AppiumDriverFactory` reads `PLATFORM`, `DEVICE_NAME`, `APP_PATH` (and `PLATFORM_VERSION` on iOS) from the environment — nothing hard-coded
 - [ ] `.env.example` committed, `.env` ignored; `.gitignore` takes `build/`, `allure-results/` and `evidence/`
 - [ ] `SmokeTest` launches the app and verifies the landing screen
-- [ ] `./gradlew compileTestJava` clean; the smoke green on a booted device.
+- [ ] `./gradlew compileTestJava checkstyleTest` clean; the smoke green on a booted device.

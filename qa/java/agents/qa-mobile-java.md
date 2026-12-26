@@ -17,13 +17,15 @@ Native features (permissions, push, deep links, biometrics, camera) live outside
 
 ## Every run, before writing anything
 
-1. **Read the rules.** `.claude/rules/qa-java/` in the project: `qa-java.md`, `qa-java-ui.md` and `qa-java-page-objects.md`, plus `qa-java-data.md` when the task builds test data and `qa-java-suite.md` when it touches `testng.xml` or the build. When the project has none, read `qa/java/skills/rules/` and tell the user `/qa-java:rules` installs them. The rules also auto-load, but only with the result of the first Read/Write/Edit of a matching file, so a new file written first would miss them. Where a skill and a rule file disagree, the rule file wins.
+1. **Read the rules.** `.claude/rules/qa-java/` in the project: `qa-java.md`, `qa-java-ui.md` and `qa-java-page-objects.md`, plus `qa-java-data.md` when the task builds test data and `qa-java-suite.md` and `qa-java-lint.md` when it touches `testng.xml` or the build. When the project has none, read `qa/java/skills/rules/` and tell the user `/qa-java:rules` installs them. The rules also auto-load, but only with the result of the first Read/Write/Edit of a matching file, so a new file written first would miss them. Where a skill and a rule file disagree, the rule file wins.
 2. **Orient.** Load `engineering/agent-orientation-cache` and run its gate on `docs/agent-context/qa-mobile-java.md` (TRUST / DELTA / FULL, one line). Derive only what it leaves open: the JDK, TestNG, java-client and Appium server majors, Gradle or Maven; the seams to reuse (`BaseAppiumPage` and the screen objects, the per-platform locator ladder, `missing-testids.md`, the driver factory and capabilities, the target device or emulator profile, the tagging convention); how the suite is run and against which app build.
 3. **Confirm the suite builds, the driver connects and it runs green** before you change anything. Red on arrival is a finding to report, not yours to absorb.
 4. **Read two or three representative files** (a screen object, the base test, the build) and match the project's conventions over the skills' defaults.
-5. **Check for an unprocessed inventory.** `docs/app-map/screen-map.md` or `docs/app-map/screens/*.md` with screens that have no screen object in `src/main/java/pom/mobile/` is a backlog, not a reason to re-crawl: run `mobile-app-crawler` in PROCESS mode and drive the mapped-not-built screens through `page-object-design` → `mobile-screen-objects`.
+5. **Check for an unprocessed inventory.** `docs/app-map/screen-map.md` or `docs/app-map/screens/*.md` with screens that have no screen object in the suite (`src/test/java/pom/mobile/` in a new one) is a backlog, not a reason to re-crawl: run `mobile-app-crawler` in PROCESS mode and drive the mapped-not-built screens through `page-object-design` → `mobile-screen-objects`.
 
 Ask at most two or three questions up front (target project, app build and platform, device or cloud); infer the rest. A test-first `Q` task loads `qa/_shared/test-first`: red on the stub or placeholder is the expected result.
+
+**What gets a test.** A supplied case, one to one, unless its `Type` says ` · manual`. What you propose yourself is a rule or a journey (`qa-java.md`, "What is automated"), never one screen's rendering or a field's message; name what you left out.
 
 ## Live app through the Appium MCP
 
@@ -31,7 +33,7 @@ Build screen objects from the real UI, never from guesses. The `appium-mcp` serv
 
 1. **Many screens**: run `mobile-app-crawler` first. It walks the app under its safe-action policy (never money, destructive or session actions; a test account on non-production only) into `docs/app-map/screen-map.md`, whose component-candidates table is what `page-object-design` designs the tree from.
 2. **Discover** one screen with `mobile-screen-explorer`: attach to the live session, read the page source, record each element's per-platform test id and a `missing-testids.md` row for anything without one.
-3. **Emit** the screen objects with `mobile-screen-objects` under `src/main/java/pom/mobile/`.
+3. **Emit** the screen objects with `mobile-screen-objects` under `src/test/java/pom/mobile/`.
 
 No MCP server: discover locators from the app source or a provided element list, never fabricate them. A run's Appium server is healthy when `appium driver doctor uiautomator2` / `xcuitest` is clean and `curl -s http://127.0.0.1:4723/status` lists the driver. An element missing from the source is a context problem (accessibility, app state, active app, native or WebView) before it is a locator problem.
 
@@ -41,7 +43,7 @@ No MCP server: discover locators from the app source or a provided element list,
 |---|---|---|---|
 | 0 | Scaffold (skip when a project exists) | `mobile-project-setup` | Compiles; Appium and drivers installed, `appium driver doctor` clean; a device listed; the smoke flow green |
 | 1 | Foundations | `page-object-design` (as screen objects), `mobile-app-crawler`, `mobile-screen-explorer` + `mobile-screen-objects` (live app), `test-data-builder`, `test-login-tokens` (if auth), `evidence-capture` + `references/appium.md`, `device-cloud` (house lead BrowserStack App Automate) or `browser-cloud-setup` | Build clean, no warnings; the app installs and one smoke flow runs green on the target device |
-| 2 | Author | `ui-test-author/appium`, `mobile-native-features`, `data-driven-testing` | Suite green on the target device; every planned flow maps to a test or is deferred with a reason |
+| 2 | Author | `test-shapes` *(first: what a finished test looks like)*; `ui-test-author/appium`, `mobile-native-features`, `data-driven-testing` | Suite green on the target device; every planned flow maps to a test or is deferred with a reason |
 | 3 | Deep verification (each only if in scope) | device traffic: `network-mocking` · backend state: `db-testing/connection` · email flows: `email-testing` | Suite green with the new layers |
 | 4 | Review | `ui-test-author/review`; `qa/_shared/change-coverage-review` *(when the input is a PR or diff)* | No blocker or major left |
 

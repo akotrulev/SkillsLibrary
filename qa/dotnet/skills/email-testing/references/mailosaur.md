@@ -41,8 +41,8 @@ Ask at most 2 questions; infer the rest from the test project and existing fixtu
 | Call | Purpose |
 |---|---|
 | `new MailosaurClient(apiKey)` | Construct the client (inject the key; never hardcode) |
-| `await client.Messages.GetAsync(serverId, criteria, searchParams)` | **Await** the first message matching `criteria` — blocks until arrival or `searchParams.Timeout` (ms, default 10 000), then throws. This is the wait. |
-| `await client.Messages.ListAsync(serverId, options)` | Page recent messages (rarely needed — prefer `GetAsync`) |
+| `await client.Messages.GetAsync(serverId, criteria, timeout, receivedAfter)` | **Await** the first message matching `criteria` — blocks until arrival or `timeout` (ms, default 10 000), then throws `MailosaurException`. This is the wait. |
+| `await client.Messages.ListAsync(serverId, page, itemsPerPage, receivedAfter)` | Page recent messages (rarely needed — prefer `GetAsync`) |
 | `await client.Messages.DeleteAllAsync(serverId)` | Empty the whole server inbox (use sparingly — see isolation rules) |
 | `await client.Files.GetAttachmentAsync(attachmentId)` | Download an attachment as `byte[]` |
 | `new SearchCriteria { SentTo, SentFrom, Subject, Body, Match }` | `Match` is `SearchMatchOperator.All` \| `.Any` |
@@ -79,12 +79,18 @@ public sealed record MailosaurOptions(string ApiKey, string ServerId, TimeSpan T
 
     /// <summary>Unique recipient per test → independent tests, no shared-inbox races.</summary>
     public string NewRecipient(string prefix = "qa") => $"{prefix}-{Guid.NewGuid():N}@{ServerId}.mailosaur.net";
+
+    /// <summary>Read lazily: only an SMS test needs a number, and only an SMS-enabled server has one.</summary>
+    public static string PhoneNumber() =>
+        Environment.GetEnvironmentVariable("MAILOSAUR_PHONE_NUMBER")
+            ?? throw new InvalidOperationException("Missing required env var MAILOSAUR_PHONE_NUMBER.");
 }
 ```
 
 ### Intent-revealing wrapper — `IntegrationTests/Email/Mailbox.cs`
 
-Tests never call `Messages.GetAsync` directly. They call `AwaitSignupEmailAsync`, `ExtractVerificationLink`, `ExtractOtp`. The SDK's blocking `GetAsync` is the only wait.
+Tests never call `Messages.GetAsync` directly. They call `AwaitSignupEmailAsync`, `ExtractLink`, `ExtractOtp`. The SDK's blocking `GetAsync` is the only wait. A phone number
+is shared by every SMS test, so `AwaitSmsAsync` asks for the time to search from; a unique email recipient needs none.
 
 ```csharp
 using Mailosaur;
@@ -108,24 +114,22 @@ public sealed class Mailbox
     /// <summary>Await an email by recipient (+ optional subject). Blocks until arrival or timeout.</summary>
     public Task<Message> AwaitEmailAsync(string sentTo, string? subject = null, TimeSpan? timeout = null)
     {
-        var criteria = new SearchCriteria { SentTo = sentTo, Subject = subject };
-        var searchParams = new MessageSearchParams { Timeout = (int)(timeout ?? _timeout).TotalMilliseconds };
-        return _client.Messages.GetAsync(_serverId, criteria, searchParams);
+        SearchCriteria criteria = new() { SentTo = sentTo, Subject = subject };
+        return _client.Messages.GetAsync(_serverId, criteria, Milliseconds(timeout));
     }
 
     public Task<Message> AwaitSignupEmailAsync(string sentTo) => AwaitEmailAsync(sentTo, "Welcome");
 
     /// <summary>Await an SMS to a Mailosaur phone number (SMS-enabled server). Same primitive.</summary>
-    public Task<Message> AwaitSmsAsync(string sentTo, TimeSpan? timeout = null)
-    {
-        var searchParams = new MessageSearchParams { Timeout = (int)(timeout ?? _timeout).TotalMilliseconds };
-        return _client.Messages.GetAsync(_serverId, new SearchCriteria { SentTo = sentTo }, searchParams);
-    }
+    public Task<Message> AwaitSmsAsync(string sentTo, DateTime receivedAfter, TimeSpan? timeout = null) =>
+        _client.Messages.GetAsync(_serverId, new SearchCriteria { SentTo = sentTo }, Milliseconds(timeout), receivedAfter);
 
     public Task<byte[]> DownloadAttachmentAsync(string attachmentId) => _client.Files.GetAttachmentAsync(attachmentId);
 
     /// <summary>Hard reset of the whole server inbox. Prefer unique recipients over this.</summary>
     public Task EmptyServerInboxAsync() => _client.Messages.DeleteAllAsync(_serverId);
+
+    private int Milliseconds(TimeSpan? timeout) => (int)(timeout ?? _timeout).TotalMilliseconds;
 }
 ```
 
@@ -154,7 +158,7 @@ public static class EmailExtractors
 
     public static Uri ExtractLink(Message message, string mustContain)
     {
-        MessageLink? link = message.Html?.Links?
+        Link? link = message.Html?.Links?
             .FirstOrDefault(l => l.Href?.Contains(mustContain, StringComparison.OrdinalIgnoreCase) == true);
         if (link?.Href is null)
         {
@@ -189,10 +193,11 @@ public abstract class MailosaurFixture
 
 ### Test — signup welcome
 
+A link that merely contains `token=` proves nothing: `ExtractLink` already looked for that. The test opens it.
+
 ```csharp
 [Test]
-[AllureFeature("Authentication")]
-public async Task Should_SendWelcomeEmailWithActivationLink_When_UserSignsUp()
+public async Task Should_SendAWorkingActivationLink_When_AUserSignsUp()
 {
     string email = Options.NewRecipient("signup");
 
@@ -206,7 +211,8 @@ public async Task Should_SendWelcomeEmailWithActivationLink_When_UserSignsUp()
     Message message = await Mail.AwaitSignupEmailAsync(email);
     Uri activation = EmailExtractors.ExtractLink(message, "/activate?token=");
 
-    Assert.That(activation.Query, Does.Contain("token="));
+    HttpResponseMessage activated = await _client.GetAsync(activation);
+    Assert.That(activated.StatusCode, Is.EqualTo(HttpStatusCode.OK), $"status of {activation}");
 }
 ```
 
@@ -214,10 +220,11 @@ public async Task Should_SendWelcomeEmailWithActivationLink_When_UserSignsUp()
 
 ```csharp
 [Test]
-public async Task Should_LogIn_When_ResetOtpEntered()
+public async Task Should_ResetThePassword_When_TheEmailedCodeIsEntered()
 {
     string email = Options.NewRecipient("reset");
-    await _client.PostAsJsonAsync("/auth/reset", new { Email = email });
+    HttpResponseMessage requested = await _client.PostAsJsonAsync("/auth/reset", new { Email = email });
+    requested.EnsureSuccessStatusCode();
 
     Message message = await Mail.AwaitEmailAsync(email, "Reset code");
     string otp = EmailExtractors.ExtractOtp(message);
@@ -229,44 +236,57 @@ public async Task Should_LogIn_When_ResetOtpEntered()
         NewPassword = "Brand-N3w!",
     });
 
-    Assert.That(verify.StatusCode, Is.EqualTo(System.Net.HttpStatusCode.OK));
+    Assert.That(verify.StatusCode, Is.EqualTo(HttpStatusCode.OK), "status of the reset with the emailed code");
 }
 ```
 
 ### Test — SMS one-time passcode
 
+Mailosaur provisions a dedicated test phone number on an SMS-enabled server.
+
 ```csharp
 [Test]
-public async Task Should_SendSmsCode_When_PhoneVerificationRequested()
+public async Task Should_VerifyThePhone_When_TheTextedCodeIsEntered()
 {
-    // Mailosaur provisions a dedicated test phone number on an SMS-enabled server.
-    string phoneNumber = Environment.GetEnvironmentVariable("MAILOSAUR_PHONE_NUMBER")!;
-    await _client.PostAsJsonAsync("/auth/phone/verify", new { PhoneNumber = phoneNumber });
+    string phoneNumber = MailosaurOptions.PhoneNumber();
+    DateTime since = DateTime.UtcNow;
+    HttpResponseMessage requested = await _client.PostAsJsonAsync("/auth/phone/verify", new { PhoneNumber = phoneNumber });
+    requested.EnsureSuccessStatusCode();
 
-    Message sms = await Mail.AwaitSmsAsync(phoneNumber);
+    Message sms = await Mail.AwaitSmsAsync(phoneNumber, receivedAfter: since);
+    string code = EmailExtractors.ExtractOtp(sms);
 
-    Assert.That(EmailExtractors.ExtractOtp(sms), Does.Match(@"^\d{6}$"));
+    HttpResponseMessage confirmed = await _client.PostAsJsonAsync("/auth/phone/confirm", new
+    {
+        PhoneNumber = phoneNumber,
+        Code = code,
+    });
+
+    Assert.That(confirmed.StatusCode, Is.EqualTo(HttpStatusCode.OK), "status of the confirmation with the texted code");
 }
 ```
 
 ### Test — attachment
 
+A PDF starts with the bytes `%PDF`; the file name and the content type alone can lie.
+
 ```csharp
 [Test]
-public async Task Should_AttachPdfInvoice_When_InvoiceEmailed()
+public async Task Should_AttachTheInvoiceAsPdf_When_ItIsEmailed()
 {
     string email = Options.NewRecipient("billing");
-    await _client.PostAsJsonAsync($"/invoices/{invoiceId}/email", new { To = email });
+    HttpResponseMessage requested = await _client.PostAsJsonAsync($"/invoices/{invoiceId}/email", new { To = email });
+    requested.EnsureSuccessStatusCode();
 
     Message message = await Mail.AwaitEmailAsync(email, "Invoice");
-    Mailosaur.Models.Attachment pdf = message.Attachments.Single(a => a.ContentType == "application/pdf");
+    Attachment pdf = message.Attachments.Single(a => a.ContentType == "application/pdf");
 
-    byte[] bytes = await Mail.DownloadAttachmentAsync(pdf.Id);
-
+    byte[] content = await Mail.DownloadAttachmentAsync(pdf.Id);
+    byte[] signature = content[..4];
     Assert.Multiple(() =>
     {
-        Assert.That(pdf.FileName, Does.StartWith("invoice-"));
-        Assert.That(bytes[..4], Is.EqualTo(new byte[] { 0x25, 0x50, 0x44, 0x46 })); // %PDF magic
+        Assert.That(pdf.FileName, Does.StartWith("invoice-"), "attachment name");
+        Assert.That(signature, Is.EqualTo("%PDF"u8.ToArray()), "first bytes of the attachment");
     });
 }
 ```
@@ -279,8 +299,8 @@ public async Task Should_AttachPdfInvoice_When_InvoiceEmailed()
 - Search by `SentTo` (+ `Subject`), never "the latest message in the server".
 
 ### Waiting
-- **The wait is `Messages.GetAsync(..., MessageSearchParams { Timeout })`** — it blocks until a match arrives, then throws on timeout. Never `Thread.Sleep` / `Task.Delay` around it.
-- Set `Timeout` to a real SLA (default 20s here). Bump per call with a comment, not globally.
+- **The wait is `Messages.GetAsync(serverId, criteria, timeout)`** — it blocks until a match arrives, then throws on timeout. Never `Thread.Sleep` / `Task.Delay` around it.
+- Set `timeout` to a real SLA (default 20s here). Bump per call, not globally.
 - Async all the way: every call is awaited; no `.Result` / `.GetAwaiter().GetResult()`.
 
 ### Body assertions

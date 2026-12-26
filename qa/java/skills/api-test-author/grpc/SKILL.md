@@ -36,21 +36,23 @@ the gRPC status**, never an HTTP status code.
 >    buffer, then asserts the sequence** — a *bounded condition-wait* (the server's `onCompleted` + a deadline),
 >    **never a `Thread.sleep`** → it reuses `qa-java:realtime-stream-testing`'s drain-then-assert discipline. A
 >    **client-streaming** call sends a stream of requests → one response. **Bidi-streaming** interleaves both (the
->    async stub + a bounded latch).
+>    async stub, bounded by the call's deadline).
+
+What gets a test is the rule file `qa-java.md`'s; what a finished test looks like is [`test-shapes`](../../test-shapes/SKILL.md).
 
 ## Decision matrix — RPC type / scenario → test shape
 
 | RPC / scenario | What you're proving | Test shape |
 |----------------|---------------------|------------|
-| **Unary** (req→resp) | The right message comes back | `stub.getUser(req)` via the wrapper → `result.isOk()` → assert message fields |
-| **Unary — not found / invalid** | A failure surfaces with the right code | wrapper catches `StatusRuntimeException` → `result.getStatus().getCode() == NOT_FOUND` / `INVALID_ARGUMENT` |
-| **Unary — rich error** | The structured "why" is correct | assert `Status.Code` **and** the `google.rpc.Status` / `ErrorInfo` from the trailers (reason, domain, field violations) |
+| **Unary** (req→resp) | The right message comes back | `stub.getUser(req)` via the wrapper → `result.read()` → assert message fields |
+| **Unary — gone or not yours** | A deleted or another caller's record stays hidden | wrapper catches `StatusRuntimeException` → `result.code()` is `NOT_FOUND` / `PERMISSION_DENIED` |
+| **Unary — rich error** | The structured "why" is correct | assert `Status.Code` **and** the `ErrorInfo` of the `google.rpc.Status` (reason, domain) |
 | **Unary — write** | The change happened and persisted | call the mutating RPC → assert the payload → **round-trip a read RPC** → assert the new state |
 | **Server-streaming** (req→stream) | The right sequence of messages arrives | drain the `Iterator<T>` into a `List` (bounded by `onCompleted` + a deadline) → assert size + order + values |
-| **Client-streaming** (stream→resp) | The aggregate response is right | async stub: send N requests via `requestObserver` → `onCompleted()` → await one response on a bounded latch |
-| **Bidi-streaming** (stream↔stream) | Interleaved exchange works | async stub: send + collect on a bounded latch; assert the received sequence → also `qa-java:realtime-stream-testing` |
-| **Deadline** | A slow call fails deterministically | `stub.withDeadlineAfter(d).slowRpc(req)` → `result.getStatus().getCode() == DEADLINE_EXCEEDED` |
-| **Auth** | A call without credentials is rejected | stub **without** the bearer metadata → `UNAUTHENTICATED`; with it → `OK` |
+| **Client-streaming** (stream→resp) | The aggregate response is right | async stub: send N requests via `requestObserver` → `onCompleted()` → the one response, as a `CompletableFuture` |
+| **Bidi-streaming** (stream↔stream) | Interleaved exchange works | async stub: send + collect until the server completes; assert the received sequence → also `qa-java:realtime-stream-testing` |
+| **Deadline** | The service gives up on a slow dependency | stage the delay → `DEADLINE_EXCEEDED` + the service's own `ErrorInfo` reason |
+| **Auth** | No RPC answers a caller without credentials | one test over every RPC of the service, without the bearer → `UNAUTHENTICATED` |
 
 ## Stack
 
@@ -59,29 +61,27 @@ the gRPC status**, never an HTTP status code.
 - **TestNG** (`org.testng:testng`) — the global default Java runner
 - **`com.google.protobuf` Gradle plugin** (`protobuf-gradle-plugin`) — codegen the messages + stubs from `.proto`
 - **`proto-google-common-protos`** + `io.grpc:grpc-protobuf` for `google.rpc.Status` rich-error details
-- **AssertJ** (`assertThat(...)`) for fluent assertions; **Allure TestNG** for reporting
-- Layout: `src/main/proto/` (the `.proto` contract), `src/main/java/action/` (stub wrappers), `src/test/java/<service>/`
+- TestNG's `Assert` and `SoftAssert`, the message naming the subject; **Allure TestNG** for reporting
+- Layout: `src/test/proto/` (the `.proto` contract); packages `actions` (stub wrappers) and `tests` under `src/test/java/com/example/apitests/`
 
 ```kotlin
 // build.gradle.kts (excerpt)
 plugins {
     java
-    id("com.google.protobuf") version "0.9.5"
+    id("com.google.protobuf") version "0.10.1"
 }
 dependencies {
-    implementation("io.grpc:grpc-netty-shaded:1.81.0")
-    implementation("io.grpc:grpc-protobuf:1.81.0")
-    implementation("io.grpc:grpc-stub:1.81.0")
-    implementation("com.google.protobuf:protobuf-java:3.25.8")
-    implementation("com.google.api.grpc:proto-google-common-protos:2.43.0") // google.rpc.Status, ErrorInfo
-    compileOnly("org.apache.tomcat:annotations-api:6.0.53")                  // @Generated for javax.annotation
-    testImplementation("org.testng:testng:7.10.2")
-    testImplementation("org.assertj:assertj-core:3.26.3")
+    testImplementation("io.grpc:grpc-netty-shaded:1.86.0")
+    testImplementation("io.grpc:grpc-protobuf:1.86.0")
+    testImplementation("io.grpc:grpc-stub:1.86.0")
+    testImplementation("com.google.protobuf:protobuf-java:4.37.1")
+    testImplementation("com.google.api.grpc:proto-google-common-protos:2.85.0")
+    testImplementation("org.testng:testng:7.12.0")
 }
 protobuf {
-    protoc { artifact = "com.google.protobuf:protoc:3.25.8" }
-    plugins { create("grpc") { artifact = "io.grpc:protoc-gen-grpc-java:1.81.0" } }
-    generateProtoTasks { all().forEach { it.plugins { create("grpc") } } }
+    protoc { artifact = "com.google.protobuf:protoc:4.37.1" }
+    plugins { create("grpc") { artifact = "io.grpc:protoc-gen-grpc-java:1.86.0" } }
+    generateProtoTasks { all().configureEach { plugins { create("grpc") } } }
 }
 ```
 
@@ -95,162 +95,160 @@ protobuf {
 
 ## Deep-dive reference
 
-These sections live in `references/details.md` — **read it when the task touches them**: **The contract + two layers**; **Client- and bidi-streaming — async stub + a bounded latch** (an RPC that sends a stream).
+These sections live in `references/details.md` — **read it when the task touches them**: **The contract + two layers**; **Client- and bidi-streaming** (an RPC that sends a stream).
 
 ## Rich error details — assert `ErrorInfo`, not just the code (idea #2)
 
 `Status.Code` is the gate, but a well-built server attaches a **`google.rpc.Status`** with typed details
-(`ErrorInfo`, `BadRequest`, `QuotaFailure`, …) in the **trailing metadata** — the structured "why". Read it from
-the trailers with `StatusProto`. This is the gRPC analogue of asserting the GraphQL `extensions.code` + `path`.
+(`ErrorInfo`, `BadRequest`, `QuotaFailure`, …) in the **trailing metadata** — the structured "why". `readErrorInfo()` of
+the call result reads it with `StatusProto`. This is the gRPC analogue of asserting the GraphQL `extensions.code` + `path`.
 
 ```java
-import com.google.rpc.ErrorInfo;
-import com.google.rpc.Status;            // the google.rpc.Status proto (NOT io.grpc.Status)
-import io.grpc.protobuf.StatusProto;
-
 @Test
-public void createUserWhenDuplicateEmailReturnsErrorInfoReason() {
-    UserGrpcAction action = UserGrpcAction.authenticated(channel);
+public void Should_RefuseTheAccount_When_TheEmailIsTaken() {
+    CreateUserRequest request = new UserBuilder().inTeam(team).build();
+    userAction.createUser(request).read();
 
-    GrpcCallResult<com.example.user.v1.User> result = action.createUser(
-        "george.bluth@example.com", "George", "Bluth");           // already exists
+    GrpcCallResult<User> refusal = userAction.createUser(request);
 
-    assertThat(result.code()).isEqualTo(io.grpc.Status.Code.ALREADY_EXISTS);
-
-    Status richStatus = StatusProto.fromStatusAndTrailers(result.status(), result.trailers());
-    ErrorInfo info = richStatus.getDetails(0).unpack(ErrorInfo.class);
-    assertThat(info.getReason()).isEqualTo("EMAIL_TAKEN");
-    assertThat(info.getDomain()).isEqualTo("user.example.com");
+    ErrorInfo error = refusal.readErrorInfo();
+    SoftAssert softly = new SoftAssert();
+    softly.assertEquals(refusal.code(), Status.Code.ALREADY_EXISTS, "status of the refusal");
+    softly.assertEquals(error.getReason(), "EMAIL_TAKEN", "reason of the refusal");
+    softly.assertEquals(error.getDomain(), "user.example.com", "service that gave the reason");
+    softly.assertAll();
 }
 ```
 
 ## Unary write — assert the payload, then round-trip the read (idea #4)
 
-A mutating RPC returns a payload, but the payload alone doesn't prove the write **persisted**. Assert the returned
-message, then read it back with the read RPC. Clean up created data in `@AfterMethod` (guarded so a cleanup
-failure can't mask a test failure).
+A mutating RPC returns a payload, but the payload alone doesn't prove the write **persisted**. Read the state back with the read RPC.
 
 ```java
 @Test
-public void createUserWhenValidPersistsAndIsReadable() {
-    UserGrpcAction action = UserGrpcAction.authenticated(channel);
+public void Should_HideTheUser_When_ItIsDeleted() {
+    User user = userAction.createUser(new UserBuilder().inTeam(team).build()).read();
 
-    GrpcCallResult<User> created = action.createUser("neo@example.com", "Thomas", "Anderson");
-    assertThat(created.isOk()).isTrue();
-    assertThat(created.value().getEmail()).isEqualTo("neo@example.com");
+    userAction.deleteUser(user.getId()).read();
 
-    GrpcCallResult<User> fetched = action.getUser(created.value().getId());
-    assertThat(fetched.value().getEmail()).isEqualTo("neo@example.com");
+    GrpcCallResult<User> readBack = userAction.getUser(user.getId());
+    Assert.assertEquals(readBack.code(), Status.Code.NOT_FOUND, "status of the deleted user");
 }
 ```
+
+What a test creates sits in a team of its own, and `cleanup` deletes the team after the test. Nothing there catches: a cleanup that fails, fails loudly.
 
 ## Server-streaming — drain the stream, then assert (idea #4, bounded-wait not sleep)
 
 A server-streaming RPC pushes a *sequence* of messages and then completes. The blocking stub hands back an
 `Iterator<T>`; **draining it blocks until the server calls `onCompleted`** (or the deadline trips) — a *bounded
-condition-wait*, **never a `Thread.sleep`**. Drain into a buffer, then assert size + order + values. This is the
+condition-wait*, **never a `Thread.sleep`**. The action drains it and returns the values the test compares. This is the
 same drain-then-assert discipline as `qa-java:realtime-stream-testing`.
 
 ```java
-import java.util.ArrayList;
-import java.util.Iterator;
-import java.util.List;
-import java.util.concurrent.TimeUnit;
-
-@Test
-public void listUsersStreamsAllUsersInOrder() {
-    UserGrpcAction action = UserGrpcAction.authenticated(channel);
-
-    Iterator<User> stream = action.listUsers(/* pageSize */ 50);
-
-    List<User> received = new ArrayList<>();
-    stream.forEachRemaining(received::add);   // drains until server completes — bounded, no sleep
-
-    assertThat(received).hasSize(12);
-    assertThat(received).extracting(User::getId).containsExactly(
-        "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12");
+public List<String> listEmails(String team) {
+    ListUsersRequest request = ListUsersRequest.newBuilder().setTeam(team).build();
+    List<String> emails = new ArrayList<>();
+    withBudget(blocking).listUsers(request).forEachRemaining(user -> emails.add(user.getEmail()));
+    return emails;
 }
 ```
 
-> The bound is the server's `onCompleted` plus the channel/stub **deadline** — not a timer you guessed. If a
-> server-streaming RPC can run unbounded, attach `stub.withDeadlineAfter(...)` so a hung stream fails as
-> `DEADLINE_EXCEEDED` instead of hanging the suite.
+```java
+@Test
+public void Should_StreamTheTeamsUsersOnly_When_ATeamIsListed() {
+    User ana = userAction.createUser(new UserBuilder().inTeam(team).build()).read();
+    User boris = userAction.createUser(new UserBuilder().inTeam(team).build()).read();
 
-## Deadlines — the sanctioned bounded-wait, asserted as `DEADLINE_EXCEEDED`
+    List<String> emails = userAction.listEmails(team);
+
+    Assert.assertEqualsNoOrder(emails, List.of(ana.getEmail(), boris.getEmail()), "users streamed for " + team);
+}
+```
+
+> The bound is the server's `onCompleted` plus the **deadline** that `withBudget` sets — not a timer you guessed. A stream
+> that never completes ends as `DEADLINE_EXCEEDED` instead of hanging the suite.
+
+## Deadlines — the sanctioned bounded-wait
 
 A **deadline** is gRPC's first-class timeout, and the *only* sanctioned way to bound a slow call — there is no
-`Thread.sleep` anywhere in these tests. Set it per call on the stub; a call that overruns fails deterministically
-as `DEADLINE_EXCEEDED`.
+`Thread.sleep` anywhere in these tests. `withBudget` puts one on every call.
+
+A test that sets a short deadline and asserts `DEADLINE_EXCEEDED` proves the gRPC library, since the client gives up by itself. The rule worth a
+test is the service's own: how long it waits for what it depends on. The delay is staged in the stub of the dependency
+(`qa-java:failure-injection-testing`), and the `ErrorInfo` tells the service's answer from the client's own timeout, which has none:
 
 ```java
+@AfterMethod(alwaysRun = true)
+public void resetTheDirectory() {
+    directoryStub.reset();
+}
+
 @Test
-public void slowCallExceedingDeadlineReturnsDeadlineExceeded() {
-    UserGrpcAction action = UserGrpcAction.authenticated(channel);
+public void Should_GiveUpOnTheAccount_When_TheDirectoryIsSlow() {
+    directoryStub.delayAnswers(Duration.ofSeconds(30));
 
-    GrpcCallResult<User> result = action.getUserWithDeadline("slow-1", /* millis */ 100);
+    GrpcCallResult<User> result = userAction.createUser(new UserBuilder().inTeam(team).build());
 
-    assertThat(result.code()).isEqualTo(io.grpc.Status.Code.DEADLINE_EXCEEDED);
+    Assert.assertEquals(result.readErrorInfo().getReason(), "DIRECTORY_TIMEOUT", "reason given by the service");
+    Assert.assertEquals(result.code(), Status.Code.DEADLINE_EXCEEDED, "status of the abandoned call");
 }
 ```
-```java
-// in UserGrpcAction:
-public GrpcCallResult<User> getUserWithDeadline(String id, long millis) {
-    return call(() -> blocking
-        .withDeadlineAfter(millis, java.util.concurrent.TimeUnit.MILLISECONDS)
-        .getUser(GetUserRequest.newBuilder().setId(id).build()));
-}
-```
+
+The stub is reset in a hook of its own and not through `cleanup`, which keeps what a failed test registered: the delay would then stay for the next test.
 
 ## Standing the service up — Testcontainers + the channel lifecycle
 
 The channel points at the service under test, stood up via Testcontainers. The `BaseGrpcTest`
-opens one `ManagedChannel` for the suite and shuts it down after — no per-test channel churn.
+opens one `ManagedChannel` for the class and shuts it down after — no per-test channel churn.
 
 ```java
-package base;
+package com.example.apitests.support;
 
 import io.grpc.ManagedChannel;
 import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder;
 import org.testng.annotations.AfterClass;
 import org.testng.annotations.BeforeClass;
-import config.Env;
+
 import java.util.concurrent.TimeUnit;
 
-public abstract class BaseGrpcTest {
+public abstract class BaseGrpcTest extends BaseApiTest {
     protected ManagedChannel channel;
 
-    @BeforeClass
+    @BeforeClass(alwaysRun = true)
     public void openChannel() {
-        channel = NettyChannelBuilder.forTarget(Env.required("GRPC_TARGET"))
-            .usePlaintext()
-            .build();
+        channel = NettyChannelBuilder.forTarget(Env.grpcTarget()).usePlaintext().build();
     }
 
     @AfterClass(alwaysRun = true)
     public void closeChannel() throws InterruptedException {
-        if (channel != null) channel.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
+        channel.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
     }
 }
 ```
 
+`BaseApiTest`, its `cleanup` and `Env` are those of [`test-shapes`](../../test-shapes/SKILL.md); `Env` gains `grpcTarget()`, `grpcToken()` and
+`otherCompanyGrpcToken()`. `usePlaintext()` is for a local service only.
+
 ## Anti-patterns
 
 - **Looking for an HTTP status code.** gRPC has none in the application sense — the outcome is the gRPC
-  `Status.Code`. *Fix:* assert `result.code()` / `result.isOk()`, never a 200/404.
+  `Status.Code`. *Fix:* assert `result.code()`, never a 200/404.
 - **Calling the blocking stub directly and letting `StatusRuntimeException` fly.** The failure path becomes
   `assertThrows` plumbing and looks nothing like the success path. *Fix:* the wrapper catches it and returns a
-  `GrpcCallResult<T>` the test asserts on uniformly; the action holds no deserialization and no assertion.
+  `GrpcCallResult<T>` the test asserts on uniformly.
 - **Asserting only the `Status.Code` on a rich error.** "An `ALREADY_EXISTS` happened" is not the contract. *Fix:*
-  unpack the `google.rpc.Status` / `ErrorInfo` from the trailers and assert `reason` / `domain` / field violations.
+  read the `ErrorInfo` with `readErrorInfo()` and assert its reason and domain.
 - **`Thread.sleep` to wait for a stream.** Banned by CLAUDE.md and unnecessary. *Fix:* drain the `Iterator` (it
-  blocks until `onCompleted`) or await a `CountDownLatch` with a **bounded** `await(timeout)`; bound unbounded
-  streams with `withDeadlineAfter`.
-- **An unbounded `latch.await()` with no timeout.** A hung server hangs the whole suite. *Fix:* always
-  `await(timeout, unit)` and assert it returned `true`.
+  blocks until `onCompleted`), or complete a `CompletableFuture` from the observer.
+- **A call without a deadline.** A hung server hangs the whole suite, and a future or latch waits with it. *Fix:* every call goes
+  through `withBudget`.
+- **A deadline set once, on the stub in the constructor.** `withDeadlineAfter` counts from that moment, so every call after the first ten seconds
+  fails. *Fix:* set it per call, as `withBudget` does.
 - **Hand-parsing the response bytes / using a dynamic `Struct`.** *Fix:* assert on the typed generated message;
   the `.proto` is the contract. Model/generate messages via `qa-java:api-models`.
 - **Trusting a write RPC's echoed payload as proof of persistence.** *Fix:* round-trip a read RPC and assert state.
-- **Re-using one channel per test method (or never shutting it down).** *Fix:* one `ManagedChannel` per suite in
+- **Re-using one channel per test method (or never shutting it down).** *Fix:* one `ManagedChannel` per class in
   `@BeforeClass`, `shutdownNow().awaitTermination(...)` in `@AfterClass(alwaysRun = true)`.
 - **Hardcoding the target / committing the token.** *Fix:* `Env`, read lazily, never logged;
   bearer via `qa-java:test-login-tokens`. Reaching for this skill for **load** → `qa-java:load-testing`; for

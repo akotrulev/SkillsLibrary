@@ -19,7 +19,7 @@
 
 Ported from the **canonical** `.NET` stack of the `qa/java/skills/messaging-testing/` node (.NET led this node by the
 user's choice; this file re-expresses the same model in Java idioms — `software.amazon.awssdk:sqs`/`sns`,
-TestNG + AssertJ, Awaitility, Testcontainers). This is the **second `messaging-testing` sibling** (`service-bus`
+TestNG, Awaitility, Testcontainers). This is the **second `messaging-testing` sibling** (`service-bus`
 service-bus → **SQS** → Kafka → RabbitMQ); it keeps the **same two assertion patterns and the same
 eventual-consistency condition-wait discipline** as `service-bus` — only the broker SDK and its settlement semantics
 change. Translate-the-concepts, not redesign — the Java AWS SDK v2 mirrors the same send / receive / delete
@@ -43,18 +43,22 @@ Messaging tests assert one of two things about an **async** flow:
 
 ## Stack
 
-- Java 21 + TestNG + AssertJ (`org.testng:testng`, `org.assertj:assertj-core`) + Awaitility
-  (`org.awaitility:awaitility`)
+- Java 21 + TestNG (`org.testng:testng`, its own `Assert` and `SoftAssert`) + Awaitility
+  (`org.awaitility:awaitility`) + Jackson (`com.fasterxml.jackson.core:jackson-databind`)
 - `software.amazon.awssdk:sqs` (`SqsClient` — send / receive / delete / queue attributes) and
   `software.amazon.awssdk:sns` (`SnsClient`) for SNS→SQS fan-out
-- `org.testcontainers:localstack` (`LocalStackContainer`) — boots **LocalStack** (the local AWS emulator) and
-  surfaces an endpoint URI / region / credentials the SDK clients point at
+- `org.testcontainers:testcontainers-localstack` (`org.testcontainers.localstack.LocalStackContainer`) — boots
+  **LocalStack** (the local AWS emulator) and surfaces an endpoint URI / region / credentials the SDK clients point at. On
+  Testcontainers 1.x the artifact is `org.testcontainers:localstack`, the class is in
+  `org.testcontainers.containers.localstack`, and `withServices` takes its `Service` constants
 - The SUT's typed publisher/consumer is **constructor-injected** with the `SqsClient` (or the resolved queue
   URL) — never a static client or an endpoint read inside an `@Test`
 
 ```
 src/test/java/.../messaging/
-├── SqsTestBase.java        ← boots LocalStack, creates the queues (+DLQ via redrive), exposes the SQS client + URLs
+├── SqsTestBase.java        ← boots LocalStack, creates the queues (+DLQ via redrive), exposes the clients, URLs, seeder and probe
+├── SqsSeeder.java          ← sends the input message of a consumer test
+├── SqsProbe.java           ← test-side reader: bounded long-poll that deletes what it reads, typed messages
 └── OrderPublishingTest.java
 ```
 
@@ -89,65 +93,87 @@ There is no in-memory SQS. For deterministic local + CI tests, run **LocalStack*
 which emulates SQS + SNS on a single endpoint. Point every SDK client at that endpoint via `endpointOverride`;
 the container surfaces the region and (placeholder) credentials, and the account id is `000000000000`. The
 cleanest path in Java is Testcontainers' **`LocalStackContainer`** — it boots the container, owns the
-readiness wait, and surfaces the endpoint. Reuse the standard Testcontainers fixture discipline (boot
-once per class; **never `Thread.sleep` for readiness** — the container owns the wait strategy). **Create the
-queues in `@BeforeClass`** (there is no `Config.json` equivalent — you declare them through the SDK).
+readiness wait, and surfaces the endpoint. Reuse the standard Testcontainers fixture discipline: boot once per class, pin
+the image tag (never `latest`), and **never `Thread.sleep` for readiness**.
+
+**Create the queues in `@BeforeClass`** (there is no `Config.json` equivalent — you declare them through the SDK): the DLQ
+first, then the source queue wired to it by a redrive policy. `VISIBILITY_TIMEOUT` is one second in place of the default
+30, so a redelivery is fast in tests.
 
 ```java
-import org.testcontainers.containers.localstack.LocalStackContainer;
-import org.testcontainers.containers.localstack.LocalStackContainer.Service;
+import org.testcontainers.localstack.LocalStackContainer;
 import org.testcontainers.utility.DockerImageName;
-import org.testng.annotations.*;
-import software.amazon.awssdk.auth.credentials.*;
+import org.testng.annotations.AfterClass;
+import org.testng.annotations.BeforeClass;
+import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
+import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.sns.SnsClient;
 import software.amazon.awssdk.services.sqs.SqsClient;
-import software.amazon.awssdk.services.sqs.model.*;
+import software.amazon.awssdk.services.sqs.model.QueueAttributeName;
 
 import java.util.Map;
 
 public abstract class SqsTestBase {
-
-    // Pin the image tag, never `latest`. The container declares its own readiness wait strategy.
     private final LocalStackContainer localstack =
             new LocalStackContainer(DockerImageName.parse("localstack/localstack:3.5"))
-                    .withServices(Service.SQS, Service.SNS);
+                    .withServices("sqs", "sns");
 
     protected SqsClient sqs;
-    protected SqsProbe queueProbe;
+    protected SnsClient sns;
+    protected SqsSeeder seeder;
+    protected SqsProbe probe;
     protected String ordersUrl;
     protected String ordersDlqUrl;
+    protected String shipmentsUrl;
 
     @BeforeClass(alwaysRun = true)
     public void startBroker() {
         localstack.start();
-
+        StaticCredentialsProvider credentials = StaticCredentialsProvider.create(
+                AwsBasicCredentials.create(localstack.getAccessKey(), localstack.getSecretKey()));
+        Region region = Region.of(localstack.getRegion());
         sqs = SqsClient.builder()
-                .endpointOverride(localstack.getEndpoint())
-                .region(Region.of(localstack.getRegion()))
-                .credentialsProvider(StaticCredentialsProvider.create(   // placeholder creds, never logged
-                        AwsBasicCredentials.create(localstack.getAccessKey(), localstack.getSecretKey())))
-                .build();
-        queueProbe = new SqsProbe(sqs);
+                .endpointOverride(localstack.getEndpoint()).region(region).credentialsProvider(credentials).build();
+        sns = SnsClient.builder()
+                .endpointOverride(localstack.getEndpoint()).region(region).credentialsProvider(credentials).build();
+        seeder = new SqsSeeder(sqs);
+        probe = new SqsProbe(sqs);
 
-        // Declare the queues: DLQ first, then the source queue wired to it by a redrive policy.
-        ordersDlqUrl = sqs.createQueue(b -> b.queueName("orders-dlq")).queueUrl();
-        String dlqArn = sqs.getQueueAttributes(b -> b.queueUrl(ordersDlqUrl)
-                .attributeNames(QueueAttributeName.QUEUE_ARN)).attributes().get(QueueAttributeName.QUEUE_ARN);
-
-        String redrive = "{\"deadLetterTargetArn\":\"" + dlqArn + "\",\"maxReceiveCount\":\"3\"}";
-        ordersUrl = sqs.createQueue(b -> b.queueName("orders").attributes(Map.of(
-                QueueAttributeName.VISIBILITY_TIMEOUT, "1",   // short, so redelivery is fast (default 30s)
-                QueueAttributeName.REDRIVE_POLICY, redrive))).queueUrl();
+        shipmentsUrl = createQueue("shipments", Map.of());
+        ordersDlqUrl = createQueue("orders-dlq", Map.of());
+        String redrivePolicy = "{\"deadLetterTargetArn\":\"" + arnOf(ordersDlqUrl) + "\",\"maxReceiveCount\":\"3\"}";
+        ordersUrl = createQueue("orders", Map.of(
+                QueueAttributeName.VISIBILITY_TIMEOUT, "1",
+                QueueAttributeName.REDRIVE_POLICY, redrivePolicy));
     }
 
     @AfterClass(alwaysRun = true)
     public void stopBroker() {
-        if (sqs != null) sqs.close();
+        if (sqs != null) {
+            sqs.close();
+        }
+        if (sns != null) {
+            sns.close();
+        }
         localstack.stop();
     }
 
-    // Independent tests: purge a queue so each starts from empty.
-    protected void purge(String queueUrl) { sqs.purgeQueue(b -> b.queueUrl(queueUrl)); }
+    protected String createQueue(String name, Map<QueueAttributeName, String> attributes) {
+        return sqs.createQueue(request -> request.queueName(name).attributes(attributes)).queueUrl();
+    }
+
+    protected String arnOf(String queueUrl) {
+        return sqs.getQueueAttributes(request -> request
+                        .queueUrl(queueUrl)
+                        .attributeNames(QueueAttributeName.QUEUE_ARN))
+                .attributes().get(QueueAttributeName.QUEUE_ARN);
+    }
+
+    protected void subscribeRaw(String topicArn, String queueArn) {
+        sns.subscribe(request -> request.topicArn(topicArn).protocol("sqs").endpoint(queueArn)
+                .attributes(Map.of("RawMessageDelivery", "true")));
+    }
 }
 ```
 
@@ -155,279 +181,337 @@ public abstract class SqsTestBase {
 > drop the `endpointOverride` and let the SDK resolve the real endpoint; read the region from env and the
 > credentials from the **default credential provider chain** (`DefaultCredentialsProvider`) — never hard-code
 > an access key, never log it (cross-link `qa-java:test-login-tokens` for the secrets-from-env discipline).
-> LocalStack is the default for CI determinism; a shared cloud queue makes tests order-dependent unless each
+> LocalStack is the default for CI determinism (an image published from 2026-03-23 on starts only with a
+> `LOCALSTACK_AUTH_TOKEN`, so a newer tag needs that secret in CI); a shared cloud queue makes tests order-dependent unless each
 > uses a uniquely named queue.
 
 ## Core pattern 1 — producer-assert (the SUT produced message X)
 
 The SUT sends; the test **receives with a bounded long-poll** and asserts the message body and attributes.
 `receiveMessage` with `waitTimeSeconds` long-polls — it *is* the condition-wait; an empty `messages()` list
-means "nothing arrived within the window" and fails the assertion deterministically. Delete what you read so
-it doesn't leak into the next test.
+means "nothing arrived within the window", a failed produce.
+
+The test-side reader wraps that call:
+
+- **It deletes what it reads**, which is the SQS ack, so nothing leaks into the next test.
+- **It returns typed messages.** Deserializing and attribute lookup live here, and a payload that does not fit names the
+  queue, the field and the body. A test never sees a `ReceiveMessageResponse`.
+- **`receive` fails by itself when nothing arrives**, naming the queue and the window. `count` returns what arrived, for
+  "exactly N" and "none".
 
 ```java
-import static org.assertj.core.api.Assertions.assertThat;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import software.amazon.awssdk.services.sqs.SqsClient;
+import software.amazon.awssdk.services.sqs.model.Message;
+import software.amazon.awssdk.services.sqs.model.MessageAttributeValue;
 
+import java.time.Duration;
+import java.util.List;
+
+public final class SqsProbe {
+    private static final int LARGEST_PAGE = 10;
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private final SqsClient sqs;
+
+    public SqsProbe(SqsClient sqs) {
+        this.sqs = sqs;
+    }
+
+    public <T> ReceivedMessage<T> receive(String queueUrl, Class<T> type, Duration timeout) {
+        Message message = takeOne(queueUrl, timeout);
+        delete(queueUrl, message);
+        return new ReceivedMessage<>(
+                deserialize(queueUrl, message.body(), type), attributeOf(message, "eventType"), attributeOf(message, "correlationId"));
+    }
+
+    public String receiveRaw(String queueUrl, Duration timeout) {
+        Message message = takeOne(queueUrl, timeout);
+        delete(queueUrl, message);
+        return message.body();
+    }
+
+    public void abandon(String queueUrl, Duration timeout) {
+        Message message = takeOne(queueUrl, timeout);
+        sqs.changeMessageVisibility(request -> request
+                .queueUrl(queueUrl).receiptHandle(message.receiptHandle()).visibilityTimeout(0));
+    }
+
+    public int count(String queueUrl, Duration quietFor) {
+        int total = 0;
+        List<Message> page = poll(queueUrl, LARGEST_PAGE, quietFor);
+        while (!page.isEmpty()) {
+            page.forEach(message -> delete(queueUrl, message));
+            total += page.size();
+            page = poll(queueUrl, LARGEST_PAGE, quietFor);
+        }
+        return total;
+    }
+
+    public void purge(String queueUrl) {
+        sqs.purgeQueue(request -> request.queueUrl(queueUrl));
+    }
+
+    private Message takeOne(String queueUrl, Duration timeout) {
+        return poll(queueUrl, 1, timeout).stream().findFirst().orElseThrow(() -> new AssertionError(
+                "No message reached '" + queueUrl + "' within " + timeout));
+    }
+
+    private List<Message> poll(String queueUrl, int max, Duration timeout) {
+        return sqs.receiveMessage(request -> request
+                .queueUrl(queueUrl)
+                .waitTimeSeconds((int) timeout.toSeconds())
+                .maxNumberOfMessages(max)
+                .messageAttributeNames("All")).messages();
+    }
+
+    private void delete(String queueUrl, Message message) {
+        sqs.deleteMessage(request -> request.queueUrl(queueUrl).receiptHandle(message.receiptHandle()));
+    }
+
+    private static String attributeOf(Message message, String name) {
+        MessageAttributeValue attribute = message.messageAttributes().get(name);
+        return attribute == null ? null : attribute.stringValue();
+    }
+
+    private static <T> T deserialize(String queueUrl, String body, Class<T> type) {
+        try {
+            return MAPPER.readValue(body, type);
+        } catch (JsonProcessingException e) {
+            throw new AssertionError("Message on '" + queueUrl + "' does not match " + type.getSimpleName() + ": "
+                    + e.getMessage() + "\nBody: " + body, e);
+        }
+    }
+}
+```
+
+```java
+public record ReceivedMessage<T>(T body, String eventType, String correlationId) {
+}
+```
+
+`OrderPublisher` is production code, constructor-injected with the SQS client and the queue URL, and the order comes from
+the builder of `qa-java:test-data-builder`:
+
+```java
 public class OrderPublishingTest extends SqsTestBase {
-
-    private OrderPublisher sut;     // production code, constructor-injected with the SQS client + URL
+    private OrderPublisher sut;
 
     @BeforeMethod(alwaysRun = true)
-    public void setUp() {
-        purge(ordersUrl);                          // independent tests — start from empty
-        sut = new OrderPublisher(sqs, ordersUrl);  // constructor injection — no static client
+    public void startFromEmpty() {
+        probe.purge(ordersUrl);
+        sut = new OrderPublisher(sqs, ordersUrl);
     }
 
     @Test
-    public void Should_send_OrderPlaced_When_an_order_is_submitted() {
-        Order order = Orders.pending().withTotal(1999).build();   // builder (qa/java/skills/test-data-builder)
-
-        sut.submit(order);                                        // SUT produces the message
-
-        // Bounded long-poll = the condition-wait. Never a fixed Thread.sleep before receiving.
-        ReceiveMessageResponse received = sqs.receiveMessage(b -> b.queueUrl(ordersUrl)
-                .waitTimeSeconds(10).maxNumberOfMessages(1).messageAttributeNames("All"));
-
-        assertThat(received.messages()).as("a message sent to 'orders' within the wait window").isNotEmpty();
-        OrderPlaced placed = Json.parse(received.messages().get(0).body(), OrderPlaced.class);
-        assertThat(placed.orderId()).isEqualTo(order.id());       // one logical assertion: the published fact
-
-        sqs.deleteMessage(b -> b.queueUrl(ordersUrl)              // ack/clean up
-                .receiptHandle(received.messages().get(0).receiptHandle()));
-    }
-
-    @Test
-    public void Should_stamp_event_type_attribute_When_publishing() {
-        Order order = Orders.pending().build();
+    public void Should_SendOrderPlaced_When_AnOrderIsSubmitted() {
+        Order order = Orders.pending().withTotal(1999).build();
 
         sut.submit(order);
 
-        ReceiveMessageResponse received = sqs.receiveMessage(b -> b.queueUrl(ordersUrl)
-                .waitTimeSeconds(10).maxNumberOfMessages(1).messageAttributeNames("All"));
-
-        assertThat(received.messages()).isNotEmpty();
-        Message message = received.messages().get(0);
-        assertThat(message.messageAttributes()).satisfies(attrs -> {   // one behaviour: the message envelope
-            assertThat(attrs.get("eventType").stringValue()).isEqualTo("OrderPlaced");
-            assertThat(attrs.get("correlationId").stringValue()).isEqualTo(order.id().toString());
-        });
-        sqs.deleteMessage(b -> b.queueUrl(ordersUrl).receiptHandle(message.receiptHandle()));
+        ReceivedMessage<OrderPlaced> placed = probe.receive(ordersUrl, OrderPlaced.class, Duration.ofSeconds(10));
+        SoftAssert softly = new SoftAssert();
+        softly.assertEquals(placed.eventType(), "OrderPlaced", "eventType attribute");
+        softly.assertEquals(placed.correlationId(), order.id().toString(), "correlationId attribute");
+        softly.assertEquals(placed.body().totalMinor(), 1999, "total of the placed order");
+        softly.assertAll();
     }
 }
 ```
 
 ## Core pattern 2 — consumer-assert (the SUT consumed → side-effect Y)
 
-Here the SUT is a **consumer**. The test **seeds a message**, lets the consumer run, and waits for the
-observable side-effect (a DB row, another message) — the side-effect is eventually consistent, so use
-**Awaitility** to poll a probe on a condition. This reuses `qa-java:db-connection`'s discipline.
+Here the SUT is a **consumer** that polls the queue, already running when the test starts. The test **seeds a message**
+and waits for the observable side-effect — eventually consistent, so use **Awaitility** to poll on a condition, never on a
+clock. The seeder sends the input:
 
 ```java
-import static org.awaitility.Awaitility.await;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import software.amazon.awssdk.services.sqs.SqsClient;
+import software.amazon.awssdk.services.sqs.model.MessageAttributeValue;
 
-@Test
-public void Should_write_a_shipment_row_When_an_OrderPaid_message_is_consumed() {
-    UUID orderId = UUID.randomUUID();
+import java.util.Map;
 
-    // 1. Seed the input message onto the queue the consumer polls.
-    sqs.sendMessage(b -> b.queueUrl(ordersUrl)
-            .messageBody(Json.write(new OrderPaid(orderId)))
-            .messageAttributes(Map.of("eventType", MessageAttributeValue.builder()
-                    .dataType("String").stringValue("OrderPaid").build())));
+public final class SqsSeeder {
+    private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    // 2. The SUT (an SQS-polling consumer) is already running and picks it up.
+    private final SqsClient sqs;
 
-    // 3. Wait on the SIDE-EFFECT, not on a clock. Poll the DB probe until the row appears (or time out).
-    await().atMost(Duration.ofSeconds(10)).pollInterval(Duration.ofMillis(200))
-            .untilAsserted(() -> {
-                Shipment shipment = shipmentsProbe.getByOrderId(orderId);
-                assertThat(shipment).isNotNull();
-                assertThat(shipment.status()).isEqualTo("Ready");   // one logical assertion: the side-effect
-            });
+    public SqsSeeder(SqsClient sqs) {
+        this.sqs = sqs;
+    }
+
+    public void send(String queueUrl, Object message, String correlationId) throws JsonProcessingException {
+        String body = MAPPER.writeValueAsString(message);
+        sqs.sendMessage(request -> request.queueUrl(queueUrl).messageBody(body).messageAttributes(Map.of(
+                "eventType", text(message.getClass().getSimpleName()),
+                "correlationId", text(correlationId))));
+    }
+
+    public void sendRaw(String queueUrl, String body) {
+        sqs.sendMessage(request -> request.queueUrl(queueUrl).messageBody(body));
+    }
+
+    private static MessageAttributeValue text(String value) {
+        return MessageAttributeValue.builder().dataType("String").stringValue(value).build();
+    }
 }
 ```
 
-> Awaitility polls the probe and returns the instant the condition holds, failing if it never does. That is
-> the condition-wait — **never** a bare `Thread.sleep(5000)` standing in for "the message probably arrived by
-> now", which races the broker.
+Read the effect through the API that shows it (`shipmentClient` is a `ShipmentClient`); a database probe goes in its place
+only for a fact no API shows, when the project's rule file names the case.
+
+```java
+@Test
+public void Should_PrepareTheShipment_When_TheOrderIsPaid() throws Exception {
+    UUID orderId = UUID.randomUUID();
+
+    seeder.send(ordersUrl, new OrderPaid(orderId), orderId.toString());
+
+    await().atMost(Duration.ofSeconds(10)).pollInterval(Duration.ofMillis(200)).untilAsserted(() ->
+            Assert.assertEquals(shipmentClient.statusOf(orderId), "Ready", "shipment of order " + orderId));
+}
+```
+
+> `await()` is `org.awaitility.Awaitility.await`. It returns the instant the assertion holds and fails with the last
+> status it saw if it never does, so a shipment that ended as `Failed` says so. A bare `Thread.sleep(5000)` standing in
+> for "the message probably arrived by now" races the broker.
 
 ## Visibility timeout — received-but-not-deleted → redelivery (the peek-lock analogue)
 
 A received message is **invisible**, not gone, for its visibility timeout. If the consumer doesn't
 `deleteMessage` before that window elapses, the message becomes visible again and is **redelivered**. This is
-SQS's settlement primitive — there's no `complete`/`abandon`. To assert redelivery deterministically, shorten
-the visibility window (we set the queue's `VISIBILITY_TIMEOUT=1` in the base, or call
-`changeMessageVisibility(..., 0)` to make it immediately visible again).
+SQS's settlement primitive — there's no `complete`/`abandon`. The rule it serves: work is not lost when a worker dies
+half way.
+
+The test plays the dead worker. `probe.abandon` receives the message and never deletes it, then calls
+`changeMessageVisibility(..., 0)`, which makes it visible at once: no sleeping through the timeout. Only then does the
+test start the real worker (`worker`, stopped in `@AfterMethod`):
 
 ```java
 @Test
-public void Should_redeliver_the_message_When_it_is_received_but_not_deleted() {
-    sqs.sendMessage(b -> b.queueUrl(ordersUrl).messageBody("{\"orderId\":\"abc\"}"));
+public void Should_PrepareTheShipment_When_AnEarlierWorkerDied() throws Exception {
+    UUID orderId = UUID.randomUUID();
+    seeder.send(ordersUrl, new OrderPaid(orderId), orderId.toString());
+    probe.abandon(ordersUrl, Duration.ofSeconds(10));
 
-    // First receive — DON'T delete. The message is now invisible for the visibility timeout.
-    ReceiveMessageResponse first = sqs.receiveMessage(b -> b.queueUrl(ordersUrl)
-            .waitTimeSeconds(10).maxNumberOfMessages(1)
-            .messageSystemAttributeNames(MessageSystemAttributeName.APPROXIMATE_RECEIVE_COUNT));
-    assertThat(first.messages()).isNotEmpty();
+    worker.start();
 
-    // Make it visible again immediately (instead of sleeping for the timeout) → forces redelivery.
-    sqs.changeMessageVisibility(b -> b.queueUrl(ordersUrl)
-            .receiptHandle(first.messages().get(0).receiptHandle()).visibilityTimeout(0));
-
-    // Second receive long-polls until the redelivered copy reappears — the condition-wait, not a sleep.
-    ReceiveMessageResponse second = sqs.receiveMessage(b -> b.queueUrl(ordersUrl)
-            .waitTimeSeconds(10).maxNumberOfMessages(1)
-            .messageSystemAttributeNames(MessageSystemAttributeName.APPROXIMATE_RECEIVE_COUNT));
-
-    assertThat(second.messages()).as("the un-deleted message was redelivered").isNotEmpty();
-    int receiveCount = Integer.parseInt(
-            second.messages().get(0).attributes().get(MessageSystemAttributeName.APPROXIMATE_RECEIVE_COUNT));
-    assertThat(receiveCount).isGreaterThanOrEqualTo(2);   // delivered at least twice — proof of redelivery
+    await().atMost(Duration.ofSeconds(10)).pollInterval(Duration.ofMillis(200)).untilAsserted(() ->
+            Assert.assertEquals(shipmentClient.statusOf(orderId), "Ready", "shipment of order " + orderId));
 }
 ```
+
+To see a redelivery from the queue's side, ask for the system attribute
+`MessageSystemAttributeName.APPROXIMATE_RECEIVE_COUNT`: it is 2 or more on a redelivered copy.
 
 ## Redrive-policy DLQ assertions
 
 The high-value assertion: **a message that kept failing landed in the DLQ**. With `maxReceiveCount=3` (set in
 the base's redrive policy), a message received 3 times without a delete is moved to the DLQ on the **next**
-receive attempt (a documented SQS/LocalStack behaviour — the move is triggered by a receive, so do one more
-receive than `maxReceiveCount`). Then receive from the **DLQ** to assert.
+receive attempt (a documented SQS/LocalStack behaviour — the move is triggered by a receive). The running consumer does
+those receives; the test seeds the poison message and long-polls the **DLQ**, for long enough to cover three visibility
+timeouts. The payload is not JSON, so the probe's raw read is used:
 
 ```java
 @Test
-public void Should_redrive_to_the_dlq_When_max_receive_count_is_exceeded() {
-    sqs.sendMessage(b -> b.queueUrl(ordersUrl).messageBody("{ not valid order json }"));
+public void Should_ParkTheMessage_When_ThePayloadIsInvalid() {
+    seeder.sendRaw(ordersUrl, "{ not valid order json }");
 
-    // Receive-without-delete maxReceiveCount+1 times (4 = 3 + 1 triggers the move); the probe resets
-    // visibility to 0 each time to force fast redelivery. Its bounded long-poll is the condition-wait.
-    queueProbe.receiveWithoutDelete(ordersUrl, 4);
-
-    // Assert on the DLQ — long-poll the condition (the message lands), not a sleep.
-    ReceiveMessageResponse dead = sqs.receiveMessage(b -> b.queueUrl(ordersDlqUrl)
-            .waitTimeSeconds(10).maxNumberOfMessages(1));
-
-    assertThat(dead.messages()).as("the poison message in the dead-letter queue").isNotEmpty();
-    assertThat(dead.messages().get(0).body()).contains("not valid order json");   // the original payload
-    sqs.deleteMessage(b -> b.queueUrl(ordersDlqUrl).receiptHandle(dead.messages().get(0).receiptHandle()));
+    String parked = probe.receiveRaw(ordersDlqUrl, Duration.ofSeconds(20));
+    Assert.assertEquals(parked, "{ not valid order json }", "payload on the dead-letter queue");
 }
 ```
 
-> When the **SUT consumer** owns the failing/deleting, you don't drive the receive loop yourself — you seed the
-> poison message, let the consumer fail it `maxReceiveCount` times, and Awaitility-poll the DLQ for the moved
-> message. The manual loop above is for when the *test* is exercising the redrive wiring directly.
+> With **no consumer in the test**, `probe.abandon` called `maxReceiveCount` times and one more receive cause the same
+> move. That proves the redrive policy, which is configuration: use it to find out why a DLQ stays empty, not as a test
+> of the suite.
 
 ## Standard vs FIFO queues
 
 A **FIFO** queue (`.fifo` suffix, `FifoQueue=true`) guarantees ordering within a `messageGroupId` and
 deduplicates within a 5-minute window. Each send must carry a `messageGroupId`, and a `messageDeduplicationId`
-unless the queue has `ContentBasedDeduplication=true`.
+unless the queue has `ContentBasedDeduplication=true`, which derives it from the body. The rule that rests on it: a submit
+that is retried does not announce the order twice.
 
 ```java
-String fifoUrl = sqs.createQueue(b -> b.queueName("orders.fifo").attributes(Map.of(
-        QueueAttributeName.FIFO_QUEUE, "true",
-        QueueAttributeName.CONTENT_BASED_DEDUPLICATION, "true"))).queueUrl();   // dedup id from the body
+public class OrderRetryTest extends SqsTestBase {
+    private String fifoUrl;
+    private OrderPublisher sut;
 
-@Test
-public void Should_deduplicate_When_the_same_message_is_sent_twice_within_the_window() {
-    String body = "{\"orderId\":\"dup-1\"}";
-    sqs.sendMessage(b -> b.queueUrl(fifoUrl).messageBody(body).messageGroupId("orders"));
-    sqs.sendMessage(b -> b.queueUrl(fifoUrl).messageBody(body).messageGroupId("orders"));   // duplicate
+    @BeforeClass(alwaysRun = true)
+    public void createFifoQueue() {
+        fifoUrl = createQueue("orders.fifo", Map.of(
+                QueueAttributeName.FIFO_QUEUE, "true",
+                QueueAttributeName.CONTENT_BASED_DEDUPLICATION, "true"));
+        sut = new OrderPublisher(sqs, fifoUrl);
+    }
 
-    ReceiveMessageResponse received = sqs.receiveMessage(b -> b.queueUrl(fifoUrl)
-            .waitTimeSeconds(10).maxNumberOfMessages(10));
+    @Test
+    public void Should_AnnounceTheOrderOnce_When_TheSubmitIsRetried() {
+        Order order = Orders.pending().build();
 
-    assertThat(received.messages()).hasSize(1);   // dedup collapsed the duplicate
+        sut.submit(order);
+        sut.submit(order);
+
+        int announced = probe.count(fifoUrl, Duration.ofSeconds(2));
+        Assert.assertEquals(announced, 1, "messages for order " + order.id());
+    }
 }
 ```
+
+A publisher that puts a send time in the body fails here under content-based deduplication: the two bodies differ. It
+needs a `messageDeduplicationId` of its own, such as the order id.
 
 ## SNS→SQS fan-out
 
 Publish once to an **SNS topic**; assert each **subscribed SQS queue** received its copy — the topics/
 subscriptions analogue. Use `RawMessageDelivery=true` so the queue gets your raw payload, not the SNS JSON
-envelope.
+envelope; the base class's `subscribeRaw` does. `OrderEventPublisher` is production code, constructor-injected with the SNS client and the topic ARN.
 
 ```java
-private SnsClient sns;
-private String topicArn;
+public class OrderFanOutTest extends SqsTestBase {
+    private String fulfilmentUrl;
+    private String auditUrl;
+    private OrderEventPublisher sut;
 
-@BeforeMethod(alwaysRun = true)
-public void subscribeQueuesToTopic() {
-    sns = SnsClient.builder()
-            .endpointOverride(localstack.getEndpoint()).region(Region.of(localstack.getRegion()))
-            .credentialsProvider(StaticCredentialsProvider.create(
-                    AwsBasicCredentials.create(localstack.getAccessKey(), localstack.getSecretKey())))
-            .build();
-
-    topicArn = sns.createTopic(b -> b.name("order-events")).topicArn();
-    for (String queueUrl : List.of(fulfilmentUrl, auditUrl)) {
-        String arn = sqs.getQueueAttributes(b -> b.queueUrl(queueUrl)
-                .attributeNames(QueueAttributeName.QUEUE_ARN)).attributes().get(QueueAttributeName.QUEUE_ARN);
-        sns.subscribe(b -> b.topicArn(topicArn).protocol("sqs").endpoint(arn)
-                .attributes(Map.of("RawMessageDelivery", "true")));
+    @BeforeClass(alwaysRun = true)
+    public void subscribeQueues() {
+        fulfilmentUrl = createQueue("fulfilment", Map.of());
+        auditUrl = createQueue("audit", Map.of());
+        String topicArn = sns.createTopic(request -> request.name("order-events")).topicArn();
+        subscribeRaw(topicArn, arnOf(fulfilmentUrl));
+        subscribeRaw(topicArn, arnOf(auditUrl));
+        sut = new OrderEventPublisher(sns, topicArn);
     }
-}
 
-@AfterMethod(alwaysRun = true)
-public void closeSns() {
-    sns.close();
-}
+    @Test
+    public void Should_ReachEverySubscriber_When_AnOrderIsPlaced() {
+        Order order = Orders.pending().build();
 
-@Test
-public void Should_fan_out_to_both_queues_When_an_order_event_is_published() {
-    sns.publish(b -> b.topicArn(topicArn).message(Json.write(new OrderPlaced(UUID.randomUUID()))));
+        sut.publishPlaced(order);
 
-    // Each subscribed queue gets its own copy — long-poll both (the condition-wait).
-    ReceiveMessageResponse toFulfilment = sqs.receiveMessage(b -> b.queueUrl(fulfilmentUrl)
-            .waitTimeSeconds(10).maxNumberOfMessages(1));
-    ReceiveMessageResponse toAudit = sqs.receiveMessage(b -> b.queueUrl(auditUrl)
-            .waitTimeSeconds(10).maxNumberOfMessages(1));
-
-    assertThat(toFulfilment.messages()).as("fulfilment queue copy").isNotEmpty();   // one behaviour: fan-out
-    assertThat(toAudit.messages()).as("audit queue copy").isNotEmpty();
+        ReceivedMessage<OrderPlaced> toFulfilment = probe.receive(fulfilmentUrl, OrderPlaced.class, Duration.ofSeconds(10));
+        ReceivedMessage<OrderPlaced> toAudit = probe.receive(auditUrl, OrderPlaced.class, Duration.ofSeconds(10));
+        SoftAssert softly = new SoftAssert();
+        softly.assertEquals(toFulfilment.body().orderId(), order.id(), "order sent to fulfilment");
+        softly.assertEquals(toAudit.body().orderId(), order.id(), "order sent to audit");
+        softly.assertAll();
+    }
 }
 ```
 
 ## Receiving a batch / draining
 
-To assert "exactly N messages were produced", drain with `waitTimeSeconds` and count — the bounded long-poll
-stops it hanging when fewer than N arrive. SQS returns **at most 10** per receive, so the probe loops:
+To assert "exactly N messages were produced", read until the queue has been quiet for a bounded time, then compare the
+count. SQS returns **at most 10** messages per receive, and often fewer than the queue holds, so `SqsProbe.count` loops
+until a long-poll comes back empty:
 
 ```java
-List<Message> drained = queueProbe.drain(ordersUrl);
-assertThat(drained).hasSize(3);                 // SUT produced exactly 3
-```
-
-`SqsProbe` (`src/test/java/.../messaging/SqsProbe.java`) holds both loops, so no test body does:
-
-```java
-public final class SqsProbe {
-
-    private final SqsClient sqs;
-
-    public SqsProbe(SqsClient sqs) { this.sqs = sqs; }
-
-    /** Receives `times` times without deleting, making each received message visible again at once. */
-    public void receiveWithoutDelete(String queueUrl, int times) {
-        for (int attempt = 0; attempt < times; attempt++) {
-            sqs.receiveMessage(b -> b.queueUrl(queueUrl).waitTimeSeconds(5).maxNumberOfMessages(1))
-                    .messages()
-                    .forEach(message -> sqs.changeMessageVisibility(b -> b.queueUrl(queueUrl)
-                            .receiptHandle(message.receiptHandle()).visibilityTimeout(0)));
-        }
-    }
-
-    /** Receives and deletes until a bounded long-poll returns empty; returns what it drained. */
-    public List<Message> drain(String queueUrl) {
-        List<Message> drained = new ArrayList<>();
-        while (true) {
-            List<Message> page = sqs.receiveMessage(b -> b.queueUrl(queueUrl)
-                    .waitTimeSeconds(2).maxNumberOfMessages(10)).messages();
-            if (page.isEmpty()) return drained;
-            drained.addAll(page);
-            page.forEach(m -> sqs.deleteMessage(d -> d.queueUrl(queueUrl).receiptHandle(m.receiptHandle())));
-        }
-    }
-}
+int produced = probe.count(ordersUrl, Duration.ofSeconds(2));
+Assert.assertEquals(produced, 3, "messages on 'orders'");
 ```
 
 
@@ -443,10 +527,11 @@ public final class SqsProbe {
   into the next test as a "phantom". *Fix:* `deleteMessage(receiptHandle)` every message you've finished with —
   that's the SQS ack — or `purgeQueue` in `@BeforeMethod`.
 - **Treating an empty `messages()` list as success.** Empty means nothing arrived in the window — a failed
-  produce, not a pass. *Fix:* `assertThat(received.messages()).isNotEmpty()` first.
+  produce, not a pass. *Fix:* the probe's `receive` fails, naming the queue and the window; use `count` only where a
+  number is the expectation.
 - **Expecting the DLQ move after exactly `maxReceiveCount` receives.** SQS moves the message on the *next*
-  receive after the count is exceeded. *Fix:* receive `maxReceiveCount + 1` times (resetting visibility to 0),
-  then assert on the DLQ — or let the SUT consumer fail it and Awaitility-poll the DLQ.
+  receive after the count is exceeded. *Fix:* let the SUT consumer fail it, and give the DLQ long-poll a window that
+  covers `maxReceiveCount` visibility timeouts.
 - **Sharing one queue across parallel test classes.** Competing receivers steal each other's messages. *Fix:*
   a uniquely named queue per class, `purgeQueue` in `@BeforeMethod`, and keep messaging classes out of the same
   TestNG parallel group unless verified isolated.
@@ -458,53 +543,51 @@ public final class SqsProbe {
 
 ## Examples
 
-**End-to-end: a consume → process → republish flow, asserted on the side-message.**
+**End-to-end: a consume → process → republish flow, asserted on the side-message.** The poison case of the same consumer
+is the DLQ test above.
 
 ```java
 public class FulfilmentConsumerTest extends SqsTestBase {
 
     @BeforeMethod(alwaysRun = true)
-    public void setUp() {
-        purge(ordersUrl);          // independent tests — start from empty
-        purge(shipmentsUrl);
+    public void startFromEmpty() {
+        probe.purge(ordersUrl);
+        probe.purge(shipmentsUrl);
     }
 
     @Test
-    public void Should_send_ShipmentReady_When_a_valid_OrderPaid_is_consumed() {
+    public void Should_AnnounceTheShipment_When_TheOrderIsPaid() throws Exception {
         UUID orderId = UUID.randomUUID();
-        sqs.sendMessage(b -> b.queueUrl(ordersUrl)
-                .messageBody(Json.write(new OrderPaid(orderId)))
-                .messageAttributes(Map.of(
-                        "eventType", MessageAttributeValue.builder().dataType("String").stringValue("OrderPaid").build(),
-                        "correlationId", MessageAttributeValue.builder().dataType("String").stringValue(orderId.toString()).build())));
 
-        // The SUT consumer polls "orders" and republishes onto "shipments".
-        ReceiveMessageResponse ready = sqs.receiveMessage(b -> b.queueUrl(shipmentsUrl)
-                .waitTimeSeconds(10).maxNumberOfMessages(1).messageAttributeNames("All"));
+        seeder.send(ordersUrl, new OrderPaid(orderId), orderId.toString());
 
-        assertThat(ready.messages()).as("consumer republished a ShipmentReady message").isNotEmpty();
-        assertThat(ready.messages().get(0).messageAttributes().get("correlationId").stringValue())
-                .isEqualTo(orderId.toString());      // correlation preserved
-        sqs.deleteMessage(b -> b.queueUrl(shipmentsUrl).receiptHandle(ready.messages().get(0).receiptHandle()));
+        ReceivedMessage<ShipmentReady> ready = probe.receive(shipmentsUrl, ShipmentReady.class, Duration.ofSeconds(10));
+        SoftAssert softly = new SoftAssert();
+        softly.assertEquals(ready.body().orderId(), orderId, "order the shipment belongs to");
+        softly.assertEquals(ready.correlationId(), orderId.toString(), "correlationId attribute");
+        softly.assertAll();
     }
 }
 ```
 
 Lifecycle for this test:
 1. `@BeforeClass` (in `SqsTestBase`) boots LocalStack once and creates the queues (DLQ + source wired by a
-   redrive policy); the SQS client + URLs are surfaced.
+   redrive policy); the clients, the queue URLs, the `SqsSeeder` and the `SqsProbe` are surfaced.
 2. `@BeforeMethod` purges the queues so the test starts from empty — tests stay independent and order-free.
-3. The test seeds an input message; the running SUT consumer republishes; the test **long-polls** the output
-   queue (the condition-wait) and asserts correlation was preserved, then deletes what it read.
-4. `@AfterClass` closes the client and stops the container.
+3. The test seeds an input message; the running SUT consumer polls `orders` and republishes onto `shipments`; the probe
+   **long-polls** the output queue (the condition-wait), deletes what it read, and the test asserts correlation was
+   preserved.
+4. `@AfterClass` closes the clients and stops the container.
 
-**Test-data builder for message payloads (4+ fields → builder, per the global rules).**
+**Test-data builder for message payloads (4+ fields → builder, per the global rules).** `Order.Builder` carries
+`withTotal(...)`, `withCustomer(...)` and `build()`: see `qa-java:test-data-builder`.
 
 ```java
 public final class Orders {
-    public static Order.Builder pending() { return new Order.Builder().status("Pending"); }
+    public static Order.Builder pending() {
+        return new Order.Builder().status("Pending");
+    }
 }
-// Orders.pending().withTotal(...).withCurrency(...).withCustomer(...).build() — see qa/java/skills/test-data-builder
 ```
 
 ## Rules (hard constraints)
@@ -518,16 +601,16 @@ public final class Orders {
   `@BeforeMethod`. Never leave an un-deleted message to redeliver into the next test.
 - **Independent tests:** uniquely named queue per class **or** `purgeQueue` in `@BeforeMethod`; keep messaging
   classes out of the same parallel group unless verified isolated.
-- Assert the **fact**, not the absence: an empty `messages()` list is a *failed* produce — `isNotEmpty()`
-  before reading the body.
-- **DLQ via redrive policy:** receive `maxReceiveCount + 1` times (visibility reset to 0) to trigger the move,
-  then assert on the DLQ — or let the SUT fail it and Awaitility-poll the DLQ.
+- Assert the **fact**, not the absence: an empty `messages()` list is a *failed* produce, and the probe's `receive` fails
+  on it.
+- **DLQ via redrive policy:** let the SUT consumer fail the message, then long-poll the DLQ for longer than
+  `maxReceiveCount` visibility timeouts. The move comes on the receive after the last allowed one.
 - **Close every client** (`sqs.close()` / `sns.close()`); the SDK's network calls are bounded by the
   `waitTimeSeconds` you pass — never block unbounded.
 - Local broker = **LocalStack via Testcontainers** (pinned image; queues created in `@BeforeClass`); a cloud
   test account uses `DefaultCredentialsProvider` + region from env, read lazily, never logged.
-- Test names `Should_X_When_Y`; one logical assertion per test (AssertJ); builders for 4+-field payloads;
-  structured logging (SLF4J message templates); no secrets in code.
+- Test names `Should_<Outcome>_When_<Condition>`; one behaviour per test, asserted with TestNG's `Assert` or a
+  `SoftAssert`; builders for 4+-field payloads; structured logging (SLF4J message templates); no secrets in code.
 
 ## Cross-references
 

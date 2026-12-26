@@ -10,7 +10,7 @@ Sections moved out of SKILL.md for on-demand loading. Read what the task needs.
 [Test]
 public void Should_PreserveCart_When_AppIsBackgroundedAndResumed()
 {
-    var cart = new CartPage(Driver);
+    CartPage cart = new(Driver);
     cart.AddItem("SKU-42");
 
     new NativeFeatures(Driver).BackgroundFor(TimeSpan.FromSeconds(3));
@@ -24,8 +24,8 @@ public void Should_PreserveCart_When_AppIsBackgroundedAndResumed()
 [Test]
 public void Should_RequireLogin_When_AppIsTerminatedAndRelaunched()
 {
-    var appId = Env.Required("APP_ID");
-    var os = new NativeFeatures(Driver);
+    string appId = Env.Required("APP_ID");
+    NativeFeatures os = new(Driver);
 
     os.Terminate(appId);
     Assert.That(os.StateOf(appId), Is.EqualTo(AppState.NotRunning), "app state after terminate");

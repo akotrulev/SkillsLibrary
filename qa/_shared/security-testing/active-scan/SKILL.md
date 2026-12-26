@@ -58,10 +58,10 @@ gate the build: **`0`** success, **`1`** an error occurred, **`2`** at least one
 The fine-grained "fail if there are ≥ N High alerts" gate is a separate concern — see *Exit status &
 thresholds* below.
 
-> **Legacy scripts still work, but the AF is the recommended path.** `passive-scan.py`,
+> **Legacy scripts still work, but the AF is the recommended path.** `zap-baseline.py`,
 > `zap-full-scan.py`, and `zap-api-scan.py` remain in the image and are fully supported; the AF supersedes
 > them with one declarative, version-controllable, composable plan. Prefer the AF for anything beyond the
-> simplest one-shot scan (the passive `passive-scan` skills still use `passive-scan.py` because that script
+> simplest one-shot scan (the passive `passive-scan` skills still use `zap-baseline.py` because that script
 > *is* the minimal passive gate). Reach for the API-scan script when you only need its one-line
 > spec-import-and-active-scan convenience (see *The API-scan path*).
 

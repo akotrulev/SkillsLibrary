@@ -2,15 +2,141 @@
 
 **Contents:**
 
+- The page objects and LocalFormats
 - 1. Locale-pinned UI text — assert the DOM against the catalog (idea #1)
 - 3. Pseudo-localization — surface hardcoded strings and truncation (idea #3)
 - 4b. Translation-key coverage — a static bundle diff (idea #4)
 - ICU plurals — assert the category, per language
 
-Sections moved out of SKILL.md for on-demand loading. Read what the task needs. Every browser class extends J1's
+Sections moved out of SKILL.md for on-demand loading. Read what the task needs. Every browser class extends the suite's
 `BaseTest` (`qa/java/skills/ui-test-author/playwright/assets/BaseTest.java`) and sets its locale in
 `contextOptions()` from a `LocaleUnderTest` (SKILL.md § The locale under test), so each test method gets its own
 context.
+
+## The page objects and LocalFormats
+
+One type per file in a project; they share a block here only to keep the reference short.
+
+```java
+public enum ScreenSide {
+    LEFT, RIGHT
+}
+
+public final class LandingPage {
+    private final Page page;
+    private final Locator heading;
+
+    public LandingPage(Page page) {
+        this.page = page;
+        this.heading = page.getByRole(AriaRole.HEADING, new Page.GetByRoleOptions().setLevel(1)).describe("Landing heading");
+    }
+
+    public void open() {
+        page.navigate("/");
+    }
+
+    public Locator heading() {
+        return heading;
+    }
+}
+
+public final class AppShellPage {
+    private final Page page;
+    private final Locator document;
+    private final Locator navigation;
+
+    public AppShellPage(Page page) {
+        this.page = page;
+        this.document = page.locator("html").describe("Document root");
+        this.navigation = page.getByRole(AriaRole.NAVIGATION).describe("Main navigation");
+    }
+
+    public void open() {
+        page.navigate("/");
+    }
+
+    public Locator document() {
+        return document;
+    }
+
+    public ScreenSide navigationSide() {
+        navigation.waitFor();
+        BoundingBox box = navigation.boundingBox();
+        double middleOfTheScreen = page.viewportSize().width / 2.0;
+        return box.x + box.width / 2 > middleOfTheScreen ? ScreenSide.RIGHT : ScreenSide.LEFT;
+    }
+}
+
+public final class CheckoutPage {
+    private static final Pattern ANY_TEXT = Pattern.compile("\\S");
+
+    private final Page page;
+    private final Locator anyText;
+    private final Locator payButton;
+    private final Locator confirmation;
+
+    public CheckoutPage(Page page) {
+        this.page = page;
+        this.anyText = page.getByText(ANY_TEXT);
+        this.payButton = page.getByTestId("Checkout.Pay").describe("Pay button");
+        this.confirmation = page.getByTestId("Checkout.Confirmation").describe("Order confirmation");
+    }
+
+    public void open() {
+        page.navigate("/checkout");
+        payButton.waitFor();
+    }
+
+    public void pay() {
+        payButton.click();
+    }
+
+    public Locator confirmation() {
+        return confirmation;
+    }
+
+    public List<String> visibleTexts() {
+        return anyText.allInnerTexts();
+    }
+
+    public boolean payLabelOverflows() {
+        return (boolean) payButton.evaluate("button => button.scrollWidth > button.clientWidth + 1");
+    }
+}
+```
+
+`CartPage` and `OrderPage` are shaped like `LandingPage`, over `Cart.DeliveryNote` and `Order.PlacedOn`. `document` is the one CSS
+locator: the `<html>` element has no role, label or test id.
+
+```java
+package i18n;
+
+import com.ibm.icu.text.DateFormat;
+import com.ibm.icu.text.NumberFormat;
+import com.ibm.icu.util.Currency;
+import com.ibm.icu.util.TimeZone;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.Date;
+
+public final class LocalFormats {
+    private LocalFormats() {
+    }
+
+    public static String euros(BigDecimal amount, LocaleUnderTest lut) {
+        NumberFormat currency = NumberFormat.getCurrencyInstance(lut.locale());
+        currency.setCurrency(Currency.getInstance("EUR"));
+        return currency.format(amount);
+    }
+
+    public static String longDate(Instant moment, LocaleUnderTest lut) {
+        DateFormat date = DateFormat.getDateInstance(DateFormat.LONG, lut.locale());
+        date.setTimeZone(TimeZone.getTimeZone(lut.timezoneId()));
+        return date.format(Date.from(moment));
+    }
+}
+```
 
 ## 1. Locale-pinned UI text — assert the DOM against the catalog (idea #1)
 
@@ -21,35 +147,26 @@ same bundle the app shipped.
 ```java
 package i18n;
 
-public class HomeI18nGermanTest extends BaseTest {
-    private final LocaleUnderTest lut = LocaleUnderTest.GERMAN;
-    private HomePage homePage;
-    private DashboardPage dashboardPage;
+@Feature("Languages")
+public class LandingI18nTest extends BaseTest {
+    private static final LocaleUnderTest GERMAN = LocaleUnderTest.GERMAN;
+    private LandingPage landingPage;
 
     @Override
     protected Browser.NewContextOptions contextOptions() {
-        return lut.contextOptions();
+        return GERMAN.contextOptions();
     }
 
     @BeforeMethod(alwaysRun = true)
     public void createPages() {
-        homePage = new HomePage(page);
-        dashboardPage = new DashboardPage(page);
+        landingPage = new LandingPage(page);
     }
 
-    @Test
-    public void Should_RenderHomeHeadingFromCatalog_When_LocaleIsGerman() {
-        homePage.open();
+    @Test(groups = {"i18n", "regression"})
+    public void Should_SpeakTheVisitorsLanguage_When_TheBrowserAsksForIt() {
+        landingPage.open();
 
-        assertThat(homePage.heading()).hasText(Catalog.t("home.title", lut.locale()));
-    }
-
-    @Test
-    public void Should_InterpolateGreetingWithUserName_When_LocaleIsGerman() {
-        dashboardPage.open();
-
-        assertThat(dashboardPage.greeting())
-                .hasText(Catalog.t("dashboard.greeting", lut.locale(), Map.of("name", TestUsers.STANDARD.displayName())));
+        assertThat(landingPage.heading()).hasText(Catalog.t("home.title", GERMAN.locale()));
     }
 }
 ```
@@ -65,6 +182,7 @@ instance, so each locale gets its own browser on the class's one thread (`parall
 test its own context.
 
 ```java
+@Feature("Languages")
 public class CheckoutI18nTest extends BaseTest {
     private final LocaleUnderTest lut;
     private CheckoutPage checkoutPage;
@@ -87,23 +205,21 @@ public class CheckoutI18nTest extends BaseTest {
     }
 
     @BeforeMethod(alwaysRun = true)
-    public void createPages() {
+    public void openCheckout() {
         checkoutPage = new CheckoutPage(page);
+        checkoutPage.open();
     }
 
-    @Test
+    @Test(groups = {"i18n", "critical"})
     public void Should_ConfirmPayment_When_CheckoutCompletesInTheLocale() {
-        checkoutPage.open();
-
-        checkoutPage.pay(Catalog.t("checkout.pay", lut.locale()));
+        checkoutPage.pay();
 
         assertThat(checkoutPage.confirmation()).hasText(Catalog.t("checkout.success", lut.locale()));
     }
 }
 ```
 
-`checkoutPage.pay(label)` clicks `getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName(label))` — the
-page object owns the locator; the test supplies the translated name. The `@Factory` data provider is `static` and
+The pay button is found by its test id, so the same page object serves every language. The `@Factory` data provider is `static` and
 sequential (no `parallel = true` with Playwright).
 
 ## 3. Pseudo-localization — surface hardcoded strings and truncation (idea #3)
@@ -115,6 +231,7 @@ unwrapped string is hardcoded and bypassed i18n.
 ```java
 package i18n;
 
+import java.util.List;
 import java.util.Map;
 
 public final class Pseudo {
@@ -140,13 +257,20 @@ public final class Pseudo {
         long letters = accented.chars().filter(Character::isLetter).count();
         return OPEN + accented + "~".repeat((int) Math.ceil(letters * 0.4)) + CLOSE;
     }
+
+    public static List<String> unmarked(List<String> texts) {
+        return texts.stream()
+                .map(String::strip)
+                .filter(text -> text.length() > 1 && !text.contains(OPEN.strip()) && !text.contains(CLOSE.strip()))
+                .toList();
+    }
 }
 ```
 
 ```java
+@Feature("Languages")
 public class PseudoI18nTest extends BaseTest {
     private CheckoutPage checkoutPage;
-    private Geometry geometry;
 
     @Override
     protected Browser.NewContextOptions contextOptions() {
@@ -154,33 +278,31 @@ public class PseudoI18nTest extends BaseTest {
     }
 
     @BeforeMethod(alwaysRun = true)
-    public void createPages() {
+    public void openCheckout() {
         checkoutPage = new CheckoutPage(page);
-        geometry = new Geometry(page);
+        checkoutPage.open();
     }
 
-    @Test
+    @Test(groups = {"i18n", "critical"})
     public void Should_WrapEveryVisibleString_When_LocaleIsPseudo() {
-        checkoutPage.open();
+        List<String> hardcoded = Pseudo.unmarked(checkoutPage.visibleTexts());
 
-        assertThat(checkoutPage.visibleTexts())
-                .as("hardcoded strings bypassing i18n")
-                .allSatisfy(text -> assertThat(text).startsWith(Pseudo.OPEN.strip()).endsWith(Pseudo.CLOSE.strip()));
+        Assert.assertEquals(hardcoded, List.of(), "strings bypassing i18n: " + hardcoded);
     }
 
-    @Test
-    public void Should_NotClipSubmitLabel_When_LocaleIsPseudo() {
-        checkoutPage.open();
+    @Test(groups = {"i18n", "regression"})
+    public void Should_NotClipThePayLabel_When_LocaleIsPseudo() {
+        boolean overflows = checkoutPage.payLabelOverflows();
 
-        assertThat(geometry.horizontalClip(checkoutPage.submit())).as("submit label overflow px").isZero();
+        Assert.assertFalse(overflows, "the pay button cuts off its pseudo-localized label");
     }
 }
 ```
 
-- `checkoutPage.visibleTexts()` returns the trimmed inner texts of the page's visible text nodes after `open()`
-  has waited for the form; it is a read for an AssertJ assertion, made once the page has settled.
-- `Geometry.horizontalClip(locator)` evaluates `el => Math.max(0, el.scrollWidth - el.clientWidth)` on the
-  element; `0` is the one expected value. Pair it with `qa-java:visual-regression` for a pixel record.
+- `localize` is the build-side transform that produces `common_en_XA.properties`; `unmarked` returns the texts that did not come from
+  it.
+- `visibleTexts()` and `payLabelOverflows()` are reads, made after `open()` has waited for the form. Pair the second with
+  `qa-java:visual-regression` for a pixel record.
 - Pseudo-loc needs **zero translators**, so it's the first i18n gate you can run — wire it into CI before any real
   locale exists.
 
@@ -192,28 +314,62 @@ test. Gate the build on it.
 ```java
 package i18n;
 
+import com.ibm.icu.text.MessageFormat;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
-import java.util.*;
-import java.util.regex.*;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.Properties;
+import java.util.Set;
 
 public final class TranslationBundle {
-    private static final Pattern PLACEHOLDER = Pattern.compile("\\{\\w+}");
+    private final Properties source;
+    private final Properties target;
 
-    private TranslationBundle() {}
+    private TranslationBundle(Properties source, Properties target) {
+        this.source = source;
+        this.target = target;
+    }
 
-    public static Properties load(String tag) throws IOException {
+    public static TranslationBundle of(String tag) throws IOException {
+        return new TranslationBundle(load("en"), load(tag));
+    }
+
+    public List<String> missingKeys() {
+        return source.stringPropertyNames().stream().filter(key -> !target.containsKey(key)).sorted().toList();
+    }
+
+    public List<String> orphanKeys() {
+        return target.stringPropertyNames().stream().filter(key -> !source.containsKey(key)).sorted().toList();
+    }
+
+    public List<String> emptyKeys() {
+        return target.stringPropertyNames().stream().filter(key -> target.getProperty(key).isBlank()).sorted().toList();
+    }
+
+    public List<String> keysWithDriftedPlaceholders() {
+        return source.stringPropertyNames().stream()
+                .filter(target::containsKey)
+                .filter(key -> !placeholders(source.getProperty(key)).equals(placeholders(target.getProperty(key))))
+                .sorted()
+                .toList();
+    }
+
+    private static Properties load(String tag) throws IOException {
+        String file = "/i18n/common_" + tag + ".properties";
         Properties properties = new Properties();
-        try (InputStream in = TranslationBundle.class.getResourceAsStream("/i18n/common_" + tag + ".properties")) {
-            properties.load(new InputStreamReader(Objects.requireNonNull(in, "common_" + tag), StandardCharsets.UTF_8));
+        try (InputStream in = TranslationBundle.class.getResourceAsStream(file)) {
+            properties.load(new InputStreamReader(Objects.requireNonNull(in, file), StandardCharsets.UTF_8));
         }
         return properties;
     }
 
-    public static List<String> placeholders(String value) {
-        return PLACEHOLDER.matcher(value).results().map(MatchResult::group).sorted().toList();
+    private static Set<String> placeholders(String value) {
+        return new MessageFormat(value, Locale.ROOT).getArgumentNames();
     }
 }
 ```
@@ -221,14 +377,15 @@ public final class TranslationBundle {
 ```java
 package i18n;
 
-import org.testng.annotations.*;
+import io.qameta.allure.Feature;
+import org.testng.Assert;
+import org.testng.annotations.DataProvider;
+import org.testng.annotations.Test;
 
-import java.util.*;
+import java.io.IOException;
+import java.util.List;
 
-import static i18n.TranslationBundle.load;
-import static i18n.TranslationBundle.placeholders;
-import static org.assertj.core.api.Assertions.assertThat;
-
+@Feature("Languages")
 public class CoverageI18nTest {
 
     @DataProvider
@@ -236,85 +393,112 @@ public class CoverageI18nTest {
         return new Object[][] {{"de"}, {"ar"}};
     }
 
-    @Test(dataProvider = "targets")
-    public void Should_HaveEverySourceKey_When_BundleIsTranslated(String tag) throws Exception {
-        Properties target = load(tag);
+    @Test(dataProvider = "targets", groups = {"i18n", "critical"})
+    public void Should_HaveNoMissingKeys_When_ComparedToTheSource(String tag) throws IOException {
+        List<String> missing = TranslationBundle.of(tag).missingKeys();
 
-        assertThat(load("en").stringPropertyNames()).as(tag + " missing keys").allMatch(target::containsKey);
+        Assert.assertEquals(missing, List.of(), "keys missing in " + tag + ": " + missing);
     }
 
-    @Test(dataProvider = "targets")
-    public void Should_HaveNoEmptyValues_When_BundleIsTranslated(String tag) throws Exception {
-        Properties target = load(tag);
+    @Test(dataProvider = "targets", groups = {"i18n", "critical"})
+    public void Should_HaveNoEmptyValues_When_Translated(String tag) throws IOException {
+        List<String> empty = TranslationBundle.of(tag).emptyKeys();
 
-        assertThat(target.stringPropertyNames()).as(tag + " empty entries")
-                .noneMatch(key -> target.getProperty(key).isBlank());
+        Assert.assertEquals(empty, List.of(), "empty entries in " + tag + ": " + empty);
     }
 
-    @Test(dataProvider = "targets")
-    public void Should_HaveNoOrphanKeys_When_BundleIsTranslated(String tag) throws Exception {
-        Set<String> source = load("en").stringPropertyNames();
+    @Test(dataProvider = "targets", groups = {"i18n", "regression"})
+    public void Should_HaveNoOrphanKeys_When_ComparedToTheSource(String tag) throws IOException {
+        List<String> orphans = TranslationBundle.of(tag).orphanKeys();
 
-        assertThat(load(tag).stringPropertyNames()).as(tag + " orphan keys").allMatch(source::contains);
+        Assert.assertEquals(orphans, List.of(), "keys only " + tag + " has" + ": " + orphans);
     }
 
-    @Test(dataProvider = "targets")
-    public void Should_KeepPlaceholdersIdentical_When_BundleIsTranslated(String tag) throws Exception {
-        Properties source = load("en");
-        Properties target = load(tag);
+    @Test(dataProvider = "targets", groups = {"i18n", "critical"})
+    public void Should_KeepPlaceholdersIdentical_When_Translated(String tag) throws IOException {
+        List<String> drifted = TranslationBundle.of(tag).keysWithDriftedPlaceholders();
 
-        assertThat(source.stringPropertyNames()).as(tag + " placeholder mismatch")
-                .filteredOn(target::containsKey)
-                .allMatch(key -> placeholders(source.getProperty(key)).equals(placeholders(target.getProperty(key))));
+        Assert.assertEquals(drifted, List.of(), "placeholders changed in " + tag + ": " + drifted);
     }
 }
-
 ```
 
-AssertJ's `allMatch` / `noneMatch` failure lists the offending elements, so the report names every missing,
-empty, orphan or drifted key. The placeholder check catches the bug a presence check misses: a translator who
-renders `Welcome back, {name}` as `Bienvenue` leaves the key present but breaks interpolation.
+The message carries the offending keys: on lists of different length TestNG prints the two sizes and nothing else. The placeholder check catches the bug a presence check misses: a translator who
+renders `Welcome back, {name}` as `Bienvenue` leaves the key present but breaks interpolation. ICU names the arguments, so
+`{count, plural, …}` counts as `count` however many forms the language has, and a message ICU cannot parse fails here.
 
 ## ICU plurals — assert the category, per language
 
-English has two plural categories (one/other); Polish four; Arabic six. Exercise the **boundary counts** the
-language has, not just 1 and 2. The cases are rows; no loop drives an assertion.
+English has two plural categories (one/other); Polish four; Arabic six. Load the message from the **app's catalog** — a message
+written in the test proves the library, not the translation — and exercise the **boundary counts** the
+language has, not just 1 and 2.
 
 ```java
 package i18n;
 
-import com.ibm.icu.text.MessageFormat;
 import com.ibm.icu.text.PluralRules;
-import org.testng.annotations.*;
 
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-import static org.assertj.core.api.Assertions.assertThat;
-
-public class PluralI18nTest {
-    private final MessageFormat english = new MessageFormat(
-            "{count, plural, =0 {no items} one {# item} other {# items}}", Locale.ENGLISH);
-
-    @DataProvider
-    public static Object[][] englishCounts() {
-        return new Object[][] {{0, "no items"}, {1, "1 item"}, {2, "2 items"}, {5, "5 items"}};
+public final class PluralCatalog {
+    private PluralCatalog() {
     }
 
-    @Test(dataProvider = "englishCounts")
-    public void Should_RenderEnglishPluralCategory_When_CountIs(int count, String expected) {
-        assertThat(english.format(Map.of("count", count))).isEqualTo(expected);
+    public static String format(String key, Locale locale, int count) {
+        return Catalog.t(key, locale, Map.of("count", count));
     }
 
-    @Test
-    public void Should_HaveSixPluralCategories_When_LanguageIsArabic() {
-        PluralRules arabic = PluralRules.forLocale(Locale.forLanguageTag("ar"));
-
-        assertThat(arabic.getKeywords()).containsExactlyInAnyOrder("zero", "one", "two", "few", "many", "other");
+    public static List<String> missingForms(String key, Locale locale) {
+        String message = Catalog.t(key, locale);
+        return PluralRules.forLocale(locale).getKeywords().stream()
+                .filter(form -> !message.contains(form + " {"))
+                .sorted()
+                .toList();
     }
 }
 ```
 
-The English rows test the app's *message pattern* (its `=0` branch and the `#` placement). The Arabic test pins
-the six categories every Arabic plural message must cover; render the message at a count from each category
-(0, 1, 2, 3, 11, 100) as rows of the locale-pinned UI test.
+```java
+package i18n;
+
+import io.qameta.allure.Feature;
+import org.testng.Assert;
+import org.testng.annotations.DataProvider;
+import org.testng.annotations.Test;
+
+import java.util.List;
+import java.util.Locale;
+
+@Feature("Languages")
+public class PluralI18nTest {
+
+    @DataProvider
+    public static Object[][] polishCounts() {
+        return new Object[][] {{1, "1 produkt"}, {2, "2 produkty"}, {5, "5 produktów"}, {22, "22 produkty"}};
+    }
+
+    @Test(dataProvider = "polishCounts", groups = {"i18n", "regression"})
+    public void Should_UseThePolishPluralForm_When_TheCountIsGiven(int count, String expected) {
+        String text = PluralCatalog.format("cart.items", Locale.forLanguageTag("pl"), count);
+
+        Assert.assertEquals(text, expected, "cart.items for " + count);
+    }
+
+    @DataProvider
+    public static Object[][] languages() {
+        return new Object[][] {{"en"}, {"pl"}, {"ar"}};
+    }
+
+    @Test(dataProvider = "languages", groups = {"i18n", "critical"})
+    public void Should_CoverEveryPluralForm_When_TheMessageIsTranslated(String tag) {
+        List<String> missingForms = PluralCatalog.missingForms("cart.items", Locale.forLanguageTag(tag));
+
+        Assert.assertEquals(missingForms, List.of(), "plural forms cart.items lacks in " + tag + ": " + missingForms);
+    }
+}
+```
+
+The Polish expectations are literals from the translator's worked example, the one place this skill copies text into a test:
+the count changes the words, so there is no key to compare with.

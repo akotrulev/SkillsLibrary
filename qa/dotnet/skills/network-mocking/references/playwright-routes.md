@@ -9,7 +9,7 @@
 - 1. The route stub and the traffic probe
 - 2. Mocking a response
 - 3. Asserting a call — method and typed payload
-- 4. Asserting a call did NOT happen, and that the page raised no errors
+- 4. Asserting a call did NOT happen
 - 5. Security headers and TLS — at the routing layer
 - 6. Modifying traffic in flight
 - 7. HAR replay and update
@@ -33,7 +33,7 @@ completion signal. Async all the way: every Playwright call is awaited, never `.
 - Assert the app shell's **security headers** and **TLS** details.
 - Modify a real response in flight (force a feature flag) or tag an outgoing request.
 - Replay a committed HAR of a third-party dependency.
-- Show the loading state while a request is **held**, or the offline state.
+- Prove what the app allows while a request is **held**, or while it is offline.
 
 ## When NOT to use
 
@@ -75,6 +75,7 @@ completion signal. Async all the way: every Playwright call is awaited, never `.
 own no lifecycle — the context, and with it every route, is closed after each test.
 
 ```csharp
+using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -92,10 +93,10 @@ public sealed class MockApi(IPage page)
     private static readonly bool HarUpdate = Environment.GetEnvironmentVariable("HAR_UPDATE") == "1";
 
     public Task StubOrdersAsync(IReadOnlyList<Order> orders) =>
-        page.RouteAsync("**/api/orders", route => FulfillJsonAsync(route, 200, "application/json", orders));
+        page.RouteAsync("**/api/orders", route => FulfillJsonAsync(route, HttpStatusCode.OK, "application/json", orders));
 
-    public Task FailOrdersWithAsync(int status) =>
-        page.RouteAsync("**/api/orders", route => FulfillJsonAsync(route, status, "application/problem+json", new { title = "Simulated failure", status }));
+    public Task FailCheckoutWithAsync(HttpStatusCode status) =>
+        page.RouteAsync("**/api/checkout", route => FulfillJsonAsync(route, status, "application/problem+json", new { title = "Simulated failure" }));
 
     public Task BlockAnalyticsAsync() =>
         page.Context.RouteAsync(new Regex(@"google-analytics\.com|segment\.io"), route => route.AbortAsync("blockedbyclient"));
@@ -103,8 +104,8 @@ public sealed class MockApi(IPage page)
     public Task EnableFlagAsync(string flag) =>
         page.RouteAsync("**/api/feature-flags", async route =>
         {
-            var response = await route.FetchAsync();
-            var flags = JsonNode.Parse(await response.TextAsync())!.AsObject();
+            IAPIResponse response = await route.FetchAsync();
+            JsonObject flags = JsonNode.Parse(await response.TextAsync())!.AsObject();
             flags[flag] = true;
             await route.FulfillAsync(new() { Response = response, Body = flags.ToJsonString() });
         });
@@ -115,10 +116,10 @@ public sealed class MockApi(IPage page)
             Headers = new Dictionary<string, string>(route.Request.Headers) { ["x-test-tenant"] = tenantId },
         }));
 
-    public async Task<HeldRequests> HoldOrdersAsync()
+    public async Task<HeldRequests> HoldCheckoutAsync()
     {
-        var held = new HeldRequests();
-        await page.RouteAsync("**/api/orders", held.HoldAsync);
+        HeldRequests held = new();
+        await page.RouteAsync("**/api/checkout", held.HoldAsync);
         return held;
     }
 
@@ -134,10 +135,10 @@ public sealed class MockApi(IPage page)
 
     public Task GoOfflineAsync() => page.Context.SetOfflineAsync(true);
 
-    private static Task FulfillJsonAsync(IRoute route, int status, string contentType, object payload) =>
+    private static Task FulfillJsonAsync(IRoute route, HttpStatusCode status, string contentType, object payload) =>
         route.FulfillAsync(new()
         {
-            Status = status,
+            Status = (int)status,
             ContentType = contentType,
             Body = JsonSerializer.Serialize(payload, JsonSerializerOptions.Web),
         });
@@ -166,14 +167,19 @@ namespace Example.UiTests.Support;
 
 public sealed class Traffic(IPage page)
 {
-    public async Task<IReadOnlyList<string>> RequestedUrlsAsync(Regex url) =>
-        (await page.RequestsAsync()).Select(request => request.Url).Where(url.IsMatch).ToList();
+    public async Task<IReadOnlyList<string>> RequestedUrlsAsync(Regex pattern)
+    {
+        IReadOnlyList<IRequest> requests = await page.RequestsAsync();
+        return requests.Select(request => request.Url).Where(url => pattern.IsMatch(url)).ToList();
+    }
 
-    public Task<IReadOnlyList<string>> PageErrorsAsync() => page.PageErrorsAsync();
-
-    public static T JsonBody<T>(IRequest request) =>
-        request.PostDataJSON()?.Deserialize<T>(JsonSerializerOptions.Web)
-        ?? throw new InvalidOperationException($"{request.Method} {request.Url} has no JSON body; post data: {request.PostData}");
+    public static T JsonBody<T>(IRequest request)
+    {
+        JsonElement body = request.PostDataJSON()
+            ?? throw new InvalidOperationException($"{request.Method} {request.Url} has no JSON body; post data: {request.PostData}");
+        return body.Deserialize<T>(JsonSerializerOptions.Web)
+            ?? throw new InvalidOperationException($"{request.Method} {request.Url} sent a null body");
+    }
 }
 ```
 
@@ -216,113 +222,128 @@ public sealed class Traffic(IPage page)
 
 ## 2. Mocking a response
 
+A mock earns its place when it stages a state the real backend cannot be brought into on demand, and a rule hangs on that state.
+An empty, loading or error screen that no rule hangs on is that screen's rendering: a frontend component test or a manual
+case.
+
 ```csharp
+using System.Net;
+using System.Text.RegularExpressions;
+using Allure.NUnit.Attributes;
 using Example.UiTests.Pages;
 using Example.UiTests.Support;
+using Microsoft.Playwright;
 using NUnit.Framework;
 
 namespace Example.UiTests.Tests;
 
-public class OrdersNetworkTests : BaseTest
+[AllureFeature("Checkout")]
+public class CheckoutNetworkTests : BaseTest
 {
     private MockApi _mockApi = null!;
+    private Traffic _traffic = null!;
     private OrdersPage _ordersPage = null!;
+    private CartPage _cartPage = null!;
 
     [SetUp]
-    public void CreateMockApiAndPage()
+    public void CreateMockApiAndPages()
     {
         _mockApi = new MockApi(Page);
+        _traffic = new Traffic(Page);
         _ordersPage = new OrdersPage(Page);
+        _cartPage = new CartPage(Page);
     }
 
     [Test]
-    public async Task Should_ShowEmptyState_When_ThereAreNoOrders()
+    [Category("regression")]
+    public async Task Should_OfferNoCancellation_When_TheOrderHasShipped()
     {
-        await _mockApi.StubOrdersAsync([]);
+        await _mockApi.StubOrdersAsync([new Order("ord-1", "Shipped", 15_000)]);
 
-        await _ordersPage.NavigateAsync();
+        await _ordersPage.OpenAsync();
 
-        await Expect(_ordersPage.EmptyState, "orders empty state").ToBeVisibleAsync();
+        await Expect(_ordersPage.CancelButton("ord-1"), "cancel button of a shipped order").ToBeDisabledAsync();
     }
 
     [Test]
-    public async Task Should_ShowErrorBanner_When_OrdersApiFails()
+    [Category("critical")]
+    public async Task Should_KeepTheCart_When_TheCheckoutFails()
     {
-        await _mockApi.FailOrdersWithAsync(500);
+        await _mockApi.FailCheckoutWithAsync(HttpStatusCode.InternalServerError);
+        await _cartPage.OpenAsync();
 
-        await _ordersPage.NavigateAsync();
+        await _cartPage.PlaceOrderAsync();
 
-        await Expect(_ordersPage.ErrorBanner, "orders error banner").ToHaveTextAsync("We couldn't load your orders");
+        await Expect(_cartPage.Message, "message after the failed checkout").ToHaveTextAsync("We couldn't place your order. Nothing was charged.");
+        await Expect(_cartPage.Total, "cart total after the failed checkout").ToHaveTextAsync("€150.00");
     }
 }
 ```
 
-- `_mockApi` is a field built in `[SetUp]`, which NUnit runs after `BaseTest` opened the page. Register the
+- NUnit runs this `[SetUp]` after `BaseTest`'s, so the page is open. Register the
   route **before** the navigation or action that fires the request; a route added afterwards catches nothing.
-- `OrdersPage.NavigateAsync()` only navigates; `OpenAsync()` navigates and returns once the list is visible.
-  The difference matters in §8, where the list never arrives while a request is held. `GotoAsync("/orders")`
-  resolves against `BaseTest`'s `BaseURL`.
+- `OpenAsync()` navigates and returns once the page's data is visible. `GotoAsync("/orders")` resolves against
+  `BaseTest`'s `BaseURL`.
 - Every locator the page object returns carries `Describe(...)`, and `Expect(locator, "message")` [1.60] names
   the subject in a failure.
-- §3–§8 are further tests of classes shaped like this one: `_cartPage`, `_appShellPage` and
-  `_traffic = new Traffic(Page)` are fields built in the same `[SetUp]`.
+- §3–§8 are further tests of this class; §5's `_appShellPage` is one more field built in the same `[SetUp]`.
 
 ## 3. Asserting a call — method and typed payload
 
-The page object starts the wait and performs the action in one call, so the request cannot fire first:
+The page object starts the wait and performs the action in one call, so the request cannot fire first. The second method only
+clicks, for a test that expects no request:
 
 ```csharp
 public Task<IRequest> PlaceOrderAsync() =>
-    _page.RunAndWaitForRequestAsync(() => _placeOrder.ClickAsync(), "**/api/checkout");
+    _page.RunAndWaitForRequestAsync(PressPlaceOrderAsync, "**/api/checkout");
+
+public Task PressPlaceOrderAsync() => PlaceOrderButton.ClickAsync();
 ```
 
 ```csharp
 [Test]
-public async Task Should_PostCartTotal_When_OrderIsPlaced()
+[Category("critical")]
+public async Task Should_ChargeTheCartTotal_When_TheOrderIsPlaced()
 {
     await _cartPage.OpenAsync();
 
-    var checkout = await _cartPage.PlaceOrderAsync();
+    IRequest checkout = await _cartPage.PlaceOrderAsync();
 
+    CheckoutRequest body = Traffic.JsonBody<CheckoutRequest>(checkout);
     Assert.Multiple(() =>
     {
         Assert.That(checkout.Method, Is.EqualTo("POST"), $"checkout request method; post data: {checkout.PostData}");
-        Assert.That(Traffic.JsonBody<CheckoutRequest>(checkout), Is.EqualTo(new CheckoutRequest(15_000, "EUR")), "checkout request body");
+        Assert.That(body, Is.EqualTo(new CheckoutRequest(15_000, "EUR")), "checkout request body");
     });
 }
 ```
 
-- The two assertions are one behaviour — "the order is posted with the cart total" — and `Assert.Multiple`
+- The two assertions are one behaviour — "the order is charged at the cart total" — and `Assert.Multiple`
   reports both. Record equality compares every field, and NUnit prints both records on a mismatch, so the
   payload is in the failure — never `Assert.That(bodyMatches(…), Is.True)`, which drops it.
 - For "it was called and answered", `RunAndWaitForResponseAsync(action, response => …)` returns the
   `IResponse`; assert its exact `Status` with the body as the message
   (`ui-test-author/playwright/references/assertions.md` §7).
 
-## 4. Asserting a call did NOT happen, and that the page raised no errors
+## 4. Asserting a call did NOT happen
 
 ```csharp
 [Test]
-public async Task Should_NotCallLegacyPricing_When_CartIsRecalculated()
+[Category("critical")]
+public async Task Should_ChargeNothing_When_TheCartIsAboveTheOrderLimit()
 {
     await _cartPage.OpenAsync();
+    await _cartPage.SetQuantityAsync(100);
 
-    await _cartPage.RecalculateAsync();
+    await _cartPage.PressPlaceOrderAsync();
 
-    Assert.That(await _traffic.RequestedUrlsAsync(new Regex("/api/legacy-pricing")), Is.Empty, "legacy pricing calls");
-}
-
-[Test]
-public async Task Should_RaiseNoPageErrors_When_CartOpens()
-{
-    await _cartPage.OpenAsync();
-
-    Assert.That(await _traffic.PageErrorsAsync(), Is.Empty, "uncaught errors on the cart page");
+    await Expect(_cartPage.Message, "message above the order limit").ToHaveTextAsync("Orders above €10,000 need approval.");
+    IReadOnlyList<string> checkouts = await _traffic.RequestedUrlsAsync(new Regex("/api/checkout$"));
+    Assert.That(checkouts, Is.Empty, "checkout calls");
 }
 ```
 
-- `RecalculateAsync()` returns once the new total is visible. The list is read **after** that signal, or the
-  check passes only because the request had not fired yet.
+- The list is read **after** the message is visible, or the check passes only because the request had not fired yet.
 - `Page.RequestsAsync()`, `ConsoleMessagesAsync()` and `PageErrorsAsync()` [1.56] return the page's most recent
   buffered items — no listener to register, no list to manage. The buffer is capped (100 requests, 200 console
   messages and errors in 1.63), so for a long flow subscribe to `Page.Request` in the class's `[SetUp]` and
@@ -336,21 +357,23 @@ redirects:
 
 ```csharp
 [Test]
+[Category("regression")]
 public async Task Should_SendSecurityHeaders_When_AppShellLoads()
 {
-    var shell = await _appShellPage.OpenAsync();
+    IResponse shell = await _appShellPage.OpenAsync();
 
-    var headers = await shell.AllHeadersAsync();
+    Dictionary<string, string> headers = await shell.AllHeadersAsync();
 
     Assert.That(headers.Keys, Is.SupersetOf(new[] { "content-security-policy", "strict-transport-security", "x-frame-options" }), "security headers on the app shell");
 }
 
 [Test]
+[Category("regression")]
 public async Task Should_NegotiateTls13_When_AppShellLoads()
 {
-    var shell = await _appShellPage.OpenAsync();
+    IResponse shell = await _appShellPage.OpenAsync();
 
-    var tls = await shell.SecurityDetailsAsync();
+    ResponseSecurityDetailsResult? tls = await shell.SecurityDetailsAsync();
 
     Assert.That(tls?.Protocol, Is.EqualTo("TLS 1.3"), $"TLS details of {shell.Url}: issuer {tls?.Issuer}, subject {tls?.SubjectName}");
 }
@@ -391,38 +414,46 @@ public async Task Should_NegotiateTls13_When_AppShellLoads()
 
 ```csharp
 [Test]
-public async Task Should_ShowOfflineBanner_When_NetworkDrops()
+[Category("critical")]
+public async Task Should_KeepTheCart_When_TheNetworkDropsAtCheckout()
 {
-    await _ordersPage.OpenAsync();
-
+    await _cartPage.OpenAsync();
     await _mockApi.GoOfflineAsync();
-    await _ordersPage.RefreshAsync();
 
-    await Expect(_ordersPage.OfflineBanner, "offline banner").ToHaveTextAsync("You are offline");
+    await _cartPage.PlaceOrderAsync();
+
+    await Expect(_cartPage.Message, "message while offline").ToHaveTextAsync("You are offline. Nothing was charged.");
+    await Expect(_cartPage.Total, "cart total while offline").ToHaveTextAsync("€150.00");
 }
 
 [Test]
-public async Task Should_KeepSpinnerVisible_When_OrdersAreStillInFlight()
+[Category("critical")]
+public async Task Should_BlockASecondOrder_When_TheFirstIsStillInFlight()
 {
-    await _mockApi.HoldOrdersAsync();
+    await _mockApi.HoldCheckoutAsync();
+    await _cartPage.OpenAsync();
 
-    await _ordersPage.NavigateAsync();
+    await _cartPage.PlaceOrderAsync();
 
-    await Expect(_ordersPage.Spinner, "orders spinner").ToBeVisibleAsync();
+    await Expect(_cartPage.PlaceOrderButton, "place-order button while the checkout is held").ToBeDisabledAsync();
 }
 
 [Test]
-public async Task Should_ShowOrders_When_HeldRequestIsReleased()
+[Category("critical")]
+public async Task Should_ConfirmTheOrder_When_ASlowCheckoutAnswers()
 {
-    var orders = await _mockApi.HoldOrdersAsync();
-    await _ordersPage.NavigateAsync();
+    MockApi.HeldRequests checkout = await _mockApi.HoldCheckoutAsync();
+    await _cartPage.OpenAsync();
+    await _cartPage.PlaceOrderAsync();
 
-    orders.Release();
+    checkout.Release();
 
-    await Expect(_ordersPage.List, "orders list").ToBeVisibleAsync();
+    await Expect(_cartPage.Message, "message once the checkout answers").ToHaveTextAsync("Order placed");
 }
 ```
 
+- **The failed and the offline checkout prove one rule**, nothing is lost and nothing is charged; the held one proves another,
+  a double click is one order.
 - **Holding is how a test shows a slow response.** The handler awaits the `TaskCompletionSource` and only then
   continues the route. playwright-dotnet dispatches every route on its own task (`_ = OnRouteAsync(route)` in
   v1.63.0's `Page.cs`) and waits for the route to be handled (`RouteHandler.HandleInternalAsync`), so a held
@@ -497,7 +528,7 @@ public async Task Should_ShowOrders_When_HeldRequestIsReleased()
    method that wraps `RunAndWaitForRequestAsync` / `RunAndWaitForResponseAsync`.
 3. Build `MockApi`, `Traffic` and the page objects in the test class's `[SetUp]`.
 4. For a third party, replay a committed HAR with `HarNotFound.Abort`; update it with `HAR_UPDATE=1`, locally.
-5. For loading and offline states, hold the request or go offline — never a sleep.
+5. For a slow or missing network, hold the request or go offline — never a sleep.
 6. Read a failure's trace (`qa/dotnet/skills/evidence-capture`, "Reading a failure"): its network view shows
    which requests were routed and which reached the network.
 

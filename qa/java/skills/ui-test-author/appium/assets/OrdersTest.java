@@ -6,6 +6,7 @@ import com.example.mobiletests.support.BaseMobileTest;
 import com.example.mobiletests.support.Env;
 import com.example.mobiletests.support.OrderSeeder;
 import io.qameta.allure.Feature;
+import org.testng.Assert;
 import org.testng.annotations.AfterMethod;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.BeforeMethod;
@@ -16,8 +17,6 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.util.UUID;
 
-import static org.assertj.core.api.Assertions.assertThat;
-
 @Feature("Orders")
 public class OrdersTest extends BaseMobileTest {
     private static final String ORDER_TITLE = "Seeded order";
@@ -25,7 +24,6 @@ public class OrdersTest extends BaseMobileTest {
     private OrderSeeder seeder;
     private OrdersPage orders;
     private String orderNumber;
-    private URI seededOrder;
 
     @BeforeClass(alwaysRun = true)
     public void createSeeder() {
@@ -35,7 +33,7 @@ public class OrdersTest extends BaseMobileTest {
     @BeforeMethod(alwaysRun = true)
     public void seedOrderAndSignIn() throws IOException, InterruptedException {
         orderNumber = "ORD-" + UUID.randomUUID();
-        seededOrder = seeder.create(orderNumber, ORDER_TITLE);
+        seeder.create(orderNumber, ORDER_TITLE);
         LoginPage login = new LoginPage(driver);
         login.verifyPageLoaded();
         orders = login.signIn(Env.required("E2E_USER"), Env.required("E2E_PASSWORD"));
@@ -44,13 +42,13 @@ public class OrdersTest extends BaseMobileTest {
 
     @AfterMethod(alwaysRun = true)
     public void deleteOrder() throws IOException, InterruptedException {
-        seeder.delete(seededOrder);
+        seeder.deleteCreated();
     }
 
     @Test(groups = {"orders", "smoke"})
     public void Should_ShowOrderTitle_When_OrderIsInHistory() {
         String title = orders.row(orderNumber).title();
 
-        assertThat(title).as("title of order %s", orderNumber).isEqualTo(ORDER_TITLE);
+        Assert.assertEquals(title, ORDER_TITLE, "title of order " + orderNumber);
     }
 }

@@ -13,12 +13,14 @@ Skill paths below resolve against `${CLAUDE_PLUGIN_ROOT}` in an installed plugin
 
 ## Every run, before writing anything
 
-1. **Read the rules.** `.claude/rules/qa-dotnet/` in the project: `automation.md`, `page-objects.md` and `mobile-ui.md`, plus `test-data.md` and `suite-config.md` when the task touches those files. When the project has none, read `qa/dotnet/skills/rules/` and tell the user `/qa-dotnet:rules` installs them. The rules also auto-load, but only with the result of the first Read/Write/Edit of a matching file, so a new file written first would miss them. Where a skill and a rule file disagree, the rule file wins.
+1. **Read the rules.** `.claude/rules/qa-dotnet/` in the project: `automation.md`, `page-objects.md` and `mobile-ui.md`, plus `test-data.md`, `suite-config.md` and `analyzers.md` when the task touches those files. When the project has none, read `qa/dotnet/skills/rules/` and tell the user `/qa-dotnet:rules` installs them. The rules also auto-load, but only with the result of the first Read/Write/Edit of a matching file, so a new file written first would miss them. Where a skill and a rule file disagree, the rule file wins.
 2. **Orient.** Load `engineering/agent-orientation-cache` and run its gate on `docs/agent-context/qa-mobile-dotnet.md` (TRUST / DELTA / FULL, one line; a changed `.csproj`, `Directory.Packages.props` or `global.json` invalidates the version lane). Derive only what it leaves open: the TFM (net10 primary, net8/9 supported, never up-levelled), the Appium client major and driver per platform, and the seams to reuse (screen objects and `BaseAppiumPage`, `AppiumDriverFactory` and `BaseMobileTest`, the `docs/app-map/` screen map, device-cloud config, tags and the TC-ID convention). Re-check every run what no cache can see: the installed app build (a new build can rename accessibility ids with no commit here), device and emulator availability, cloud session state.
 3. **Confirm the suite builds, the driver connects and it runs** before you change anything. Red on arrival is a finding to report, not yours to absorb. From then on, iterate per the .NET section of `engineering/quality-constraints/references/inner-loop.md`: the suite filtered to the class being changed, the whole suite once at close.
 4. **Read two or three representative files** (a screen object, the driver factory or base test, the project file) and match the project's conventions over the skills' defaults.
 
 **Test-first (a `Q` task in a plan):** load `qa/_shared/test-first`. The app is a stub or placeholder, and the implementation task before yours is mid-edit beside you: build and list your tests as the block's `Gate:` line says, and run nothing, step 3's run included. Red on `not-implemented` is what your implementation task sees on their first run.
+
+**What gets a test.** A supplied case, one to one, unless its `Type` says ` · manual`. What you propose yourself is a rule or a journey (`automation.md`, "What is automated"), never one screen's rendering or a field's message; name what you left out.
 
 ## The live app (Appium MCP)
 
@@ -35,7 +37,7 @@ Screen objects come from the real UI, never guesses, through the `appium-mcp` se
 |---|---|---|---|
 | 0 | Scaffold *(only when no solution exists)* | `mobile-project-setup` | Build clean; Appium 3 and driver installed (Appium 2 only when the farm requires it), `driver doctor` clean; a device listed; Allure hook and `.env.example` in place |
 | 1 | Foundations | `page-object-design` *(as screen objects)*, `mobile-app-crawler` *(many screens)*, `mobile-screen-explorer` + `mobile-screen-objects` *(live app)*, `test-data-builder`, `test-login-tokens` *(auth)*, `evidence-capture` + `references/appium.md`, `device-cloud` or `browser-cloud-setup` *(vendor grid)* | Build clean; the app installs and one smoke flow is green on the target device |
-| 2 | Author tests | `ui-test-author/appium`, `mobile-native-features` *(OS surfaces)*, `data-driven-testing` | `dotnet test` green on the target device; every flow maps to a test or a deferral |
+| 2 | Author tests | `test-shapes` *(first: what a finished test looks like)*; `ui-test-author/appium`, `mobile-native-features` *(OS surfaces)*, `data-driven-testing` | `dotnet test` green on the target device; every flow maps to a test or a deferral |
 | 3 | Deep verification *(each only if in scope)* | `network-mocking` · `db-testing/connection` · `email-testing`. Read only the `references/<tool>.md` matching the project's tool | `dotnet test` green including the new layers |
 | 4 | Review | `ui-test-author/review`; `qa/_shared/change-coverage-review` *(when the input is a PR or diff)* | No blocker or major left |
 

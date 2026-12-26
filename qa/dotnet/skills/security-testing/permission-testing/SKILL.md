@@ -4,7 +4,7 @@ description: Use when writing access-control tests in .NET (NUnit + RestSharp) f
 disable-model-invocation: true
 ---
 
-# Security Testing — Access Control / Authorization Matrix (.NET / NUnit)
+# Security Testing — Access Control (.NET / NUnit)
 
 This is the highest-value security testing most teams are missing, and the one security concern you **cannot**
 delegate to a scanner.
@@ -12,300 +12,210 @@ delegate to a scanner.
 > **⚠️ Why this is a functional test, not a scan.** A scanner authenticated as Alice has no way to know that
 > invoice `42` belongs to Bob — the malicious request `GET /invoices/42` is *perfectly well-formed HTTP*.
 > Broken access control is a **logic** flaw, not a **syntax** flaw, so DAST/SAST/fuzzers miss it by design
-> (see `qa/_shared/security/SKILL.md` → "the scanner blind spot"). You catch it by writing tests that **act
-> as one user against another user's objects and assert the request is denied** — in your normal API test
-> framework, reusing your clients, DTOs, and multi-user tokens. OWASP A01:2025 is **#1** and API1/API3/API5
+> (see `qa/_shared/security/SKILL.md` → "the scanner blind spot"). You catch it with tests in your normal API
+> framework, reusing your clients, DTOs and multi-user tokens. OWASP A01:2025 is **#1** and API1/API3/API5
 > are three of the API Top 10 for exactly this reason.
+
+## Three layers, written in this order
+
+| Layer | OWASP | The question | The test |
+|---|---|---|---|
+| 1. **Route walk** | API5:2023 BFLA, API2 | May this *kind of caller* use this route at all? | One test per kind of caller over every route. Never a `401` or `403` test per endpoint |
+| 2. **Whose data** | API1:2023 BOLA / IDOR | May Boris reach **Ana's** invoice, on a route both may use? | One test per verb that reaches the object, plus the list |
+| 3. **Named permission** | API5:2023 / A01 | May *this* clerk refund, when only some clerks may? | One test per permission, with the state read back |
+| and **properties** | API3:2023 | May the caller set or see *this field*? | `references/object-property.md` |
+
+- **Vertical** escalation (a customer calls an operator's function) is layer 1. **Horizontal** (same role, another
+  person's data) is layer 2, and no walk can see it: the walk sends a random id.
+- WSTG ids for the report: `WSTG-ATHZ-02` (layers 1 and 3), `WSTG-ATHZ-04` (layer 2).
 
 ## Stack
 
-- .NET 8, C# (nullable reference types enabled), **NUnit** as the runner, calling through the project's
-  `{Resource}Client` (RestSharp, from `qa/dotnet/skills/api-client-writer`) — never a one-off `RestClient`.
-- Multi-user/role tokens via `qa/dotnet/skills/test-login-tokens` (ROPG to mint a token *as a specific
-  seeded test user*; M2M for service roles). Tokens cached per user for their `ExpiresIn` lifetime, secrets
-  via env read lazily (`Environment.GetEnvironmentVariable`).
-- Record DTOs (`qa/dotnet/skills/api-models`) to assert the *owner's* happy path returns the real
-  body — proving a test isn't trivially always-deny.
-- `[TestCaseSource]` / `[TestCase]` parameterized matrices (CLAUDE.md: no conditional logic in tests — use
-  parameterized tests).
+- .NET 10 (8/9 supported — match the project's TFM), **NUnit**, calling through the project's typed `{Resource}Client`
+  (`qa/dotnet/skills/api-client-writer`) — never a one-off `RestClient`.
+- One token per seeded user, cached for its lifetime, from `qa/dotnet/skills/test-login-tokens`. The samples use the
+  `TokenProvider` of `qa/dotnet/skills/test-shapes`; on Auth0, keep one cached provider per seeded user.
+- Seed at least **two peers of one role** (Ana, Boris), **one caller of each other role**, and for each named permission
+  **one caller of the same role without it**. One identity cannot show horizontal escalation.
 
-## The three authorization flaws this covers
+## 1. The route walk
 
-| OWASP | Flaw | The test | Expected |
-|-------|------|----------|----------|
-| **API1:2023 / A01** | **BOLA / IDOR** (object-level) | Alice requests **Bob's** object by id | `403`/`404` — denied |
-| **API3:2023** | **Object Property Level** (mass-assignment / over-read) | Alice sets a field she may not (`Role`, `IsAdmin`, `OwnerId`) or reads a field she may not (`Ssn`) | field ignored/rejected; sensitive field absent |
-| **API5:2023 / A01** | **BFLA** (function-level) | a regular user calls an **admin-only** endpoint | `403` — denied |
-| (baseline) | **Authentication** | **anonymous** calls a protected endpoint | `401` |
-| (control) | **positive** | the **owner / authorized role** calls their own endpoint | `200` + real body |
+[`test-shapes`](../../test-shapes/SKILL.md) holds the walk as files that build: copy `assets/Access/`. The probe reads the
+service's OpenAPI document and calls every path and verb the caller may **not** use; the policy file says who may.
 
-Two axes of privilege escalation, both covered by the matrix:
-- **Horizontal** — same role, *another user's* data (Alice → Bob's invoice). BOLA.
-- **Vertical** — *higher privilege* than granted (user → admin function). BFLA.
-
-> **403 vs 404 — pin the project's leak policy.** Returning `403 Forbidden` for someone else's object
-> *confirms the object exists* (an enumeration/info leak). Many threat models prefer `404 Not Found` for
-> cross-tenant access so existence isn't disclosed. **Decide the policy per project and assert it
-> explicitly** — don't accept "either 4xx". The `AccessControlAsserts` assertion below takes the expected status so the policy is
-> codified, not assumed.
-
-## The matrix model — the core of the skill
-
-An access-control suite is a **table**, not a pile of ad-hoc tests. Each row is `(caller, action, target,
-expected)`. Seed at least: **two peer users** (Alice, Bob — same role, different ownership) to catch BOLA,
-and **one elevated role** (Admin) to catch BFLA. Drive the table with `[TestCaseSource]` so every cell is
-one independent, named test.
-
-### Fixtures — seeded users and their tokens (cached per user)
-
-```csharp
-// Tests/Security/AccessControl/Actor.cs
-using Tests.Support.Auth; // qa/dotnet/skills/test-login-tokens
-
-namespace Tests.Security.AccessControl;
-
-/// <summary>A test actor = a seeded identity + a lazily-cached bearer token for it.</summary>
-public sealed record Actor(string Name, Func<Task<string>> Token)
+```json
 {
-    // Credentials come from env, read lazily — never inline (CLAUDE.md: no secrets in code).
-    // Each provider caches the token for its lifetime (see test-login-tokens).
-    public static readonly Actor Alice = new("alice", () => Tokens.ForUser("ALICE").GetAccessTokenAsync());
-    public static readonly Actor Bob   = new("bob",   () => Tokens.ForUser("BOB").GetAccessTokenAsync());
-    public static readonly Actor Admin = new("admin", () => Tokens.ForUser("ADMIN").GetAccessTokenAsync());
-    public static readonly Actor Anon  = new("anonymous", () => Task.FromResult(string.Empty)); // no header
-
-    public override string ToString() => Name; // → readable test-case names
+  "rules": [
+    { "prefix": "/invoices", "verbs": ["GET", "POST", "PUT", "DELETE"], "roles": ["customer", "clerk"] },
+    { "prefix": "/admin", "verbs": ["GET", "POST", "DELETE"], "roles": ["operator"] }
+  ],
+  "openByDesign": [
+    { "path": "/health", "verb": "GET", "reason": "The load balancer calls it without a token" }
+  ]
 }
 ```
 
-`Tokens.ForUser("ALICE")` returns a per-user cached `TestUserTokenProvider` (ROPG as that seeded user); see
-`qa/dotnet/skills/test-login-tokens` for the provider + caching. An empty token means no `Authorization`
-header is sent.
-
-### Seed data each actor owns (builders, not inline literals)
-
 ```csharp
-// Tests/Security/AccessControl/OwnedResource.cs
-namespace Tests.Security.AccessControl;
-
-public sealed record OwnedResource(string OwnerName, string Id);
-```
-
-```csharp
-// Tests/Security/AccessControl/InvoiceFixtures.cs
-using ApiTests.Clients;
-using ApiTests.Models.Billing.InvoiceModels;
-
-namespace Tests.Security.AccessControl;
-
-/// <summary>
-/// Create one invoice owned by each peer user, returning their ids. Run once in [OneTimeSetUp]; torn down
-/// in [OneTimeTearDown]. Each test reads these — no test mutates another's fixture (CLAUDE.md: tests are
-/// independent).
-/// </summary>
-public static class InvoiceFixtures
+[Test]
+[Category("critical")]
+public async Task Should_RefuseEveryOperatorRoute_When_TheCallerIsACustomer()
 {
-    public static async Task<(OwnedResource Alice, OwnedResource Bob)> SeedInvoicesAsync()
+    using RouteAccessProbe routeAccessProbe = new(await _tokens.GetTokenAsync(TokenProvider.Ana));
+
+    RouteWalk walk = await routeAccessProbe.WalkAsRoleAsync("customer");
+
+    Assert.Multiple(() =>
     {
-        InvoiceDto alice = new InvoiceClient(await Actor.Alice.Token())
-            .Create(new InvoiceInDto(Amount: 100, Currency: "EUR"), HttpStatusCode.Created);
-        InvoiceDto bob = new InvoiceClient(await Actor.Bob.Token())
-            .Create(new InvoiceInDto(Amount: 200, Currency: "EUR"), HttpStatusCode.Created);
-
-        return (
-            new OwnedResource(Actor.Alice.Name, alice.Id),
-            new OwnedResource(Actor.Bob.Name, bob.Id));
-    }
+        Assert.That(walk.RoutesChecked, Is.Not.Zero, "routes walked");
+        Assert.That(walk.Findings, Is.Empty, walk.Report);
+    });
 }
 ```
 
-### The deny assertion — codify the policy
+- One such test per kind of caller: no token, and each role. A fourth asserts that every route has a line in the policy, so
+  a new endpoint nobody thought about is red on the day it lands.
+- **Never against production**: a route left open acts on the request.
+- A route the OpenAPI document leaves out is not walked. Hubs, sockets and GraphQL need a test of their own.
+
+## 2. Whose data — the headline tests (horizontal)
+
+The test creates the invoice as its owner, acts as the peer, and reads the state back as the owner. That last read is also
+the **positive control**: a service that is down, or that refuses everybody, fails it.
 
 ```csharp
-// Tests/Security/AccessControl/AccessControlAsserts.cs
 using System.Net;
+using Allure.NUnit.Attributes;
+using Example.ApiTests.Clients;
+using Example.ApiTests.Models;
+using Example.ApiTests.Support;
 using NUnit.Framework;
 using RestSharp;
 
-namespace Tests.Security.AccessControl;
+namespace Example.ApiTests.Access;
 
-public static class AccessControlAsserts
+[AllureFeature("Invoice ownership")]
+public sealed class InvoiceOwnershipTests : BaseApiTest
 {
-    /// <summary>
-    /// Assert a request was DENIED at the configured status, and — critically — that **no resource body
-    /// leaked**. A 403 that still returns the object in the body is still a BOLA. Pass the project's chosen
-    /// denial status (403 to deny-and-confirm-existence, 404 to deny-without-disclosure).
-    /// </summary>
-    public static void ExpectDenied(RestResponse response, HttpStatusCode expectedStatus)
+    private InvoiceClient _ownerClient = null!;
+    private InvoiceClient _peerClient = null!;
+    private InvoiceDto _invoice = null!;
+
+    [SetUp]
+    public async Task CreateTheOwnersInvoice()
     {
+        using TokenProvider tokens = new();
+        _ownerClient = new InvoiceClient(await tokens.GetTokenAsync(TokenProvider.Ana));
+        _peerClient = new InvoiceClient(await tokens.GetTokenAsync(TokenProvider.Boris));
+        _invoice = await _ownerClient.CreateAsync(new NewInvoiceDto { Amount = 100m, Currency = "EUR" }, HttpStatusCode.Created);
+        Cleanup.Register(() => _ownerClient.DeleteAsync(_invoice.Id, HttpStatusCode.NoContent));
+    }
+
+    [Test]
+    [Category("critical")]
+    public async Task Should_HideTheInvoice_When_AnotherCustomerReadsIt()
+    {
+        RestResponse refusal = await _peerClient.GetAsync(_invoice.Id);
+
+        ProblemDto problem = _peerClient.ReadProblem(refusal, HttpStatusCode.NotFound);
+        Assert.That(problem.Type, Is.EqualTo("invoice-not-found"), "reason of the refusal");
+    }
+
+    [Test]
+    [Category("critical")]
+    public async Task Should_KeepTheAmount_When_AnotherCustomerChangesIt()
+    {
+        RestResponse refusal = await _peerClient.ChangeAmountAsync(_invoice.Id, 1m);
+
+        InvoiceDto unchanged = await _ownerClient.GetAsync(_invoice.Id, HttpStatusCode.OK);
         Assert.Multiple(() =>
         {
-            Assert.That(response.StatusCode, Is.EqualTo(expectedStatus),
-                "denied requests must use the project's documented status.");
-            // The body must not carry the protected resource. Adjust the predicate to your envelope.
-            Assert.That(response.Content ?? string.Empty, Does.Not.Contain("\"amount\""),
-                "a denied response must not leak the resource body.");
+            Assert.That(refusal.StatusCode, Is.EqualTo(HttpStatusCode.NotFound), refusal.Content);
+            Assert.That(unchanged.Amount, Is.EqualTo(100m), "amount after the refusal");
         });
     }
+
+    [Test]
+    [Category("critical")]
+    public async Task Should_KeepTheInvoice_When_AnotherCustomerDeletesIt()
+    {
+        RestResponse refusal = await _peerClient.DeleteAsync(_invoice.Id);
+
+        InvoiceDto kept = await _ownerClient.GetAsync(_invoice.Id, HttpStatusCode.OK);
+        Assert.Multiple(() =>
+        {
+            Assert.That(refusal.StatusCode, Is.EqualTo(HttpStatusCode.NotFound), refusal.Content);
+            Assert.That(kept, Is.EqualTo(_invoice), "invoice after the refusal");
+        });
+    }
+
+    [Test]
+    [Category("critical")]
+    public async Task Should_LeaveTheInvoiceOutOfTheList_When_TheListIsAnotherCustomers()
+    {
+        IReadOnlyList<InvoiceDto> listed = await _peerClient.ListAsync(HttpStatusCode.OK);
+
+        Assert.That(listed, Has.None.Property(nameof(InvoiceDto.Id)).EqualTo(_invoice.Id), "invoices listed for the peer");
+    }
 }
 ```
 
-## BOLA / IDOR — the headline test (horizontal)
+- The peer calls the client's **raw** overloads (`GetAsync(id)`), which return the response and assert nothing; the owner
+  calls the typed ones (`GetAsync(id, HttpStatusCode.OK)`).
+- **`404` or `403` — pin the project's leak policy.** `403` on somebody else's object confirms that it exists; many threat
+  models want `404`. Decide per project and assert that one status, never "any 4xx".
+- **A refusal that still carries the invoice is still a BOLA.** `ReadProblem` reads the body strictly, so any member that is
+  not part of the problem fails the read, with the body in the message.
+- Test every verb that reaches the object. A cross-customer *change* is often worse than a read, and lists, exports and
+  nested routes (`/customers/{id}/invoices`) leak as well.
+
+## 3. A named permission
+
+Two clerks share a role and a route; only one holds `invoices:refund`. The route walk lets both through, so the permission
+needs its own test, and the state is read back because a refusal that already refunded is the worst case.
 
 ```csharp
-// Tests/Security/AccessControl/InvoiceBolaTests.cs
-using System.Net;
-using ApiTests.Clients;
-using ApiTests.Models.Billing.InvoiceModels;
-using NUnit.Framework;
-using RestSharp;
-using static Tests.Security.AccessControl.AccessControlAsserts;
-
-namespace Tests.Security.AccessControl;
-
-[TestFixture]
-public class InvoiceBolaTests // API1:2023 BOLA — invoice object-level authorization (WSTG-ATHZ-04)
+[Test]
+[Category("critical")]
+public async Task Should_KeepTheInvoicePaid_When_TheClerkMayNotRefund()
 {
-    private static OwnedResource _alice = null!;
-    private static OwnedResource _bob = null!;
+    InvoiceDto invoice = await _invoiceSeeder.SeedPaidAsync(100m);
+    Cleanup.Register(() => _invoiceSeeder.DeleteAsync(invoice.Id));
 
-    [OneTimeSetUp]
-    public async Task SeedAsync() => (_alice, _bob) = await InvoiceFixtures.SeedInvoicesAsync();
+    RestResponse refusal = await _juniorClerkClient.RefundAsync(invoice.Id);
 
-    [OneTimeTearDown]
-    public async Task TearDownAsync()
+    InvoiceDto unchanged = await _juniorClerkClient.GetAsync(invoice.Id, HttpStatusCode.OK);
+    Assert.Multiple(() =>
     {
-        // no try/catch — a cleanup that fails should fail the teardown loudly
-        await new InvoiceClient(await Actor.Alice.Token()).Delete(_alice.Id);
-        await new InvoiceClient(await Actor.Bob.Token()).Delete(_bob.Id);
-    }
-
-    // POSITIVE control — the owner CAN read their own invoice. Proves the suite isn't trivially always-deny.
-    [Test]
-    public async Task Should_ReturnInvoice_When_OwnerReadsOwn()
-    {
-        InvoiceDto invoice = new InvoiceClient(await Actor.Alice.Token())
-            .GetById(_alice.Id, HttpStatusCode.OK); // typed overload → asserts 200 + deserializes
-        Assert.That(invoice.Amount, Is.EqualTo(100));
-    }
-
-    // The matrix of cross-user / privilege rows. 404 here = this project hides existence cross-tenant.
-    private static IEnumerable<TestCaseData> CrossUserRows()
-    {
-        yield return Row(Actor.Alice, "GET bob",    c => c.GetByIdRaw(_bob.Id),                 HttpStatusCode.NotFound);
-        yield return Row(Actor.Alice, "PUT bob",    c => c.UpdateRaw(_bob.Id, new InvoiceInDto(Amount: 1, Currency: "EUR")),
-                         HttpStatusCode.NotFound);
-        yield return Row(Actor.Alice, "DELETE bob", c => c.DeleteRaw(_bob.Id),                  HttpStatusCode.NotFound);
-        yield return Row(Actor.Bob,   "GET alice",  c => c.GetByIdRaw(_alice.Id),               HttpStatusCode.NotFound);
-        yield return Row(Actor.Anon,  "GET alice",  c => c.GetByIdRaw(_alice.Id),               HttpStatusCode.Unauthorized);
-    }
-
-    private static TestCaseData Row(Actor caller, string call, Func<InvoiceClient, RestResponse> send, HttpStatusCode expected) =>
-        new(caller, call, send, expected);
-
-    [TestCaseSource(nameof(CrossUserRows))]
-    public async Task Should_Deny_When_CallerActsOnOthersInvoice(
-        Actor caller, string call, Func<InvoiceClient, RestResponse> send, HttpStatusCode expected)
-    {
-        InvoiceClient client = new InvoiceClient(await caller.Token());
-
-        ExpectDenied(send(client), expected);
-    }
+        Assert.That(refusal.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden), refusal.Content);
+        Assert.That(unchanged.Status, Is.EqualTo("Paid"), "status after the refusal");
+    });
 }
 ```
 
-The `GetByIdRaw`/`UpdateRaw`/`DeleteRaw` variants return the `RestResponse` *without* asserting `200` (that's
-what the client's typed `(args, HttpStatusCode expected)` overloads do) — access-control tests assert the
-**status themselves**, so use the raw overloads (see `qa/dotnet/skills/api-client-writer`). Each row carries
-its call, so the test body has no branch; the lambdas read `_alice` / `_bob` when the test runs, after the seed.
+Here the clerk may see the invoice, so the answer is `403`, not `404`. The refund by the clerk who holds the permission is a
+business rule's own test, in the suite of that rule. A service token with a read scope only is the same case
+(`test-login-tokens` has the sample).
 
-## BFLA — function-level (vertical privilege escalation)
-
-```csharp
-// Tests/Security/AccessControl/AdminBflaTests.cs
-using System.Net;
-using ApiTests.Clients;
-using NUnit.Framework;
-using RestSharp;
-using static Tests.Security.AccessControl.AccessControlAsserts;
-
-namespace Tests.Security.AccessControl;
-
-[TestFixture]
-public class AdminBflaTests // API5:2023 BFLA — admin-only functions reject regular users (WSTG-ATHZ-02)
-{
-    // POSITIVE control — admin CAN.
-    [Test]
-    public async Task Should_ListAllUsers_When_Admin()
-    {
-        RestResponse response = new AdminClient(await Actor.Admin.Token()).ListUsersRaw();
-        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-    }
-
-    private static IEnumerable<TestCaseData> AdminFunctions()
-    {
-        yield return new TestCaseData("ListUsers",
-            (Func<AdminClient, RestResponse>)(c => c.ListUsersRaw()));
-        yield return new TestCaseData("DeleteUser",
-            (Func<AdminClient, RestResponse>)(c => c.DeleteUserRaw("u_123")));
-        yield return new TestCaseData("SetUserRole",
-            (Func<AdminClient, RestResponse>)(c => c.SetUserRoleRaw("u_123", "admin")));
-    }
-
-    [TestCaseSource(nameof(AdminFunctions))]
-    public async Task Should_Deny403_When_RegularUserCallsAdminFunction(
-        string function, Func<AdminClient, RestResponse> call)
-    {
-        AdminClient client = new AdminClient(await Actor.Alice.Token()); // a normal user
-        ExpectDenied(call(client), HttpStatusCode.Forbidden); // must not reach admin functions
-    }
-}
-```
-
-## Object Property Level — API3 (mass-assignment & over-read)
+## 4. Object properties — API3 (mass-assignment & over-read)
 
 A mass-assignment test sends a privileged field the contract does not expose (`OwnerId`, `Role`) and reads the
 object back to prove the server dropped it; an over-read test asserts a sensitive field is absent from the raw
 body of a caller who may not see it. For an API3 test, read `references/object-property.md`.
 
-## Building the matrix from a policy table (scales past a few endpoints)
-
-For a real API, express the policy once as data and generate the rows — one source of truth that doubles as
-documentation of intended access:
-
-```csharp
-// Tests/Security/AccessControl/PolicyRow.cs
-namespace Tests.Security.AccessControl;
-
-public sealed record DeniedCaller(Actor Actor, HttpStatusCode Expected);
-
-public sealed record PolicyRow(
-    string Endpoint,                                       // for the test name
-    Func<string, string, RestResponse> Call,              // (token, id) → raw response
-    Actor Owner,                                           // who may (200)
-    IReadOnlyList<DeniedCaller> Others);                  // who may not, and how it's denied
-// One PolicyRow per protected operation; a [TestCaseSource] expands each row into owner + denied cells.
-// Adding an endpoint = adding a row. A new endpoint with no row is a visible coverage gap.
-```
-
-Tag each case with its OWASP API id and WSTG-ATHZ test id, as the examples above do.
-
 ## Anti-patterns
 
+- **A `401` or `403` test per endpoint.** Many tests that say one thing, and the endpoint nobody wrote one for stays open.
+  *Fix:* the route walk.
 - **Asserting "any 4xx" instead of the policy's exact status.** Hides a `403`-that-leaks-existence when the
-  policy is `404`. *Fix:* `ExpectDenied(response, HttpStatusCode.NotFound | Forbidden | Unauthorized)` — pin it.
-- **Checking the status but not the body.** A `403` that still returns the object in the body is still a
-  BOLA. *Fix:* assert the resource body did not leak.
-- **No positive control.** A suite that only asserts denials passes even if the endpoint is *down* for
-  everyone. *Fix:* always include the owner-can / admin-can happy path.
-- **Reusing one user for everything.** You can't catch *horizontal* escalation with a single identity. *Fix:*
-  seed ≥2 peers + 1 elevated role.
-- **Sharing a mutable fixture across tests** (Alice deletes the invoice Bob's test reads). *Fix:* each peer
-  owns its own seeded row; independent tests (CLAUDE.md).
-- **Testing only `GET`.** IDOR lives in `PUT`/`PATCH`/`DELETE` too — often worse (cross-tenant *mutation*).
-  *Fix:* matrix the verbs.
-- **Minting a token per test / sleeping for auth.** *Fix:* cache per actor via `test-login-tokens`; never
-  `Thread.Sleep` / `Task.Delay` for auth.
-- **Hardcoding credentials/tokens.** *Fix:* env, read lazily via `Environment.GetEnvironmentVariable`.
+  policy is `404`. *Fix:* one status per project, pinned.
+- **Checking the status but not the body or the state.** *Fix:* read the problem strictly, and read the object back as its owner.
+- **No positive control.** A suite that only asserts denials passes even if the endpoint refuses *everyone*. *Fix:* the owner
+  creates the object and reads it back in the same test.
+- **Rows that hold client calls** (`TestCaseData` with a `Func<InvoiceClient, …>`). The report shows a delegate, and the
+  test hides its action. *Fix:* one named test per verb.
+- **Reusing one user for everything.** *Fix:* two peers of one role, and one caller per other role and permission.
+- **Sharing a mutable object across tests** (one test deletes the invoice another reads). *Fix:* each test creates its own.
+- **Minting a token per test / sleeping for auth.** *Fix:* cache per user via `test-login-tokens`.
+- **Hardcoding credentials/tokens.** *Fix:* env, read lazily.
 - **Treating a green access-control suite as "access control is secure."** It covers the rows you wrote;
-  business-logic abuse (API6) still needs a manual pentest. *Fix:* say so; track endpoint coverage.
+  business-logic abuse (API6) still needs a manual pentest. *Fix:* say so.

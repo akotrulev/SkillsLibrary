@@ -62,7 +62,12 @@ java -DAPI_URL=https://api.staging.example.test -jar build/libs/api-tests.jar -t
 A source-tree path (`src/test/resources/orders.csv`) does not exist inside the jar. Every file a test reads lives under `src/test/resources` and is opened through the class loader:
 
 ```java
-try (InputStream rows = OrdersData.class.getClassLoader().getResourceAsStream("data/orders.csv")) {
+public static List<String> orderRows() throws IOException {
+    try (InputStream rows = OrdersData.class.getClassLoader().getResourceAsStream("data/orders.csv")) {
+        Objects.requireNonNull(rows, "data/orders.csv is not on the classpath");
+        return new String(rows.readAllBytes(), StandardCharsets.UTF_8).lines().toList();
+    }
+}
 ```
 
 `Env` reads `env.properties` the same way. A file a test writes (evidence, downloads) goes under the working directory, which the container mounts.
@@ -134,8 +139,8 @@ Build and run:
 
 ```bash
 docker build -t api-tests .
-docker run --rm --user "$(id -u):$(id -g)" -e API_URL -v "$PWD/reports:/reports" api-tests
-docker run --rm --user "$(id -u):$(id -g)" -e API_URL -v "$PWD/reports:/reports" api-tests -groups smoke
+docker run --rm --user "$(id -u):$(id -g)" -e API_URL -e TEST_ENVIRONMENT -v "$PWD/reports:/reports" api-tests
+docker run --rm --user "$(id -u):$(id -g)" -e API_URL -e TEST_ENVIRONMENT -v "$PWD/reports:/reports" api-tests -groups smoke
 docker run --rm --ipc=host -e BASE_URL -e E2E_USER -e E2E_PASSWORD -v "$PWD/reports:/reports" ui-tests
 ```
 
@@ -152,7 +157,7 @@ The container lane in each host reference is two steps, build then run, with the
 
 ```bash
 docker build -t "$SUITE" .
-docker run --rm --user "$(id -u):$(id -g)" -e API_URL -v "$PWD/reports:/reports" "$SUITE"
+docker run --rm --user "$(id -u):$(id -g)" -e API_URL -e TEST_ENVIRONMENT -v "$PWD/reports:/reports" "$SUITE"
 ```
 
 The run step is gating: no `continue-on-error`, no `|| true`. The upload step runs always (`if: always()`, `condition: always()`, `when: always`) so a red run keeps its report. A GitLab Docker-executor job has no daemon by default: it needs the `docker:dind` service, and copies the report out with `docker cp` instead of a bind mount (`gitlab-ci.md`, container lane).

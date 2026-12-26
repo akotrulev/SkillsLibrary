@@ -96,6 +96,7 @@ import com.applitools.eyes.visualgrid.services.RunnerOptions;
 import com.example.uitests.pages.PricingPage;
 import com.example.uitests.support.BaseTest;
 import com.example.uitests.support.EyesConfig;
+import io.qameta.allure.Description;
 import org.testng.annotations.AfterClass;
 import org.testng.annotations.AfterMethod;
 import org.testng.annotations.BeforeClass;
@@ -123,8 +124,8 @@ public class PricingEyesTest extends BaseTest {
         eyes.open(page, "Shop Web", getClass().getSimpleName() + "." + method.getName(), new RectangleSize(1280, 800));
     }
 
-    @Test(groups = "visual",
-          description = "No assertion: the Ultrafast Grid compares this checkpoint; this class's @AfterClass getAllTestResults(true) fails the run on any difference, reviewed in the Applitools dashboard.")
+    @Test(groups = "visual")
+    @Description("No assertion: the Ultrafast Grid compares this checkpoint; this class's @AfterClass getAllTestResults(true) fails the run on any difference, reviewed in the Applitools dashboard.")
     public void Should_MatchApprovedPlanTable_When_PlansLoad() {
         pricingPage.open();
 
@@ -156,8 +157,8 @@ public class PricingEyesTest extends BaseTest {
 - **The gate is `gateOnEyesResults`.** `getAllTestResults(true)` throws when a checkpoint differs; TestNG
   reports it as a failed configuration method of this class, and its message carries the dashboard link. Never
   `eyes.close(true)` per test: it waits for that test alone and serializes the grid.
-- **The test has no assertion, and says so** in `@Test(description = …)` — the TestNG form of the TS lane's
-  `no-assertion` annotation (plan D50).
+- **The test has no assertion, and says so** in Allure's `@Description("No assertion: …")`, the form the TS lane's
+  `no-assertion` annotation (plan D50) takes here; `@Test(description = …)` would replace the test's name in the report.
 
 ## 5. Match levels — the real differentiator
 
@@ -205,7 +206,7 @@ A functional failure in an Eyes class still gets `BaseTest`'s screenshot, trace 
 - **`Thread.sleep` or `waitForTimeout` before `eyes.check`.** *Fix:* the page object's ready signal.
 - **`ignore` where `layout` would do.** *Fix:* Layout keeps the structure asserted.
 - **A new batch per class or shard.** *Fix:* one `APPLITOOLS_BATCH_ID` per run.
-- **An Eyes test without the `description`.** It reads as a forgotten assertion.
+- **An Eyes test without the `@Description("No assertion: …")`.** It reads as a forgotten assertion.
 - **A Maven `+` range.** *Fix:* `5.86.9`, exact.
 
 ## Rules
@@ -215,7 +216,7 @@ A functional failure in an Eyes class still gets `BaseTest`'s screenshot, trace 
   `@AfterMethod(alwaysRun = true)`; `getAllTestResults(true)` in `@AfterClass(alwaysRun = true)`.
 - Prefer a match level (`layout`) over hiding a region; there is no pixel budget.
 - `APPLITOOLS_API_KEY` from the secret store only; one batch id per run.
-- The test states its missing assertion in `@Test(description = "No assertion: …")`.
+- The test states its missing assertion in `@Description("No assertion: …")`.
 - `com.applitools:eyes-playwright-java5:5.86.9`, exact.
 
 ## Cross-references

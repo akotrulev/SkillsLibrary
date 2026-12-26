@@ -6,11 +6,11 @@ disable-model-invocation: true
 
 # QA — API Test Writer (Java / Playwright APIRequestContext + TestNG)
 
-Authors `*Test` classes that test a REST backend through **playwright-java's HTTP client** —
-`APIRequestContext` — instead of RestAssured. It reuses the **DTO + Client + Test** layering of the RestAssured
-sibling (`qa-java:api-tests`): record DTOs from `qa/java/skills/api-models`, a
-`{Resource}Client` with dual raw + typed overloads, test classes that own scenarios and assertions. Only the
-HTTP transport changes; the discipline does not.
+Authors TestNG classes that test a REST backend through **playwright-java's HTTP client** — `APIRequestContext` —
+instead of RestAssured. What is tested and how it reads do not change: the list of rules and access decisions comes
+first, as in the RestAssured sibling (`qa-java:api-tests`), and the tests take the shapes of
+[`test-shapes`](../../test-shapes/SKILL.md). DTOs come from `qa/java/skills/api-models`, and a `{Resource}Client` has raw and
+typed overloads. Only the HTTP transport differs.
 
 > **The discipline this skill encodes** — four ideas that separate a correct Playwright-Java API suite from a
 > RestAssured reflex ported onto the wrong client:
@@ -18,61 +18,59 @@ HTTP transport changes; the discipline does not.
 > 1. **The `APIRequestContext` is the auth boundary, not the call site.** Base URL and the `Authorization`
 >    header are set **once, at context creation** (`playwright.request().newContext(new
 >    APIRequest.NewContextOptions().setBaseURL(...).setExtraHTTPHeaders(...))`). One context per identity —
->    standard, admin, anonymous — never a token parameter threaded through every call.
-> 2. **Contexts and `Playwright` are resources with a lifecycle.** `Playwright.create()` once per class (or
->    suite) in `@BeforeClass`, one context per identity next to it, `ctx.dispose()` for every context and
->    `playwright.close()` in `@AfterClass(alwaysRun = true)`. A leaked context is a leaked driver process.
-> 3. **You are here for one dependency and one report.** The value is that a project already running
->    Playwright-Java for UI gets API tests with zero extra HTTP stack, the same TestNG + Allure wiring, and —
->    for cookie-authenticated apps — a **`storageState`** shared between a logged-in browser context and API
->    calls. If the project has no Playwright UI suite, the stack default is RestAssured
->    (`api-test-author/writer`).
-> 4. **The layering survives the client swap.** Tests still never touch HTTP directly: `{Resource}Client`
->    wraps the context, the raw overload returns Playwright's `APIResponse` unasserted, the typed overload
->    asserts the **exact** status and Jackson-deserializes `response.text()` into the record DTO. The only
->    signature change from the RestAssured client: the constructor takes an **`APIRequestContext`**, because
->    the context — not a `jwt` string — now carries the identity.
+>    standard, admin, anonymous — never a token argument threaded through every call.
+> 2. **Contexts and `Playwright` are resources with a lifecycle.** One `Playwright.create()` per class, one context per
+>    identity beside it, every context disposed and `playwright.close()` in `@AfterClass(alwaysRun = true)`. A leaked
+>    context is a leaked driver process.
+> 3. **You are here for one dependency and one report.** A project already running Playwright-Java for UI gets API
+>    tests with no extra HTTP stack, the same TestNG + Allure wiring, and — for cookie-authenticated apps — a
+>    **`storageState`** shared with a signed-in browser context. Without a Playwright UI suite, the default is
+>    RestAssured (`api-test-author/writer`).
+> 4. **The layering survives the client swap.** `{Resource}Client` wraps the context; its raw overload returns
+>    `APIResponse` unasserted, its typed overload asserts the **exact** status and deserializes the body. The
+>    constructor takes an **`APIRequestContext`**, because the context, not a token string, now carries the identity.
 
 ## Stack
 
 - Java 21, Gradle (Kotlin DSL)
-- **TestNG** — the global default runner (same as the UI suite)
+- **TestNG** — the global default runner (same as the UI suite); its `Assert` and `SoftAssert`
 - **playwright-java** (`com.microsoft.playwright:playwright`, at the pin in the **Versions** table of
   `qa/java/skills/ui-test-author/playwright/SKILL.md`; this skill pins nothing) — `APIRequest` /
   `APIRequestContext` / `APIResponse`; no RestAssured dependency in a Playwright-first project
-- **Jackson** (`jackson-databind` + `jackson-datatype-jsr310`) with **record DTOs** — deserialization lives in
-  the client's typed overloads, never in tests
-- **AssertJ** for status and value assertions; **Allure TestNG** 3.0. Status codes are plain `int`s — no
-  HttpComponents (`org.apache.http.HttpStatus`) on the classpath just for constants
-- Layout mirrors the RestAssured sibling: `models/{api}/{resource}/`, `clients/{api}/`,
-  `tests/{api}/{resource}/`, `base/BaseApiTest.java`
+- **Jackson** (`jackson-databind` + `jackson-datatype-jsr310`) with **record DTOs** — the base client reads and writes
+  every body with the one mapper, never a test
+- **Allure TestNG** 3.0; status constants from `java.net.HttpURLConnection`, so no HttpComponents on the classpath for them
+- Layout mirrors the shapes, all under `src/test/java`: `models/`, `clients/`, `access/`, `support/`, `tests/`
 
 ## Layering contract — who does what
 
 | Layer | Owner skill | Responsibility |
 |-------|-------------|----------------|
-| `models/{api}/{resource}/{Resource}Dto.java` (records) | `qa/java/skills/api-models` | Body shapes, `@JsonProperty` mapping |
-| `clients/{api}/{Resource}Client.java` — constructor takes `APIRequestContext` | `qa/java/skills/api-client-writer` conventions, context-based variant | Request building on the context; raw `APIResponse` overload + typed overload (asserts exact status, Jackson-deserializes) |
-| `base/BaseApiTest.java` | **this skill** | `Playwright` + per-identity context lifecycle (`@BeforeClass`/`@AfterClass`), `newContext(token)` factory method, config via `ConfigurationLoader` |
-| `tests/{api}/{resource}/{Operation}{Resource}Test.java` | **this skill** | Scenario choice, arrange/act/assert, test data, cleanup |
+| `models/{Resource}Dto.java` (records) | `qa/java/skills/api-models` | Body shapes, `@JsonProperty` mapping, `ErrorDto` |
+| `clients/BaseApiClient.java`, `clients/{Resource}Client.java` — constructor takes `APIRequestContext` | `qa/java/skills/api-client-writer` conventions, context-based variant in [`references/templates.md`](references/templates.md) | Request building on the context; raw `APIResponse` overload + typed overload (asserts exact status, deserializes strictly) |
+| `support/BaseApiTest.java` | **this skill** | The `Playwright` and context lifecycle, `newContext(token)`, the teardown registry |
+| `access/` | `test-shapes`, with the context as its transport | The route walk and `route-access.json` |
+| `tests/{Resource}{Rule}Test.java` | **this skill** | One test per rule of the list, test data, cleanup |
 
-If a DTO or client a test needs is missing, run the owner skill first — never call `ctx.get(...)` inline in a
+If a DTO or client a test needs is missing, run the owner skill first — never call `context.get(...)` inline in a
 test to avoid creating a client.
 
 ## Base class template — the lifecycle lives here once
 
-API-only classes drive no browser, so they do not extend J1's `BaseTest`; `BaseApiTest` keeps its lifecycle
+API-only classes drive no browser, so they do not extend the UI suite's `BaseTest`; `BaseApiTest` keeps its lifecycle
 rules (`ui-test-author/playwright/references/lifecycle.md` §1): instance fields, `alwaysRun` hooks,
 `parallel="classes"`, no `@DataProvider(parallel = true)`. A UI test seeds data with `page.request()` inside
-`BaseTest` (`lifecycle.md` §7). An empty token means no `Authorization` header.
+`BaseTest` (`lifecycle.md` §7).
 
 ```java
-package com.{org}.apitests.base;
+package com.example.apitests.support;
 
 import com.microsoft.playwright.APIRequest;
 import com.microsoft.playwright.APIRequestContext;
 import com.microsoft.playwright.Playwright;
+import org.testng.ITestResult;
 import org.testng.annotations.AfterClass;
+import org.testng.annotations.AfterMethod;
 import org.testng.annotations.BeforeClass;
 
 import java.util.ArrayList;
@@ -80,139 +78,110 @@ import java.util.List;
 import java.util.Map;
 
 public abstract class BaseApiTest {
-
-    protected Playwright playwright;
-    private final List<APIRequestContext> createdContexts = new ArrayList<>();
+    protected final TeardownRegistry cleanup = new TeardownRegistry();
+    private final List<APIRequestContext> contexts = new ArrayList<>();
+    private Playwright playwright;
 
     @BeforeClass(alwaysRun = true)
-    public void setUpPlaywright() {
+    public void startPlaywright() {
         playwright = Playwright.create();
     }
 
-    protected APIRequestContext newContext(String token) {
-        APIRequest.NewContextOptions options = new APIRequest.NewContextOptions()
-                .setBaseURL(ConfigurationLoader.get().apiBaseUrl());
-        if (!token.isEmpty()) {
-            options.setExtraHTTPHeaders(Map.of("Authorization", "Bearer " + token));
+    @AfterMethod(alwaysRun = true)
+    public void deleteTestData(ITestResult result) {
+        if (result.isSuccess()) {
+            cleanup.deleteAll();
+        } else {
+            cleanup.keepAll();
         }
-        APIRequestContext context = playwright.request().newContext(options);
-        createdContexts.add(context);
-        return context;
     }
 
     @AfterClass(alwaysRun = true)
-    public void tearDownPlaywright() {
-        createdContexts.forEach(APIRequestContext::dispose);
-        createdContexts.clear();
+    public void stopPlaywright() {
+        contexts.forEach(APIRequestContext::dispose);
         if (playwright != null) {
             playwright.close();
         }
     }
+
+    protected APIRequestContext newContext(String token) {
+        APIRequest.NewContextOptions options = new APIRequest.NewContextOptions()
+                .setBaseURL(Env.apiUrl())
+                .setMaxRedirects(0);
+        if (!token.isEmpty()) {
+            options.setExtraHTTPHeaders(Map.of("Authorization", "Bearer " + token));
+        }
+        APIRequestContext context = playwright.request().newContext(options);
+        contexts.add(context);
+        return context;
+    }
 }
 ```
+
+- A test's registered deletions run in `@AfterMethod`, before `@AfterClass` disposes the contexts they use. `TeardownRegistry` and `Env`
+  are the shapes' own.
+- An empty token sends no `Authorization` header.
+- TestNG runs a superclass's `@BeforeClass` first, so a test class can call `newContext` in its own.
 
 ## Test class template
 
-```java
-package com.{org}.apitests.tests.user.users;
+[`references/templates.md`](references/templates.md) holds the base client, a client, a test class (a refusal that changes nothing,
+another customer's order) and what the route walk changes. No `try`/`catch`/`finally` in a test or a class's hook.
 
-import com.microsoft.playwright.APIResponse;
-import com.{org}.apitests.base.BaseApiTest;
-import com.{org}.apitests.clients.TokenProvider;
-import com.{org}.apitests.clients.user.UserClient;
-import com.{org}.apitests.models.user.users.UserDto;
-import org.testng.annotations.BeforeClass;
-import org.testng.annotations.Test;
+## Request-context options
 
-import java.util.List;
+| Option | Use |
+|---|---|
+| `setBaseURL`, `setExtraHTTPHeaders` | the identity, set once at creation |
+| `setFailOnStatusCode` | stays **off** (the default): the test asserts the exact status with the body; a throw would hide both |
+| `setMaxRedirects` | `0` in the base class: a `3xx` is seen as itself, so the route walk is not fooled by a sign-in page |
+| `setStorageStatePath` | cookie-authenticated apps: share the UI suite's signed-in state |
 
-import static org.assertj.core.api.Assertions.assertThat;
+On 1.63 an `APIRequestContext` has no cookie methods: seed cookies with `setStorageStatePath`, or use `page.request()`, which shares the
+browser context's cookies (`browserContext.addCookies`). From 1.64: `addCookies` / `cookies` / `clearCookies` on the request context.
 
-public class GetUserTest extends BaseApiTest {
+## Rule → pattern
 
-    private UserClient userClient;
-    private UserClient anonymousClient;
+| The test proves | Client overload / identity | Assertion |
+|---|---|---|
+| A limit, fee, tier or state change | **typed**, on the caller's context | the value the rule sets, against a literal; one `@DataProvider` row per tier |
+| A refusal that changes nothing | **raw** | `readError` with the exact status, the reason, the state read back |
+| Whose data | **raw**, on the other customer's context | `404` |
+| Who may call a route | the route walk, one context per kind of caller | the list of open routes is empty |
+| A rule about the body itself (a signed payload the API must refuse) | one named client method that sends the text as bytes | status and reason |
+| An eventually consistent state | **typed**, inside a probe's Awaitility condition | poll on the condition with a timeout, never a fixed wait |
 
-    @BeforeClass(alwaysRun = true)
-    public void setUpClients() {
-        userClient = new UserClient(newContext(TokenProvider.getToken(TestUsers.STANDARD)));
-        anonymousClient = new UserClient(newContext(""));
-    }
-
-    @Test(description = "TC-USER-001")
-    public void Should_ReturnAllUsers_When_Authorized() {
-        List<UserDto> users = userClient.getAll(200);
-
-        assertThat(users).as("users visible to the standard user").isNotEmpty();
-    }
-
-    @Test(description = "TC-USER-002")
-    public void Should_Return401_When_TokenMissing() {
-        APIResponse response = anonymousClient.getAll();
-
-        assertThat(response.status()).as(response.text()).isEqualTo(401);
-    }
-
-    @Test(description = "TC-USER-003")
-    public void Should_ReturnMatchingUser_When_FetchedById() {
-        UserDto fromList = userClient.getAll(200).getLast();
-
-        UserDto fetched = userClient.getById(String.valueOf(fromList.id()), 200);
-
-        assertThat(fetched).isEqualTo(fromList);
-    }
-
-    @Test(description = "TC-USER-004")
-    public void Should_Return404_When_UserDoesNotExist() {
-        APIResponse response = userClient.getById("999999");
-
-        assertThat(response.status()).as(response.text()).isEqualTo(404);
-    }
-}
-```
-
-The body is the status assertion's description, so a wrong status prints what the server said. `UserDto` is a
-record: one `isEqualTo` compares every field.
-
-Create/update flows keep the RestAssured sibling's cleanup discipline: track created ids, delete them in
-`@AfterMethod(alwaysRun = true)`, error bodies deserialized in the test via the client's
-`problem(APIResponse)` method (Jackson behind the scenes — never `new ObjectMapper()` in a test).
-
-## Scenario → pattern matrix
-
-| Scenario | Client overload / identity | Assertion pattern |
-|----------|----------------------------|-------------------|
-| 2xx happy path | **typed** (`int expectedStatus`) on the standard/admin context | DTO returned already status-asserted; compare the record with AssertJ (`isEqualTo` / `usingRecursiveComparison()`) |
-| 401 unauthorized | **raw** on the `newContext("")` client | `assertThat(response.status()).as(response.text()).isEqualTo(401)` |
-| 403 forbidden | **raw** on a wrong-role context | `assertThat(response.status()).as(response.text()).isEqualTo(403)` |
-| 404 not found | **raw** | status assert; deserialize the `ProblemDetails`-style body via the client's `problem` method and assert the error code |
-| 400 validation | **raw** | status assert + error DTO; assert the field name in the errors map |
-| Malformed JSON / extra-missing property | **raw** via `createRaw(String)` / `Map<String, Object>` overload | status assert only — add these overloads following `api-client-writer` when the plan requires them |
-| Eventually-consistent state | **raw/typed** inside an Awaitility `await().untilAsserted(...)` | poll on the condition, never `Thread.sleep` |
+A field's own validation, the `404` for an unknown id and a `401` per endpoint are not in this table: `qa-java.md` says where each is proven.
 
 ## Rules
 
-The standards this skill's output must meet are the qa-java rule files, not a list here: `qa-java.md` (core) and `qa-java-api.md`. Read the project's copy in `.claude/rules/qa-java/`, or the plugin's in `qa/java/skills/rules/` when the project has not installed them (`/qa-java:rules` does). Where they and this skill's recipes disagree, the rule files win.
+The standards this skill's output must meet are the qa-java rule files, not a list here: `qa-java.md` (core) and `qa-java-api.md`. Read the project's copy in `.claude/rules/qa-java/`, or the plugin's in `qa/java/skills/rules/` when the project has not installed them (`/qa-java:rules` does). Where they and this skill's recipes disagree, the rule files win. A finished example of each shape is in [`test-shapes`](../../test-shapes/SKILL.md): read it before the first test.
 
 ## Conventions
 
-- Same layout as the RestAssured sibling: one class per operation (`{Operation}{Resource}Test`), package follows folder, TC-ID in `@Test(description = "TC-…")`. If RestAssured is already established in the suite, stay on that sibling.
-- Every class extends `BaseApiTest`; clients are built in `@BeforeClass` from `newContext(token)` with tokens from `TokenProvider`. Never create a `Playwright` or a context inside a test method; `playwright.close()` runs in `@AfterClass(alwaysRun = true)` and every context is disposed.
-- Identities are contexts: one client field per identity (`userClient`, `adminClient`, `anonymousClient`), the identity set with `setExtraHTTPHeaders` at creation. Never a token argument on a call, never a client rebuilt mid-test. Cookie-auth apps share the UI suite's `storageState` file through `APIRequest.NewContextOptions.setStorageStatePath`.
-- The context keeps `failOnStatusCode` at its default `false`, so the test asserts the status itself: `assertThat(response.status()).as(response.text()).isEqualTo(404)`.
-- On 1.63 an `APIRequestContext` has no cookie methods: seed cookies with `setStorageStatePath`, or use `page.request()`, which shares the browser context's cookies (`browserContext.addCookies`). From 1.64: `addCookies` / `cookies` / `clearCookies` on the request context.
-- JSON bodies are DTOs passed with `RequestOptions.create().setData(dto)` inside the client; deserialization lives in the client's typed overloads and `problem` method.
+- `tests/{Resource}{Rule}Test.java`, `@Feature` on the class; a test carries its area and tier in `groups` and one id, `@TmsLink("TC-ORD-002")`.
+- Every class extends `BaseApiTest`; the clients, one per identity, are built in the class's `@BeforeClass(alwaysRun = true)` from
+  `newContext(token)`. Never a `Playwright` or a context inside a test method, never a client rebuilt mid-test.
+- Identity lives in the context, or in a storage state shared with the UI suite for a cookie-auth app; a token is never threaded through each call.
+- No filter attaches the exchange to Allure here, so every status assertion carries the body in its message, as the base client's do.
+- JSON bodies are DTOs through the base client's `json(...)`, never hand-built JSON and never `setData(dto)`.
+- If RestAssured is already established in the suite, stay on that sibling: one client stack per suite.
+
+## Review
+
+Step 4 of `qa-api-java` reviews a suite this skill wrote with `qa/java/skills/api-test-author/review`, which checks against the rule files
+above; the RestAssured-specific conventions of the `writer` sibling do not apply to an `APIRequestContext` client.
 
 ## Generation steps
 
 1. Confirm the project uses playwright-java (the `com.microsoft.playwright:playwright` dependency). If not,
    stop and route to `api-test-author/writer` — say why.
-2. Determine the **source of truth**: OpenAPI/Swagger spec, test-case document (one test method per TC-ID), or
-   verbal scenarios.
-3. Ensure `BaseApiTest` exists with the `Playwright`/context lifecycle above; create it if missing.
-4. For each resource in scope, verify the record DTOs and the context-based `{Resource}Client` exist — create
-   missing ones via `api-models`, then the client following `api-client-writer` conventions with the
-   `(APIRequestContext)` constructor.
-5. Author one test class per operation from the scenario matrix, one client field per identity in `@BeforeClass`.
-6. Verify every test name follows `Should_X_When_Y` and every TC-ID maps to a test or is explicitly deferred.
-7. Run `./gradlew :apitests:test` — expect 0 failures.
+2. Settle the source of truth and write the list of rules and access decisions, with what was left out
+   (`api-test-author/writer`, "Source of truth" and "First step"), then the scenario × oracle table
+   (`../writer/references/generation-checks.md`). Supplied test cases map one to one.
+3. Ensure `BaseApiTest` and the base client exist; create them from the templates if missing.
+4. Verify the DTOs and the context-based `{Resource}Client` exist; create missing ones via `api-models`, then the client
+   following `api-client-writer` conventions with the `(APIRequestContext)` constructor.
+5. Write or extend the route walk, then one test per rule with its variants as rows.
+6. Map every TC-ID to a test or a named deferral; review with § Review.
+7. Run `./gradlew compileTestJava`, then the new classes with `--tests` — expect 0 failures.

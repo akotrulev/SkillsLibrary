@@ -60,10 +60,10 @@ Every LLM-judged metric takes a `model=` — **pin it to an explicit id+version*
 OpenAI default. Make one fixture and reuse it.
 
 ```python
-# evals/deepeval/conftest.py — the judge is a test artifact: pinned, low-temp, one source of truth
+# evals/deepeval/conftest.py — the judge is a test artifact: pinned, one source of truth
 from deepeval.models import AnthropicModel   # house default per CLAUDE.md (build AI on the latest Claude)
 
-JUDGE = AnthropicModel(model="claude-opus-4-8", temperature=0)   # pin id+version, separate from the SUT
+JUDGE = AnthropicModel(model="claude-opus-4-8")   # pin id+version, separate from the SUT
 ```
 
 > Still calibrate it against a **human-labelled gold set (30–200)** before trusting verdicts — DeepEval gives you
@@ -189,39 +189,32 @@ the benign-input metric suite.
 
 ## Running the spine from .NET — `Process` → `deepeval test run` → `System.Text.Json` → gate
 
-No NuGet embeds DeepEval, so the NUnit gate shells out and parses the JSON snapshot, exactly as the `passive-scan`
-/ `lighthouse-ci` ports do.
+No NuGet embeds DeepEval, so the NUnit gate shells out, exactly as the `passive-scan` / `lighthouse-ci` ports do.
+`EvalCommand` is in `references/details.md`; it starts the CLI by its full path, from the folder that holds `evals/`:
 
 ```csharp
-// Tests/Support/DeepEval.cs — invoke DeepEval as a subprocess, gate NUnit on its exit code, parse JSON for reporting
-using System.Diagnostics;
-using System.Text.Json;
+namespace EvalTests.Support;
 
 public static class DeepEval
 {
-    public static async Task RunGateAsync(string suiteDir = "evals/deepeval", string resultsDir = "evals/.results")
-    {
-        var psi = new ProcessStartInfo("evals/.venv/bin/deepeval", $"test run {suiteDir} --quiet")
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-        psi.Environment["DEEPEVAL_RESULTS_FOLDER"] = resultsDir;
-
-        using var proc = Process.Start(psi)!;
-        await proc.WaitForExitAsync();
-
-        // deepeval exits non-zero when any assert_test fails — that alone is the gate.
-        var latest = Directory.EnumerateFiles(resultsDir).OrderBy(f => f).LastOrDefault();
-        if (latest is not null)
-        {
-            using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(latest));
-            // map each failing test case -> Allure named result (qa-dotnet:test-reports)
-        }
-        Assert.That(proc.ExitCode, Is.Zero, "DeepEval gate failed — a metric scored below threshold");
-    }
+    public static Task<int> RunAsync(string suitePath) =>
+        EvalCommand.RunAsync(Path.Combine(EvalCommand.RootDirectory(), "evals/.venv/bin/deepeval"), "test", "run", suitePath);
 }
 ```
+
+```csharp
+[Test]
+public async Task Should_ScoreAboveEveryThreshold_When_TheDeepEvalSuiteRuns()
+{
+    int exitCode = await DeepEval.RunAsync("evals/deepeval");
+
+    Assert.That(exitCode, Is.Zero, "DeepEval gate");
+}
+```
+
+`deepeval test run` exits non-zero when any `assert_test` fails, and that is the whole gate. Set
+`DEEPEVAL_RESULTS_FOLDER=evals/.results` in the job to keep the JSON results; map its failing cases to named Allure
+results (`qa-dotnet:test-reports`) when the report has to name them.
 
 ## Anti-patterns (DeepEval-specific — the four-ideas anti-patterns from SKILL.md still apply)
 

@@ -25,3 +25,31 @@ Any host: [`references/fat-jar-and-container.md`](references/fat-jar-and-contain
 ## Rules
 
 The standards every tool shares are the qa-java rule file `qa-java-ci.md`, not a list here. Read the project's copy in `.claude/rules/qa-java/`, or the plugin's in `qa/java/skills/rules/` when the project has not installed them (`/qa-java:rules` does). Where it and a tool reference disagree, the rule file wins for anything both cover; each reference adds the rules specific to its tool. Cross-stack conventions live in `qa/cicd/ci-conventions`: load it alongside the tool reference.
+
+**A manual run offers two lists**, the environment and the tier (the GitHub Actions and Azure references, "The manual run"). Production is never on the list, because these tests create data. The chosen name reaches every job as `TEST_ENVIRONMENT`, which the route walk (`qa/java/skills/test-shapes`) will not run without; the tier reaches Gradle as `-Ptier`.
+
+## A private package feed
+
+The `repositories` block of `build.gradle.kts` names both repositories and ties the company's packages to its own. It is committed and holds no credential:
+
+```kotlin
+repositories {
+    mavenCentral()
+    exclusiveContent {
+        forRepository {
+            maven {
+                name = "company"
+                url = uri("https://maven.example.test/releases")
+                credentials(PasswordCredentials::class)
+            }
+        }
+        filter { includeGroupAndSubgroups("com.company") }
+    }
+}
+```
+
+- **`exclusiveContent` is required, not tidy.** `com.company` and the groups under it come from the company's repository only, so a package of that name on Maven Central is never taken; every other package skips the private one.
+- **The credential is two Gradle properties named after the repository**, `companyUsername` and `companyPassword`. The pipeline fills them as the environment variables `ORG_GRADLE_PROJECT_companyUsername` and `ORG_GRADLE_PROJECT_companyPassword`, letter case included, from its secret store, on **every step that runs Gradle**: `compileTestJava`, `test`, `installPlaywrightBrowsers`. The token can only read packages.
+- Without them the build stops before it compiles, with "The following Gradle properties are missing for 'company' credentials", even in a module that uses no company package.
+- On a developer's machine the two properties go into `~/.gradle/gradle.properties`, never into the project's `gradle.properties`.
+- In an image build they are secret mounts, never an `ARG`: `RUN --mount=type=secret,id=feed-user,env=ORG_GRADLE_PROJECT_companyUsername --mount=type=secret,id=feed-token,env=ORG_GRADLE_PROJECT_companyPassword ./gradlew --no-daemon fatJar` in the `Dockerfile`, whose first line then names syntax 1.10 or later, and `docker build --secret id=feed-user,env=ORG_GRADLE_PROJECT_companyUsername --secret id=feed-token,env=ORG_GRADLE_PROJECT_companyPassword .` on the host.

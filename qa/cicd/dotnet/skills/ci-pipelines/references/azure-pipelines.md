@@ -58,6 +58,18 @@ Infer everything else from `.csproj` files and existing `azure-pipelines.yml` if
 ### Top-level pipeline — `azure-pipelines.yml`
 
 ```yaml
+parameters:
+  - name: environment
+    displayName: Environment to test
+    type: string
+    default: staging
+    values: [dev, staging]
+  - name: tier
+    displayName: Highest tier to run (regression runs every tier)
+    type: string
+    default: regression
+    values: [smoke, critical, regression]
+
 trigger:
   branches:
     include: [main]
@@ -78,11 +90,13 @@ variables:
     value: '10.0.x'
   - name: buildConfiguration
     value: Release
+  - name: TEST_ENVIRONMENT
+    value: ${{ parameters.environment }}
   - group: qa-test-secrets
-  - ${{ if eq(variables['Build.Reason'], 'PullRequest') }}:
+  - ${{ if or(eq(variables['Build.Reason'], 'PullRequest'), eq(parameters.tier, 'smoke')) }}:
       - name: TIER_CLAUSE
         value: '&TestCategory=smoke'
-  - ${{ elseif in(variables['Build.Reason'], 'IndividualCI', 'BatchedCI') }}:
+  - ${{ elseif or(in(variables['Build.Reason'], 'IndividualCI', 'BatchedCI'), eq(parameters.tier, 'critical')) }}:
       - name: TIER_CLAUSE
         value: '&(TestCategory=smoke|TestCategory=critical)'
   - ${{ else }}:
@@ -126,7 +140,37 @@ stages:
       - template: pipelines/templates/allure-publish.yml
 ```
 
-The variable group qa-test-secrets is backed by Key Vault through the OIDC service connection. `TIER_CLAUSE` is set once, by `Build.Reason`: the `else` branch (`Schedule`, `Manual`) leaves it empty, so those run every tier.
+The variable group qa-test-secrets is backed by Key Vault through the OIDC service connection. `TIER_CLAUSE` is set once, from `Build.Reason` and the tier parameter: the `else` branch (a schedule, or a manual run left at `regression`) leaves it empty, so those run every tier.
+
+### The manual run
+
+*Run pipeline* shows the two `parameters` as lists, because each has `values`. A run started by a push, a pull request or the schedule takes the defaults.
+
+- **`environment`** becomes the variable `TEST_ENVIRONMENT`, exported to every script step. It picks the Key Vault (`kv-qa-dev`,
+  `kv-qa-staging`, the same secret names in each) and so the address, the accounts and the keys. The route walk reads it too, and refuses to run without it.
+- **Production is not a value**, and has no `kv-qa-…` vault. An environment is added by its vault and its entry in `values`.
+- **`tier`** works as the lanes do: `smoke` alone, `critical` with `smoke`, `regression` for everything. The API suite ignores it while it runs whole in under 5 minutes.
+- Use a parameter with `values`, never a queue-time variable: Azure refuses a value that is not listed.
+
+### A private feed's credential
+
+`nuget.config` is in this skill's `SKILL.md`, "A private package feed". **An Azure Artifacts feed needs no secret**: one task, before the
+first step that restores in each job (the two shards jobs included, whose script builds), signs NuGet in for the rest of the job as the pipeline's build identity:
+
+```yaml
+- task: NuGetAuthenticate@1
+```
+
+A feed gives that identity the *Feed and Upstream Reader* role by default; a project-scoped feed of another project has to add it. A feed
+of another organization or vendor uses a NuGet service connection, whose URL is the one in `nuget.config`:
+
+```yaml
+- task: NuGetAuthenticate@1
+  inputs:
+    nuGetServiceConnections: sc-company-feed
+```
+
+The credential stays in the service connection; no step maps it and no file holds it.
 
 ### Sharded NUnit job — `pipelines/templates/api-tests.yml`
 
@@ -179,8 +223,8 @@ jobs:
           scriptType: bash
           scriptLocation: inlineScript
           inlineScript: |
-            echo "##vso[task.setvariable variable=API_BASE_URL;issecret=false]$(az keyvault secret show --vault-name kv-qa --name api-base-url --query value -o tsv)"
-            echo "##vso[task.setvariable variable=AUTH0_M2M_SECRET;issecret=true]$(az keyvault secret show --vault-name kv-qa --name auth0-m2m --query value -o tsv)"
+            echo "##vso[task.setvariable variable=API_BASE_URL;issecret=false]$(az keyvault secret show --vault-name "kv-qa-$TEST_ENVIRONMENT" --name api-base-url --query value -o tsv)"
+            echo "##vso[task.setvariable variable=AUTH0_M2M_SECRET;issecret=true]$(az keyvault secret show --vault-name "kv-qa-$TEST_ENVIRONMENT" --name auth0-m2m --query value -o tsv)"
 
       - script: |
           read -r SHARD_FILTER < "$(Pipeline.Workspace)/api-shards/$(System.JobPositionInPhase).filter"
@@ -313,9 +357,9 @@ jobs:
           scriptType: bash
           scriptLocation: inlineScript
           inlineScript: |
-            echo "##vso[task.setvariable variable=BASE_URL;issecret=false]$(az keyvault secret show --vault-name kv-qa --name base-url --query value -o tsv)"
-            echo "##vso[task.setvariable variable=E2E_USER;issecret=false]$(az keyvault secret show --vault-name kv-qa --name e2e-user --query value -o tsv)"
-            echo "##vso[task.setvariable variable=E2E_PASSWORD;issecret=true]$(az keyvault secret show --vault-name kv-qa --name e2e-password --query value -o tsv)"
+            echo "##vso[task.setvariable variable=BASE_URL;issecret=false]$(az keyvault secret show --vault-name "kv-qa-$TEST_ENVIRONMENT" --name base-url --query value -o tsv)"
+            echo "##vso[task.setvariable variable=E2E_USER;issecret=false]$(az keyvault secret show --vault-name "kv-qa-$TEST_ENVIRONMENT" --name e2e-user --query value -o tsv)"
+            echo "##vso[task.setvariable variable=E2E_PASSWORD;issecret=true]$(az keyvault secret show --vault-name "kv-qa-$TEST_ENVIRONMENT" --name e2e-password --query value -o tsv)"
 
       - script: |
           read -r SHARD_FILTER < "$(Pipeline.Workspace)/ui-shards/$(System.JobPositionInPhase).filter"
@@ -466,7 +510,7 @@ jobs:
 
 ### k6 perf gate — `pipelines/templates/k6-perf.yml`
 
-k6 returns exit code 99 when thresholds break. The job inherits that exit code and fails — no extra glue needed.
+k6 returns exit code 99 when thresholds break. The job inherits that exit code and fails — no extra glue needed. The stage runs on the schedule only, so the address always comes from staging's vault.
 
 ```yaml
 jobs:
@@ -476,6 +520,16 @@ jobs:
     timeoutInMinutes: 60
     steps:
       - checkout: self
+
+      - task: AzureCLI@2
+        displayName: Resolve target URL
+        inputs:
+          azureSubscription: sc-qa-oidc
+          scriptType: bash
+          scriptLocation: inlineScript
+          inlineScript: |
+            echo "##vso[task.setvariable variable=API_BASE_URL]$(az keyvault secret show --vault-name kv-qa-staging --name api-base-url --query value -o tsv)"
+
       - script: |
           curl -fsSL https://github.com/grafana/k6/releases/download/v0.52.0/k6-v0.52.0-linux-amd64.tar.gz \
             | tar -xz --strip-components=1 -C /tmp/
@@ -498,7 +552,7 @@ jobs:
 
 ### Triggers
 - Explicit `trigger:` (main) and `pr:` branches, plus `schedules`. Avoid implicit branch triggers — the YAML should be the source of truth. A push to main runs `smoke` and `critical`.
-- Nightly `schedules` for the full suite; a `Manual` run behaves like it (no tier filter). PR runs stay under 15 min by skipping perf and visual-regression unless labelled.
+- Nightly `schedules` for the full suite; a `Manual` run picks its environment and tier from two lists and, left at the defaults, behaves like it. Production is never on the list. PR runs stay under 15 min by skipping perf and visual-regression unless labelled.
 - Use `condition: and(succeeded(), eq(variables['Build.Reason'], 'Schedule'))` to gate expensive stages.
 - Only PR runs are cancelled when superseded (`autoCancel: true` under `pr:`); the `trigger:` has no `batch`, so every push to main runs to the end, and a nightly is never cancelled.
 
@@ -551,7 +605,7 @@ jobs:
    - `ci/nunit-shards.sh` from this skill's `SKILL.md`.
    - `azure-pipelines.yml` (top-level) if missing.
    - `pipelines/templates/{build,api-tests,integration-tests,ui-tests,allure-publish,k6-perf}.yml` as needed.
-4. Wire one workload-identity-federation service connection (`sc-qa-oidc`) with read access to the test Key Vault, including the `base-url`, `e2e-user` and `e2e-password` secrets the UI job reads. Document the federated subject string in the pipeline header comment.
+4. Wire one workload-identity-federation service connection (`sc-qa-oidc`) with read access to each environment's test Key Vault (`kv-qa-dev`, `kv-qa-staging`), which holds the secrets the jobs read: `api-base-url`, `auth0-m2m`, `base-url`, `e2e-user` and `e2e-password`. Document the federated subject string in the pipeline header comment.
 5. Dry-run with `az pipelines run --branch <PR-branch>` and check that all expected stages, one UI job per shard, appear in the Azure DevOps UI.
 
 ## Cross-references

@@ -63,39 +63,57 @@ When the golden set labels which chunk-ids are relevant per query, the retriever
 score it with classic IR metrics — no LLM, no cost, no flake. This is `qa-java:data-driven-testing` over retrieval
 results.
 
+The two metrics live beside the suite, not in the test class:
+
 ```java
-// src/test/java/rag/RetrievalMetrics.java — classic IR metrics over a ranked list of chunk-ids
+package llm.support;
+
+import java.util.List;
+
 public final class RetrievalMetrics {
-    public static double recallAtK(List<String> retrieved, List<String> relevant, int k) {
-        var top = Set.copyOf(retrieved.subList(0, Math.min(k, retrieved.size())));
-        return relevant.isEmpty() ? 1.0
-                : (double) relevant.stream().filter(top::contains).count() / relevant.size();
+    private RetrievalMetrics() {
     }
+
+    public static double recall(List<String> retrieved, List<String> relevant) {
+        return (double) relevant.stream().filter(retrieved::contains).count() / relevant.size();
+    }
+
     public static double reciprocalRank(List<String> retrieved, List<String> relevant) {
-        for (int i = 0; i < retrieved.size(); i++) if (relevant.contains(retrieved.get(i))) return 1.0 / (i + 1);
+        for (int rank = 1; rank <= retrieved.size(); rank++) {
+            if (relevant.contains(retrieved.get(rank - 1))) {
+                return 1.0 / rank;
+            }
+        }
         return 0.0;
     }
 }
+```
 
-// src/test/java/rag/RetrievalTest.java — retrieval is a ranking problem; measure rank against labeled relevant ids
-import static rag.RetrievalMetrics.*;
+A row whose answer is not in the corpus has no relevant chunk to find, so `GoldenSet.inTheCorpus()` leaves it out;
+stage 3 tests that path. The two thresholds: recall@5 of at least 0.8, and a reciprocal rank of at least 0.5, which
+means the first relevant chunk is in the top 2.
 
+```java
 public class RetrievalTest {
+    private static final int TOP_CHUNKS = 5;
 
-    private static final int K = 5;
+    private final Retriever retriever = Retriever.fromEnvironment();
 
-    @DataProvider(name = "goldens")
-    public Object[][] goldens() {
-        return GoldenSet.load("golden/rag-cases.json").stream()
-                .map(g -> new Object[]{ g }).toArray(Object[][]::new);
+    @DataProvider
+    public Iterator<GoldenCase> goldenCases() {
+        return GoldenSet.inTheCorpus().iterator();
     }
 
-    @Test(dataProvider = "goldens")
-    public void retrievalFindsTheRelevantChunks(GoldenCase g) {
-        List<String> ranked = retriever.retrieve(g.query(), K);                       // ranked chunk-ids
-        assertThat(recallAtK(ranked,
- g.relevantChunkIds(), K)).isGreaterThanOrEqualTo(0.8);  // recall@5 ≥ 0.8
-        assertThat(reciprocalRank(ranked, g.relevantChunkIds())).isGreaterThanOrEqualTo(0.5); // first relevant in top-2
+    @Test(dataProvider = "goldenCases", groups = {"rag", "regression"})
+    public void Should_RankTheRelevantChunksHigh_When_TheCorpusHasTheAnswer(GoldenCase golden) {
+        List<String> chunkIds = retriever.retrieve(golden.query(), TOP_CHUNKS);
+
+        double recall = RetrievalMetrics.recall(chunkIds, golden.relevantChunkIds());
+        double reciprocalRank = RetrievalMetrics.reciprocalRank(chunkIds, golden.relevantChunkIds());
+        SoftAssert softly = new SoftAssert();
+        softly.assertTrue(recall >= 0.8, "recall " + recall + " of the relevant chunks in " + chunkIds);
+        softly.assertTrue(reciprocalRank >= 0.5, "reciprocal rank " + reciprocalRank + " in " + chunkIds);
+        softly.assertAll();
     }
 }
 ```
@@ -148,8 +166,8 @@ assertions. Pick **one** spine per suite:
 
 - **Ragas** (`references/ragas.md`) — the **RAG-native** framework and the default here: the four canonical RAG
   metrics (Faithfulness, ResponseRelevancy, LLMContextPrecision, LLMContextRecall) plus NoiseSensitivity,
-  FactualCorrectness, and a corpus→test-set **generator**. Python — driven via `ProcessBuilder` + Jackson exactly
-  like promptfoo/DeepEval; pin the evaluator LLM to the house-default Claude.
+  FactualCorrectness, and a corpus→test-set **generator**. Python — driven via `ProcessBuilder` exactly
+  like DeepEval; pin the evaluator LLM to the house-default Claude.
 - **DeepEval** — when the RAG suite lives beside a broader DeepEval suite (its `Contextual*`/`Faithfulness`/
   `AnswerRelevancy` metrics map 1:1 to the triad). See `qa-java:ai-feature-testing`'s `references/deepeval.md`.
 - **promptfoo** — when you want the declarative YAML matrix: `context-faithfulness` / `context-recall` /
@@ -171,7 +189,7 @@ when the prose is fine.
   (retrieval) + stage 2 (generation on fixed context) + stage 3 (triad).
 - **No ground-truth contexts in the golden set.** You cannot compute **recall** — the most common RAG failure goes
   unmeasured. *Fix:* label relevant chunk-ids / reference contexts per row.
-- **Asserting the answer string** (`isEqualTo`). The parent-skill cardinal sin, sharper here: the risk is
+- **Asserting the answer string** (`assertEquals`). The parent-skill cardinal sin, sharper here: the risk is
   *ungrounded* content, not wording. *Fix:* faithfulness + answer-relevance, never the string.
 - **An LLM judge where labeled ranking metrics fit.** Paying a judge to eyeball relevance you could compute as
   recall@k. *Fix:* build labels; deterministic IR metrics for retrieval.

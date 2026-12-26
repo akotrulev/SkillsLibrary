@@ -13,12 +13,14 @@ Skill paths below resolve against `${CLAUDE_PLUGIN_ROOT}` in an installed plugin
 
 ## Every run, before writing anything
 
-1. **Read the rules.** `.claude/rules/qa-dotnet/` in the project: `automation.md`, `page-objects.md` and `desktop-tests.md`, plus `test-data.md` and `suite-config.md` when the task touches those files. When the project has none, read `qa/dotnet/skills/rules/` and tell the user `/qa-dotnet:rules` installs them. The rules auto-load only with the first Read/Write/Edit of a matching file, so a new file written first would miss them. Where a skill and a rule file disagree, the rule file wins. Then load `qa/_shared/desktop-testing`: drivers, the test-id contract, CI hosts.
+1. **Read the rules.** `.claude/rules/qa-dotnet/` in the project: `automation.md`, `page-objects.md` and `desktop-tests.md`, plus `test-data.md`, `suite-config.md` and `analyzers.md` when the task touches those files. When the project has none, read `qa/dotnet/skills/rules/` and tell the user `/qa-dotnet:rules` installs them. The rules auto-load only with the first Read/Write/Edit of a matching file, so a new file written first would miss them. Where a skill and a rule file disagree, the rule file wins. Then load `qa/_shared/desktop-testing`: drivers, the test-id contract, CI hosts.
 2. **Orient.** Load `engineering/agent-orientation-cache` and run its gate on `docs/agent-context/qa-desktop-dotnet.md` (TRUST / DELTA / FULL, one line; a changed `.csproj`, `Directory.Packages.props` or `global.json` invalidates the version lane). Derive only what it leaves open: the TFM (net10 primary, net8/9 supported, never up-levelled), the **lane** (`Appium.WebDriver` or `FlaUI.UIA3` in the csproj: one only), the installed drivers (`appium driver list --installed`), the platform, and the seams to reuse (`BaseWindow`, the driver factory or `AppLauncher`, `BaseDesktopTest`, `missing-testids.md`, tags and the case-id convention). A new app build can rename ids with no commit here, so re-check locators on the windows you touch.
 3. **Confirm the suite builds, the session starts and it runs** before you change anything. Red on arrival is a finding to report, not yours to absorb. From then on, iterate per the .NET section of `engineering/quality-constraints/references/inner-loop.md`: the suite filtered to the class being changed, the whole suite once at close. A session that never starts is usually the host: the macOS Accessibility grants, or a non-interactive Windows session.
 4. **Read two or three representative files** (a window object, `BaseWindow`, the factory or base test) and match the suite's conventions over the skills' defaults.
 
 **Test-first (a `Q` task in a plan):** load `qa/_shared/test-first`. The app is a stub or placeholder, and the implementation task before yours is mid-edit beside you: build and list your tests as the block's `Gate:` line says, and run nothing, step 3's run included. Red on `not-implemented` is what your implementation task sees on their first run.
+
+**What gets a test.** A supplied case, one to one, unless its `Type` says ` · manual`. What you propose yourself is a rule or a journey (`automation.md`, "What is automated"), never one screen's rendering or a field's message; name what you left out.
 
 ## Live-app exploration
 
@@ -34,7 +36,7 @@ Build window objects from the real UI, never from guesses. `appium-mcp` creates 
 |---|---|---|---|
 | 0 | Scaffold *(no solution yet; choose the lane)* | `desktop-project-setup` | `dotnet build` clean; Appium lane: `appium driver list --installed` shows `mac2@4.6.1` or `wincore@3.3.2`; the smoke is green |
 | 1 | Foundations | `page-object-design` *(as window objects)*, `desktop-screen-explorer`, `test-data-builder`, `test-login-tokens` *(auth)*, `evidence-capture` | `dotnet build` clean; the app launches and one smoke runs green on the target host |
-| 2 | Author | `desktop-window-objects`; `ui-test-author/appium` for the NUnit conventions; `data-driven-testing` | `dotnet test` green on the target host; every planned flow maps to a test or a deferral |
+| 2 | Author | `test-shapes` *(first: what a finished test looks like)*; `desktop-window-objects`; `ui-test-author/appium` for the NUnit conventions; `data-driven-testing` | `dotnet test` green on the target host; every planned flow maps to a test or a deferral |
 | 3 | Deep verification *(only what is in scope)* | backend state: `db-testing/connection` · embedded WebView2: Playwright `ConnectOverCDPAsync` per `qa/_shared/desktop-testing` | Green including the new layers |
 | 4 | Review | `ui-test-author/review`; `qa/_shared/change-coverage-review` *(a PR or diff)* | No blocker or major left |
 

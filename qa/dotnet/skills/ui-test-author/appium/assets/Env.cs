@@ -8,11 +8,12 @@ public static class Env
 
     public static string Required(string name)
     {
-        var value = Environment.GetEnvironmentVariable(name);
+        string? value = Environment.GetEnvironmentVariable(name);
         if (string.IsNullOrWhiteSpace(value))
         {
             throw new InvalidOperationException($"Environment variable {name} is not set");
         }
+
         return value;
     }
 }

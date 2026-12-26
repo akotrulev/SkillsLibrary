@@ -8,6 +8,10 @@ disable-model-invocation: true
 
 Scaffolds TestNG fixtures (per CLAUDE.md default) or JUnit 5 classes that boot a real database container per suite, run Flyway / Liquibase migrations once, and clean rows between tests. Uses Spring Boot 3 `@DynamicPropertySource` to inject the container's connection details into the SUT.
 
+**The container is what the rule runs on, not what the test looks into.** The API is the evidence, the database the exception: a test here acts
+and reads through the API. A seeder or probe is written only for a fact no API shows, named with its reason in the project's own rule file.
+`qa/java/skills/db-testing/connection` opens with that question.
+
 ## Inputs needed
 
 1. Engine? (Postgres default; SQL Server / Mongo / Redis on request)
@@ -19,10 +23,10 @@ Infer the rest: Gradle Kotlin DSL (per CLAUDE.md), TestNG (per CLAUDE.md), Sprin
 
 | Question | Default | Override when |
 |---|---|---|
-| Container scope | **Per suite** (`@Suite` shared static) | Per class only if state can't be cleaned |
+| Container scope | **One per JVM** (a `static final` field) | Per class only if state can't be cleaned |
 | Image tag | **Pinned** (`postgres:17.2`) | Never `latest` |
 | Schema lifecycle | **Migrate once** via Flyway at suite init | Per test only for migration rollback tests |
-| Row reset | **db-rider `@DataSet(cleanBefore=true)`** or Spring `@Sql` script | Transactional rollback when test is single-thread non-HTTP |
+| Row reset | **db-rider `@DataSet(cleanBefore = true)`** or Spring `@Sql` script | Transactional rollback when test is single-thread non-HTTP |
 | Connection injection | `@DynamicPropertySource` into Spring `Environment` | Never hardcoded |
 | Parallelism | TestNG `parallel="false"` for integration | Higher only with one container per class + proven isolation |
 
@@ -32,14 +36,12 @@ Infer the rest: Gradle Kotlin DSL (per CLAUDE.md), TestNG (per CLAUDE.md), Sprin
 
 ```kotlin
 dependencies {
-    testImplementation(platform("org.testcontainers:testcontainers-bom:1.20.4"))
-    testImplementation("org.testcontainers:testcontainers")
-    testImplementation("org.testcontainers:postgresql")
-    testImplementation("org.testcontainers:testng")
+    testImplementation(platform("org.testcontainers:testcontainers-bom:2.0.5"))
+    testImplementation("org.testcontainers:testcontainers-postgresql")
     testImplementation("org.springframework.boot:spring-boot-starter-test") {
         exclude(group = "org.junit.jupiter")
     }
-    testImplementation("org.testng:testng:7.10.2")
+    testImplementation("org.testng:testng:7.12.0")
     testImplementation("com.github.database-rider:rider-spring:1.44.0")
     testImplementation("org.flywaydb:flyway-core")
     testImplementation("org.flywaydb:flyway-database-postgresql")
@@ -52,36 +54,46 @@ tasks.named<Test>("test") {
 }
 ```
 
-### Suite-shared container — `src/test/java/.../support/PostgresFixture.java`
+On Testcontainers 1.x the artifact is `org.testcontainers:postgresql`, and the class is the generic `org.testcontainers.containers.PostgreSQLContainer<?>`.
+There is no module for TestNG: the field below needs none.
+
+### Container shared by the JVM — `src/test/java/.../support/PostgresFixture.java`
 
 ```java
-package com.flexinvest.support;
+package com.example.orders.support;
 
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 
 public final class PostgresFixture {
-
-    public static final PostgreSQLContainer<?> POSTGRES =
-        new PostgreSQLContainer<>("postgres:17.2")
+    private static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17.2")
             .withDatabaseName("appdb")
             .withUsername("test")
             .withPassword("test");
 
     static {
         POSTGRES.start();
-        Runtime.getRuntime().addShutdownHook(new Thread(POSTGRES::stop));
     }
 
-    private PostgresFixture() {}
+    private PostgresFixture() {
+    }
+
+    public static void register(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+        registry.add("spring.datasource.username", POSTGRES::getUsername);
+        registry.add("spring.datasource.password", POSTGRES::getPassword);
+    }
 }
 ```
 
-A `static` singleton is the Java idiom for "one container per JVM" — Testcontainers' Ryuk container cleans it on JVM exit; the shutdown hook accelerates teardown in CI.
+- **Nothing stops it by hand.** Testcontainers' Ryuk container removes it when the JVM ends. An `@AfterClass` that stops a `static` container takes the
+  database from every class after the first one, and Spring keeps its cached context pointing at the dead address.
+- Ryuk has to be on: a CI job that sets `TESTCONTAINERS_RYUK_DISABLED` removes the containers itself.
 
 ### Spring Boot integration test base — `IntegrationTestBase.java`
 
 ```java
-package com.flexinvest.support;
+package com.example.orders.support;
 
 import com.github.database.rider.spring.api.DBRider;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -94,82 +106,103 @@ import org.springframework.test.context.testng.AbstractTestNGSpringContextTests;
 public abstract class IntegrationTestBase extends AbstractTestNGSpringContextTests {
 
     @DynamicPropertySource
-    static void registerDatasource(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", PostgresFixture.POSTGRES::getJdbcUrl);
-        registry.add("spring.datasource.username", PostgresFixture.POSTGRES::getUsername);
-        registry.add("spring.datasource.password", PostgresFixture.POSTGRES::getPassword);
-        registry.add("spring.flyway.enabled", () -> "true");
+    static void useThePostgresContainer(DynamicPropertyRegistry registry) {
+        PostgresFixture.register(registry);
     }
 }
 ```
 
-### Concrete test — `TransactionsIT.java`
+### Concrete test — `TransactionIT.java`
 
 ```java
-package com.flexinvest.transactions;
+package com.example.orders.transactions;
 
-import com.flexinvest.support.IntegrationTestBase;
+import com.example.orders.builders.TestTransaction;
+import com.example.orders.clients.TransactionClient;
+import com.example.orders.support.IntegrationTestBase;
 import com.github.database.rider.core.api.dataset.DataSet;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.web.client.TestRestTemplate;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
+import org.apache.http.HttpStatus;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.testng.Assert;
+import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
 
-import static org.testng.Assert.assertEquals;
+import java.math.BigDecimal;
 
-public class TransactionsIT extends IntegrationTestBase {
+public class TransactionIT extends IntegrationTestBase {
+    @LocalServerPort
+    private int port;
 
-    @Autowired
-    private TestRestTemplate http;
+    private TransactionClient transactionClient;
 
-    @Autowired
-    private TransactionRepository repo;
+    @BeforeClass(alwaysRun = true)
+    public void openClient() {
+        transactionClient = new TransactionClient("http://localhost:" + port);
+    }
 
     @Test
-    @DataSet(value = "datasets/empty.yml", cleanBefore = true)
-    public void should_persist_transaction_when_post_returns_created() {
-        var body = new CreateTransactionRequest(1250L, "EUR");
+    @DataSet(cleanBefore = true, skipCleaningFor = "flyway_schema_history")
+    public void Should_BookTheTransactionOnce_When_TheRequestIsRepeated() {
+        TestTransaction transaction = TestTransaction.incoming().amount(new BigDecimal("12.50")).build();
 
-        ResponseEntity<Void> response = http.postForEntity("/transactions", body, Void.class);
+        transactionClient.create(transaction, HttpStatus.SC_CREATED);
+        transactionClient.create(transaction, HttpStatus.SC_OK);
 
-        assertEquals(response.getStatusCode(), HttpStatus.CREATED);
-        assertEquals(repo.count(), 1L);
+        BigDecimal balance = transactionClient.balanceOf(transaction.accountId(), HttpStatus.SC_OK);
+        Assert.assertEquals(balance, new BigDecimal("12.50"), "balance of account " + transaction.accountId());
     }
 }
 ```
+
+- `TransactionClient` is the suite's typed client (`qa-java:api-client-writer`). The application listens on a random port of this JVM, so here its base
+  client takes the address in the constructor and not from `Env`.
+- **The balance is read through the API**, although the database is one connection away.
+- **`skipCleaningFor` keeps Flyway's history.** `cleanBefore` empties every table it finds, that one too, and the next Spring context of the run then
+  finds tables without a history and fails to start.
 
 ### SQL Server variant
 
 ```java
-public static final MSSQLServerContainer<?> MSSQL =
-    new MSSQLServerContainer<>("mcr.microsoft.com/mssql/server:2022-CU14-ubuntu-22.04")
-        .acceptLicense();
+private static final MSSQLServerContainer MSSQL =
+        new MSSQLServerContainer("mcr.microsoft.com/mssql/server:2022-CU14-ubuntu-22.04").acceptLicense();
 ```
+
+The class is `org.testcontainers.mssqlserver.MSSQLServerContainer`, of `testcontainers-mssqlserver`.
 
 ### MongoDB
 
 ```java
-public static final MongoDBContainer MONGO = new MongoDBContainer("mongo:7.0");
+private static final MongoDBContainer MONGO = new MongoDBContainer("mongo:7.0").withReplicaSet();
+
+static {
+    MONGO.start();
+}
+
+@Autowired
+private MongoTemplate mongoTemplate;
 
 @DynamicPropertySource
-static void mongoProps(DynamicPropertyRegistry registry) {
+static void useTheMongoContainer(DynamicPropertyRegistry registry) {
     registry.add("spring.data.mongodb.uri", MONGO::getReplicaSetUrl);
 }
 
-// Per-test cleanup: drop all collections.
-@AfterMethod
-public void clearMongo(MongoTemplate template) {
-    template.getDb().listCollectionNames().forEach(template::dropCollection);
+@AfterMethod(alwaysRun = true)
+public void emptyCollections() {
+    MongoDatabase database = mongoTemplate.getDb();
+    database.listCollectionNames().forEach(name -> database.getCollection(name).deleteMany(new Document()));
 }
 ```
+
+The rows go, the collections stay: dropping a collection drops its unique indexes too, and those are part of what the tests prove. The class is
+`org.testcontainers.mongodb.MongoDBContainer`, of `testcontainers-mongodb`. It starts a single server unless asked for a replica set, which
+transactions need; the 1.x class always made one.
 
 ### Custom wait strategy (generic container only)
 
 ```java
 new GenericContainer<>("ghcr.io/myco/legacy-app:1.4.0")
     .withExposedPorts(8080)
-    .waitingFor(Wait.forHttp("/health").forPort(8080).forStatusCode(200));
+    .waitingFor(Wait.forHttp("/health").forPort(8080).forStatusCode(HttpStatus.SC_OK));
 ```
 
 **Never** `Thread.sleep` — every module ships a correct wait strategy.
@@ -180,11 +213,11 @@ The standards a Testcontainers fixture must meet are the qa-java rule files, not
 
 ## Conventions
 
-- One container per JVM through a `static final` field; fixtures inherit a base that injects through `@DynamicPropertySource`. Parallel classes get one container each in `@BeforeClass`, and prove their isolation.
+- One container per JVM through a `static final` field that no class stops; fixtures inherit a base that injects through `@DynamicPropertySource`. Parallel classes get one container each in `@BeforeClass`, and prove their isolation.
 - Pin the image (`postgres:17.2`) and record the production version beside it.
 - Flyway or Liquibase runs once at context start-up; the test profile sets `ddl-auto: validate` or `none`.
-- Row reset: db-rider `@DataSet(cleanBefore = true)` per test by default; Spring `@Sql(scripts = "cleanup.sql", executionPhase = AFTER_TEST_METHOD)` for trivial cleanups; drop Mongo collections in `@AfterMethod`.
-- On failure, attach the container logs to Allure (`POSTGRES.getLogs()` through `Allure.attachment`, allure-java 3) from a TestNG `IInvokedMethodListener`.
+- Row reset: db-rider `@DataSet(cleanBefore = true, skipCleaningFor = "flyway_schema_history")` per test by default; Spring `@Sql(scripts = "cleanup.sql", executionPhase = AFTER_TEST_METHOD)` for trivial cleanups; empty the Mongo collections in `@AfterMethod(alwaysRun = true)`.
+- On failure, attach the container logs to Allure (`getLogs()` of the container, through `Allure.attachment`, allure-java 3) from a TestNG `IInvokedMethodListener`.
 
 ## Generation steps
 
@@ -193,7 +226,6 @@ The standards a Testcontainers fixture must meet are the qa-java rule files, not
 3. Generate:
    - `support/PostgresFixture.java` (or sibling for other engines)
    - `support/IntegrationTestBase.java`
-   - `support/datasets/empty.yml` (db-rider seed reset)
    - Concrete `{Feature}IT.java`
    - `build.gradle.kts` dependency additions.
 4. Run `./gradlew test --tests "*IT"` — expect green or real assertion failure.

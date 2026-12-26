@@ -93,6 +93,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using Titanium.Web.Proxy;
 using Titanium.Web.Proxy.EventArguments;
+using Titanium.Web.Proxy.Http;
 using Titanium.Web.Proxy.Models;
 
 namespace Example.UiTests.Support.Proxy;
@@ -102,6 +103,7 @@ public sealed record SeenRequest(string Method, string Url, ILookup<string, stri
 public sealed class ProxyControls : IAsyncDisposable
 {
     private static readonly IReadOnlySet<string> SecretHeaders = new HashSet<string>(["authorization", "cookie"], StringComparer.OrdinalIgnoreCase);
+    private static readonly JsonSerializerOptions LogFormat = new() { WriteIndented = true };
     private readonly ProxyServer _proxy = new(userTrustRootCertificate: false);
     private readonly ExplicitProxyEndPoint _endPoint = new(IPAddress.Loopback, 0, decryptSsl: true);
     private readonly ConcurrentQueue<SeenRequest> _seen = new();
@@ -115,20 +117,27 @@ public sealed class ProxyControls : IAsyncDisposable
 
     public static ProxyControls Start()
     {
-        var controls = new ProxyControls();
+        ProxyControls controls = new();
         controls._proxy.Start(changeSystemProxySettings: false);
         return controls;
     }
 
     public string Url => $"http://127.0.0.1:{_endPoint.Port}";
 
-    public IReadOnlyList<SeenRequest> SeenRequests => _seen.ToArray();
+    public IReadOnlyList<T> BodiesPostedTo<T>(string path) =>
+        _seen.Where(request => request.Method == "POST" && request.Url.EndsWith(path, StringComparison.Ordinal))
+            .Select(request => JsonSerializer.Deserialize<T>(request.Body, JsonSerializerOptions.Web)
+                ?? throw new InvalidOperationException($"POST {request.Url} sent a null body"))
+            .ToList();
+
+    public IReadOnlyList<string> RequestedUrlsWith(string urlPart) =>
+        _seen.Select(request => request.Url).Where(url => url.Contains(urlPart, StringComparison.Ordinal)).ToList();
 
     public void FailRequestsTo(string urlPart, HttpStatusCode status) => _faults[urlPart] = status;
 
     public bool IssuedByProxy(X509Certificate2? certificate)
     {
-        using var chain = new X509Chain();
+        using X509Chain chain = new();
         chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
         chain.ChainPolicy.CustomTrustStore.Add(_proxy.CertificateManager.RootCertificate!);
         chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
@@ -138,26 +147,26 @@ public sealed class ProxyControls : IAsyncDisposable
     public async Task WriteTrafficLogAsync(string path)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var log = _seen.Select(request => new
+        string log = JsonSerializer.Serialize(_seen.Select(request => new
         {
             request.Method,
             request.Url,
             Headers = request.Headers
                 .Where(header => !SecretHeaders.Contains(header.Key))
                 .ToDictionary(header => header.Key, header => string.Join(", ", header)),
-        });
-        await File.WriteAllTextAsync(path, JsonSerializer.Serialize(log, new JsonSerializerOptions { WriteIndented = true }));
+        }), LogFormat);
+        await File.WriteAllTextAsync(path, log);
     }
 
     private async Task OnRequestAsync(object sender, SessionEventArgs e)
     {
-        var request = e.HttpClient.Request;
-        var body = request.HasBody ? await e.GetRequestBodyAsString() : string.Empty;
+        Request request = e.HttpClient.Request;
+        string body = request.HasBody ? await e.GetRequestBodyAsString() : string.Empty;
         _seen.Enqueue(new SeenRequest(request.Method, request.Url, request.Headers.ToLookup(header => header.Name, header => header.Value, StringComparer.OrdinalIgnoreCase), body));
-        var fault = _faults.FirstOrDefault(rule => request.Url.Contains(rule.Key, StringComparison.OrdinalIgnoreCase));
+        KeyValuePair<string, HttpStatusCode> fault = _faults.FirstOrDefault(rule => request.Url.Contains(rule.Key, StringComparison.OrdinalIgnoreCase));
         if (fault.Key is not null)
         {
-            e.GenericResponse("""{"title":"Simulated failure"}""", fault.Value, new[] { new HttpHeader("content-type", "application/problem+json") });
+            e.GenericResponse("""{"title":"Simulated failure"}""", fault.Value, [new HttpHeader("content-type", "application/problem+json")]);
         }
     }
 
@@ -181,6 +190,7 @@ public sealed class ProxyControls : IAsyncDisposable
 - **Headers are a lookup**: a name can repeat, and the lookup is case-insensitive, so
   `request.Headers["x-tenant"]` is the sequence of values (empty when absent).
 - **The traffic log is scrubbed** of `Authorization` and `Cookie` before it is written; bodies are left out.
+- **A test reads named values:** `BodiesPostedTo<T>` deserializes the POST bodies, `RequestedUrlsWith` filters the URLs.
 - The one `if` and the fault lookup live in `ProxyControls`; tests stay straight lines.
 
 ## 2. Point the client at the proxy
@@ -188,6 +198,7 @@ public sealed class ProxyControls : IAsyncDisposable
 The proxy is useless until the **client** routes through it.
 
 ```csharp
+using System.Net;
 using OpenQA.Selenium;
 using OpenQA.Selenium.Chrome;
 
@@ -197,7 +208,7 @@ public static class ProxiedClients
 {
     public static IWebDriver Chrome(ProxyControls proxy)
     {
-        var options = new ChromeOptions();
+        ChromeOptions options = new();
         options.AddArgument("--headless=new");
         options.AddArgument($"--proxy-server={proxy.Url}");
         options.AddArgument("--proxy-bypass-list=<-loopback>");
@@ -232,36 +243,38 @@ namespace Example.UiTests.Pages.Selenium;
 
 public sealed class CartScreen(IWebDriver driver, string baseUrl)
 {
-    private static readonly By Total = By.CssSelector("[data-testid='Cart.Total']");
-    private static readonly By Status = By.CssSelector("[data-testid='Cart.Status']");
+    private static readonly By TotalText = By.CssSelector("[data-testid='Cart.Total']");
+    private static readonly By QuantityBox = By.CssSelector("[data-testid='Cart.Quantity']");
     private static readonly By PlaceOrderButton = By.CssSelector("[data-testid='Cart.PlaceOrder']");
-    private static readonly By RecalculateButton = By.CssSelector("[data-testid='Cart.Recalculate']");
-    private static readonly By Outcome = By.CssSelector("[data-testid='Order.Confirmation'], [role='alert']");
+    private static readonly By MessageText = By.CssSelector("[data-testid='Cart.Message']");
     private readonly WebDriverWait _wait = new(driver, TimeSpan.FromSeconds(10));
+
+    public string Total => driver.FindElement(TotalText).Text;
 
     public void Open()
     {
         driver.Navigate().GoToUrl($"{baseUrl}/cart");
-        _wait.Until(d => d.FindElement(Total).Displayed);
+        _wait.Until(d => d.FindElement(TotalText).Text.Length > 0);
+    }
+
+    public void SetQuantity(int quantity)
+    {
+        IWebElement box = driver.FindElement(QuantityBox);
+        box.Clear();
+        box.SendKeys($"{quantity}");
     }
 
     public string PlaceOrder()
     {
         driver.FindElement(PlaceOrderButton).Click();
-        return _wait.Until(d => d.FindElements(Outcome).FirstOrDefault(element => element.Displayed)?.Text);
-    }
-
-    public void Recalculate()
-    {
-        driver.FindElement(RecalculateButton).Click();
-        _wait.Until(d => d.FindElement(Status).Text == "Total updated");
+        _wait.Until(d => d.FindElement(MessageText).Text.Length > 0);
+        return driver.FindElement(MessageText).Text;
     }
 }
 ```
 
 ```csharp
 using System.Net;
-using System.Text.Json;
 using Example.UiTests.Pages.Selenium;
 using Example.UiTests.Support;
 using Example.UiTests.Support.Proxy;
@@ -279,11 +292,12 @@ public class CheckoutProxyTests
     private CartScreen _cart = null!;
 
     [SetUp]
-    public void StartProxyAndBrowser()
+    public void StartProxyAndOpenTheCart()
     {
         _proxy = ProxyControls.Start();
         _driver = ProxiedClients.Chrome(_proxy);
         _cart = new CartScreen(_driver, BaseTest.RequiredEnv("BASE_URL"));
+        _cart.Open();
     }
 
     [TearDown]
@@ -291,47 +305,55 @@ public class CheckoutProxyTests
     {
         if (TestContext.CurrentContext.Result.Outcome.Status == TestStatus.Failed)
         {
-            var log = Path.Combine(TestContext.CurrentContext.WorkDirectory, "playwright-artifacts", $"{GetType().Name}.{TestContext.CurrentContext.Test.Name}.traffic.json");
+            string log = Path.Combine(TestContext.CurrentContext.WorkDirectory, "playwright-artifacts", $"{GetType().Name}.{TestContext.CurrentContext.Test.Name}.traffic.json");
             await _proxy.WriteTrafficLogAsync(log);
             TestContext.AddTestAttachment(log, "proxy traffic");
         }
+
         _driver.Quit();
         await _proxy.DisposeAsync();
     }
 
     [Test]
-    public void Should_PostCartTotal_When_OrderIsPlaced()
+    [Category("critical")]
+    public void Should_ChargeTheCartTotalOnce_When_TheOrderIsPlaced()
     {
-        _cart.Open();
-
         _cart.PlaceOrder();
 
-        var checkouts = _proxy.SeenRequests
-            .Where(request => request.Method == "POST" && request.Url.EndsWith("/api/checkout"))
-            .Select(request => JsonSerializer.Deserialize<CheckoutRequest>(request.Body, JsonSerializerOptions.Web))
-            .ToList();
+        IReadOnlyList<CheckoutRequest> checkouts = _proxy.BodiesPostedTo<CheckoutRequest>("/api/checkout");
         Assert.That(checkouts, Is.EqualTo(new[] { new CheckoutRequest(15_000, "EUR") }), "checkout POSTs seen by the proxy");
     }
 
     [Test]
-    public void Should_NotCallLegacyPricing_When_CartIsRecalculated()
+    [Category("critical")]
+    public void Should_ChargeNothing_When_TheCartIsAboveTheOrderLimit()
     {
-        _cart.Open();
+        _cart.SetQuantity(100);
 
-        _cart.Recalculate();
+        string message = _cart.PlaceOrder();
 
-        Assert.That(_proxy.SeenRequests.Select(request => request.Url).Where(url => url.Contains("/api/legacy-pricing")), Is.Empty, "legacy pricing calls seen by the proxy");
+        IReadOnlyList<string> checkouts = _proxy.RequestedUrlsWith("/api/checkout");
+        Assert.Multiple(() =>
+        {
+            Assert.That(message, Is.EqualTo("Orders above €10,000 need approval."), "message above the order limit");
+            Assert.That(checkouts, Is.Empty, "checkout calls seen by the proxy");
+        });
     }
 
     [Test]
-    public void Should_ShowOrderError_When_CheckoutReturns500()
+    [Category("critical")]
+    public void Should_KeepTheCart_When_TheCheckoutFails()
     {
         _proxy.FailRequestsTo("/api/checkout", HttpStatusCode.InternalServerError);
-        _cart.Open();
 
-        var outcome = _cart.PlaceOrder();
+        string message = _cart.PlaceOrder();
 
-        Assert.That(outcome, Is.EqualTo("We couldn't place your order"), "message shown when checkout fails with 500");
+        string total = _cart.Total;
+        Assert.Multiple(() =>
+        {
+            Assert.That(message, Is.EqualTo("We couldn't place your order. Nothing was charged."), "message after the failed checkout");
+            Assert.That(total, Is.EqualTo("€150.00"), "cart total after the failed checkout");
+        });
     }
 }
 ```
@@ -339,8 +361,8 @@ public class CheckoutProxyTests
 - **No Playwright here, so no `BaseTest`.** The class owns the proxy and the driver through its own
   `[SetUp]` / `[TearDown]`; the cleanup is in the hook, never a `using var` or `try`/`finally` in a test.
   `BaseTest.RequiredEnv` is public and static, so `BASE_URL` is read the same way as in the Playwright lane.
-- **Every read comes after a client-visible signal.** `PlaceOrder()` returns once the confirmation or the error
-  is displayed, `Recalculate()` once the status says so; the captured list is read after that. A "not called"
+- **Every read comes after a client-visible signal.** `PlaceOrder()` returns the message the cart shows, once it shows
+  one; the captured list is read after that. A "not called"
   check read before the signal passes only because the request had not fired yet.
 - **The checkout assertion is one comparison**: the list of deserialized checkout bodies equals exactly one
   expected record. No checkout, two checkouts or a different total all fail, and NUnit prints the list.
@@ -371,7 +393,7 @@ public class CheckoutProxyTests
 
 ### Assertions and waits
 
-- No `Thread.Sleep` and no `Task.Delay` as a wait. Read `SeenRequests` after a client-visible signal.
+- No `Thread.Sleep` and no `Task.Delay` as a wait. Read the captured requests after a client-visible signal.
 - Assert the payload as a deserialized record against one expected value; never a boolean predicate that
   drops the body.
 - `.Result` / `.Wait()` never appear; the proxy's async calls are awaited in the hooks.
@@ -402,7 +424,7 @@ public class CheckoutProxyTests
 2. Add or extend `ProxyControls` — capture in `BeforeRequest`, one intent method per fault, the scrubbed log.
 3. Point the client at `proxy.Url` (`ProxiedClients.Chrome` / `.Http`, or Appium capabilities) and make it
    trust the per-run root.
-4. Drive the flow through the page object to its completion signal, then assert on `SeenRequests` or the
+4. Drive the flow through the page object to its completion signal, then assert on `BodiesPostedTo<T>`, `RequestedUrlsWith` or the
    client-visible outcome.
 5. On failure, read the traffic log beside the other evidence.
 

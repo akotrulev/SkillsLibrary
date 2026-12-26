@@ -2,268 +2,370 @@
 
 Sections moved out of SKILL.md for on-demand loading. Read what the task needs.
 
+Contents: Three layers
+
 ## Three layers
 
-### 1. Operation — `src/main/java/operation/UserOperations.java`
+### 1. Operation — `operations/UserOperations.java`
 
-Operations are **parameterized documents**: variable values travel in a separate `variables` map passed in the
-request body, **never interpolated into the query string** (interpolation invites injection and defeats
-server-side query caching / APQ).
+Operations are **parameterized documents**: variable values travel in a separate `variables` record in the request body, **never interpolated into
+the query string** (interpolation invites injection and defeats server-side query caching / APQ). `uniqueGetUser` is for the persisted-query tests
+only, which need a query the server has never seen.
 
 ```java
-package operation;
+package com.example.apitests.operations;
+
+import java.util.UUID;
 
 public final class UserOperations {
-    private UserOperations() {}
-
     public static final String GET_USER = """
-        query GetUser($id: ID!) {
-          user(id: $id) {
-            id
-            email
-            firstName
-            lastName
-          }
-        }
-        """;
+            query GetUser($id: ID!) {
+              user(id: $id) {
+                id
+                email
+                firstName
+                lastName
+              }
+            }
+            """;
 
     public static final String CREATE_USER = """
-        mutation CreateUser($input: CreateUserInput!) {
-          createUser(input: $input) {
-            id
-            email
-            firstName
-            lastName
-          }
+            mutation CreateUser($input: CreateUserInput!) {
+              createUser(input: $input) {
+                id
+                email
+                firstName
+                lastName
+              }
+            }
+            """;
+
+    public static final String DELETE_USER = """
+            mutation DeleteUser($id: ID!) {
+              deleteUser(id: $id)
+            }
+            """;
+
+    private UserOperations() {
+    }
+
+    public static String uniqueGetUser() {
+        String name = "GetUser" + UUID.randomUUID().toString().replace("-", "");
+        return "query " + name + "($id: ID!) { user(id: $id) { id email firstName lastName } }";
+    }
+}
+```
+
+### 2. Client — `clients/GraphQLBaseClient.java` + `UserGraphQLClient.java`
+
+`execute` POSTs `{ query, variables }` and **always returns the raw `GraphQLResponse<T>`** — it never throws on a GraphQL error, because the test
+decides whether errors are expected. What it does throw on is a body that is not an envelope, with the body in the message. An empty body, as
+middleware sends with a `401`, leaves the status for the test to read. `BaseApiClient` is the one of
+[`test-shapes`](../../../test-shapes/SKILL.md): its `spec()` carries the token and the report, its `MAPPER` fails on an unknown field.
+
+```java
+package com.example.apitests.clients;
+
+import com.example.apitests.models.GraphQLEnvelope;
+import com.example.apitests.models.GraphQLError;
+import com.example.apitests.models.GraphQLRequest;
+import com.example.apitests.models.GraphQLResponse;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JavaType;
+import io.restassured.http.ContentType;
+import io.restassured.response.Response;
+
+import java.util.List;
+
+public abstract class GraphQLBaseClient extends BaseApiClient {
+    private static final String GRAPHQL_PATH = "/graphql";
+
+    protected GraphQLBaseClient(String token) {
+        super(token);
+    }
+
+    protected <T> GraphQLResponse<T> execute(String query, Record variables, Class<T> dataType) {
+        return send(new GraphQLRequest(query, variables, null), dataType);
+    }
+
+    protected <T> GraphQLResponse<T> send(GraphQLRequest request, Class<T> dataType) {
+        Response response = spec().contentType(ContentType.JSON).body(request).post(GRAPHQL_PATH);
+        String body = response.asString();
+        GraphQLEnvelope<T> envelope = body.isEmpty() ? new GraphQLEnvelope<>(null, null) : readEnvelope(body, dataType);
+        List<GraphQLError> errors = envelope.errors() == null ? List.of() : envelope.errors();
+        return new GraphQLResponse<>(response.statusCode(), envelope.data(), errors);
+    }
+
+    private static <T> GraphQLEnvelope<T> readEnvelope(String body, Class<T> dataType) {
+        JavaType type = MAPPER.getTypeFactory().constructParametricType(GraphQLEnvelope.class, dataType);
+        try {
+            return MAPPER.readValue(body, type);
+        } catch (JsonProcessingException e) {
+            throw new AssertionError(
+                    "No GraphQL envelope of " + dataType.getSimpleName() + ": " + e.getMessage() + "\nPayload: " + body, e);
         }
-        """;
-}
-```
-
-### 2. Action — `src/main/java/action/GraphQLAction.java` + `UserGraphQLAction.java`
-
-`execute` POSTs `{ query, variables }` and returns the deserialized **raw `GraphQLResponse<T>`** — it never
-throws on a GraphQL error, because the test decides whether errors are expected.
-
-```java
-package action;
-
-import io.restassured.builder.RequestSpecBuilder;
-import io.restassured.common.mapper.TypeRef;
-import io.restassured.specification.RequestSpecification;
-import pojo.GraphQLResponse;
-import config.Env;
-
-import java.util.HashMap;
-import java.util.Map;
-
-import static io.restassured.RestAssured.given;
-
-public abstract class GraphQLAction {
-    private static final String ENDPOINT = Env.required("GRAPHQL_ENDPOINT");   // e.g. https://api.example.com/graphql
-    protected final Map<String, String> headers = new HashMap<>();
-
-    protected <T> GraphQLResponse<T> execute(String query, Map<String, Object> variables, TypeRef<GraphQLResponse<T>> typeRef) {
-        return send(Map.of("query", query, "variables", variables == null ? Map.of() : variables), typeRef);
-    }
-
-    // Forwards `extensions` too — used by the persisted-query tests.
-    protected <T> GraphQLResponse<T> executeRaw(Map<String, Object> payload, TypeRef<GraphQLResponse<T>> typeRef) {
-        return send(payload, typeRef);
-    }
-
-    private <T> GraphQLResponse<T> send(Map<String, Object> payload, TypeRef<GraphQLResponse<T>> typeRef) {
-        RequestSpecification spec = new RequestSpecBuilder()
-                .addHeaders(headers)
-                .setContentType("application/json")
-                .setBody(payload)
-                .build();
-        // Capture the HTTP status onto the envelope, then return it raw — NO assertion, NO throw on errors[].
-        var response = given().spec(spec).when().post(ENDPOINT);
-        GraphQLResponse<T> envelope = response.as(typeRef);
-        envelope.setStatus(response.getStatusCode());
-        return envelope;
     }
 }
 ```
 
+`constructParametricType` tells Jackson what `T` is. `MAPPER.readValue(body, GraphQLEnvelope.class)` compiles too, and hands back a `LinkedHashMap`
+as `data`, which fails with a `ClassCastException` in the test.
+
+The client holds one identity, given in the constructor; an empty token is the anonymous caller.
+
 ```java
-package action;
+package com.example.apitests.clients;
 
-import io.restassured.common.mapper.TypeRef;
-import operation.UserOperations;
-import pojo.CreateUserData;
-import pojo.CreateUserInput;
-import pojo.GetUserData;
-import pojo.GraphQLResponse;
-import config.Env;
+import com.example.apitests.models.CreateUserData;
+import com.example.apitests.models.CreateUserInput;
+import com.example.apitests.models.CreateUserVariables;
+import com.example.apitests.models.DeleteUserData;
+import com.example.apitests.models.GetUserData;
+import com.example.apitests.models.GraphQLResponse;
+import com.example.apitests.models.UserIdVariables;
+import com.example.apitests.operations.UserOperations;
 
-import java.util.Map;
-
-public class UserGraphQLAction extends GraphQLAction {
-
-    public static UserGraphQLAction authenticated() {
-        UserGraphQLAction action = new UserGraphQLAction();
-        action.headers.put("authorization", "Bearer " + Env.required("GRAPHQL_TOKEN"));
-        return action;
+public final class UserGraphQLClient extends GraphQLBaseClient {
+    public UserGraphQLClient(String token) {
+        super(token);
     }
-
-    public static UserGraphQLAction anonymous() {
-        return new UserGraphQLAction();
-    }
-
-    private UserGraphQLAction() {}
 
     public GraphQLResponse<GetUserData> getUser(String id) {
-        return execute(UserOperations.GET_USER, Map.of("id", id), new TypeRef<>() {});
+        return execute(UserOperations.GET_USER, new UserIdVariables(id), GetUserData.class);
     }
 
     public GraphQLResponse<CreateUserData> createUser(CreateUserInput input) {
-        return execute(UserOperations.CREATE_USER, Map.of("input", input), new TypeRef<>() {});
+        return execute(UserOperations.CREATE_USER, new CreateUserVariables(input), CreateUserData.class);
+    }
+
+    public GraphQLResponse<DeleteUserData> deleteUser(String id) {
+        return execute(UserOperations.DELETE_USER, new UserIdVariables(id), DeleteUserData.class);
     }
 }
 ```
 
-### 3. POJO — `src/main/java/pojo/`
+### 3. Models — `models/`
 
-Lombok data classes. The `*Data` POJO models the **selection set**; the error envelope is shared. Use
-`@JsonProperty` where a JSON name differs from the Java field. A `*Data` POJO carries no
-`@JsonIgnoreProperties`: the suite's mapper fails on an unknown property (`api-models`), and the selection set
-names every field the response may hold. Only the three envelope types below ignore unknowns, because the
-GraphQL spec lets a server add top-level and `extensions` keys the test does not select.
+Records, one per file. The request leaves out what it does not carry: a query without a hash, or a hash without its query.
 
 ```java
-package pojo;
+package com.example.apitests.models;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
+
+@JsonInclude(JsonInclude.Include.NON_NULL)
+public record GraphQLRequest(
+        @JsonProperty("query") String query,
+        @JsonProperty("variables") Record variables,
+        @JsonProperty("extensions") RequestExtensions extensions
+) {
+}
+```
+
+```java
+package com.example.apitests.models;
+
+import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.commons.codec.digest.DigestUtils;
+
+public record RequestExtensions(@JsonProperty("persistedQuery") PersistedQuery persistedQuery) {
+    public static RequestExtensions persisted(String query) {
+        return new RequestExtensions(new PersistedQuery(1, DigestUtils.sha256Hex(query)));
+    }
+
+    public record PersistedQuery(@JsonProperty("version") int version, @JsonProperty("sha256Hash") String sha256Hash) {
+    }
+}
+```
+
+`DigestUtils` is Commons Codec, which RestAssured brings.
+
+`GraphQLEnvelope` is the body as it arrives, `GraphQLResponse` is what the client hands the test, with the HTTP status folded in. The envelope
+types ignore unknown fields, because the GraphQL spec lets a server add `extensions` and `locations` that no test selects. The `*Data` records do
+not: the selection set names every field the response may hold, so the strict mapper stands.
+
+```java
+package com.example.apitests.models;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
-import lombok.AllArgsConstructor;
-import lombok.Builder;
-import lombok.Data;
-import lombok.NoArgsConstructor;
+import com.fasterxml.jackson.annotation.JsonProperty;
 
 import java.util.List;
 
-// The envelope as it arrives: { "data": {...}, "errors": [...] }. `status` is set by the action (not in the JSON).
-@Data @NoArgsConstructor @AllArgsConstructor
 @JsonIgnoreProperties(ignoreUnknown = true)
-public class GraphQLResponse<T> {
-    private int status;            // HTTP — set by the action, almost always 200
-    private T data;                // present on success AND on partial success
-    private List<GraphQLError> errors;   // present on full OR partial failure
+public record GraphQLEnvelope<T>(
+        @JsonProperty("data") T data,
+        @JsonProperty("errors") List<GraphQLError> errors
+) {
 }
 ```
 
 ```java
-package pojo;
+package com.example.apitests.models;
 
-import lombok.Data;
 import java.util.List;
 
-@Data
-@com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
-public class GraphQLError {
-    private String message;
-    private List<Object> path;             // names the failing field, e.g. ["billingProfile"]
-    private GraphQLErrorExtensions extensions;
+public record GraphQLResponse<T>(int status, T data, List<GraphQLError> errors) {
+    public T readData() {
+        if (data == null || !errors.isEmpty()) {
+            throw new AssertionError("Expected data without errors, got " + status + ": " + errors);
+        }
+        return data;
+    }
+
+    public GraphQLError readError() {
+        if (errors.size() != 1) {
+            throw new AssertionError("Expected one error, got " + errors.size() + " and " + status + ": " + errors);
+        }
+        return errors.getFirst();
+    }
 }
 ```
 
 ```java
-package pojo;
+package com.example.apitests.models;
 
-import lombok.Data;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonProperty;
 
-@Data
-@com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
-public class GraphQLErrorExtensions {
-    private String code;                   // "NOT_FOUND", "FORBIDDEN", "BAD_USER_INPUT", ...
+import java.util.List;
+import java.util.stream.Collectors;
+
+@JsonIgnoreProperties(ignoreUnknown = true)
+public record GraphQLError(
+        @JsonProperty("message") String message,
+        @JsonProperty("path") List<Object> path,
+        @JsonProperty("extensions") Extensions extensions
+) {
+    public String code() {
+        return extensions == null ? "" : extensions.code();
+    }
+
+    public String field() {
+        return path == null ? "" : path.stream().map(String::valueOf).collect(Collectors.joining("."));
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record Extensions(@JsonProperty("code") String code) {
+    }
 }
 ```
 
+- **`readData()` is the gate of a happy path**: errors, or no data, fail the test there, with every error in the message. `readError()` is the
+  gate of a refusal.
+- A `path` mixes field names and list indexes, so its items are of type `Object`; `field()` joins them (`users.0.email`).
+
+The per-operation records model the **selection set**, no more. `user` may be `null` (a user that is not there is `null` plus an error); a
+mutation's payload is not nullable in the schema, so a refused mutation makes the whole of `data` null:
+
 ```java
-package pojo;
+public record User(
+        @JsonProperty("id") String id,
+        @JsonProperty("email") String email,
+        @JsonProperty("firstName") String firstName,
+        @JsonProperty("lastName") String lastName
+) {
+}
 
-import lombok.AllArgsConstructor; import lombok.Builder; import lombok.Data; import lombok.NoArgsConstructor;
+public record GetUserData(@JsonProperty("user") User user) {
+}
 
-@Data @NoArgsConstructor @AllArgsConstructor @Builder
-public class UserPojo { private String id; private String email; private String firstName; private String lastName; }
+public record CreateUserData(@JsonProperty("createUser") User createUser) {
+}
 
-// Per-operation data shapes (the selection set):
-@Data @NoArgsConstructor @AllArgsConstructor
-class GetUserData { private UserPojo user; }          // `user` nullable — not-found returns null + an errors[] entry
-
-@Data @NoArgsConstructor @AllArgsConstructor
-class CreateUserData { private UserPojo createUser; }
-
-@Data @AllArgsConstructor
-class CreateUserInput { private String email; private String firstName; private String lastName; }
+public record DeleteUserData(@JsonProperty("deleteUser") String deleteUser) {
+}
 ```
 
-### 4. Test — `src/test/java/user/UserGraphQLTest.java`
-
-Status first (it's 200 — assert it, but it is *not* the gate), then the **envelope** is the gate.
+What the operations take, the variables record named for what it holds:
 
 ```java
-package user;
+public record CreateUserInput(
+        @JsonProperty("email") String email,
+        @JsonProperty("firstName") String firstName,
+        @JsonProperty("lastName") String lastName
+) {
+}
 
-import action.UserGraphQLAction;
-import base.BaseTest;
+public record CreateUserVariables(@JsonProperty("input") CreateUserInput input) {
+}
+
+public record UserIdVariables(@JsonProperty("id") String id) {
+}
+```
+
+### 4. Test — `tests/UserGraphQLTest.java`
+
+`BaseApiTest`, `cleanup` and `TokenProvider` are those of [`test-shapes`](../../../test-shapes/SKILL.md). The status is asserted, `200` for a refusal
+too, but the **envelope** is the gate.
+
+```java
+package com.example.apitests.tests;
+
+import com.example.apitests.clients.TokenProvider;
+import com.example.apitests.clients.UserGraphQLClient;
+import com.example.apitests.models.CreateUserData;
+import com.example.apitests.models.CreateUserInput;
+import com.example.apitests.models.GraphQLError;
+import com.example.apitests.models.GraphQLResponse;
+import com.example.apitests.models.User;
+import com.example.apitests.support.BaseApiTest;
+import io.qameta.allure.Feature;
 import org.apache.http.HttpStatus;
+import org.testng.Assert;
+import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
-import pojo.GetUserData;
-import pojo.GraphQLResponse;
+import org.testng.asserts.SoftAssert;
 
-import static org.assertj.core.api.Assertions.assertThat;
+import java.util.UUID;
 
-public class UserGraphQLTest extends BaseTest {
+@Feature("Users")
+public class UserGraphQLTest extends BaseApiTest {
+    private UserGraphQLClient userClient;
 
-    @Test
-    public void getUserWhenExistsReturnsUserWithoutErrors() {
-        UserGraphQLAction userAction = UserGraphQLAction.authenticated();
-
-        GraphQLResponse<GetUserData> response = userAction.getUser("1");
-
-        assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_OK);   // 200 even when wrong — assert, not the gate
-        assertThat(response.getErrors()).isNull();                      // THE gate for a happy path
-        assertThat(response.getData().getUser()).isNotNull();
-        assertThat(response.getData().getUser().getEmail()).isEqualTo("george.bluth@example.com");
+    @BeforeClass(alwaysRun = true)
+    public void signIn() {
+        userClient = new UserGraphQLClient(new TokenProvider().tokenFor(TokenProvider.OLGA));
     }
 
     @Test
-    public void getUserWhenUnknownIdReturnsNotFoundErrorWithHttp200() {
-        UserGraphQLAction userAction = UserGraphQLAction.authenticated();
+    public void Should_RefuseTheAccount_When_TheEmailIsTaken() {
+        CreateUserInput input = new CreateUserInput("neo-" + UUID.randomUUID() + "@example.com", "Thomas", "Anderson");
+        User owner = userClient.createUser(input).readData().createUser();
+        cleanup.register("user " + owner.id(), () -> userClient.deleteUser(owner.id()).readData());
 
-        GraphQLResponse<GetUserData> response = userAction.getUser("999999");
+        GraphQLResponse<CreateUserData> refusal = userClient.createUser(input);
 
-        assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_OK);   // NOT 404 — GraphQL keeps the 200
-        assertThat(response.getErrors()).isNotEmpty();                  // assert on the ENVELOPE
-        assertThat(response.getErrors().get(0).getExtensions().getCode()).isEqualTo("NOT_FOUND");
-        assertThat(response.getErrors().get(0).getPath()).containsExactly("user");   // error names the failing field
-        assertThat(response.getData().getUser()).isNull();             // data present; failing field null
+        GraphQLError error = refusal.readError();
+        SoftAssert softly = new SoftAssert();
+        softly.assertEquals(refusal.status(), HttpStatus.SC_OK, "status of a refused mutation");
+        softly.assertEquals(error.code(), "EMAIL_TAKEN", "reason of the refusal");
+        softly.assertEquals(error.field(), "createUser", "field that failed");
+        softly.assertNull(refusal.data(), "payload of a refused mutation");
+        softly.assertAll();
     }
 
     @Test
-    public void getUserWhenNoTokenReturnsUnauthenticatedError() {
-        UserGraphQLAction userAction = UserGraphQLAction.anonymous();
+    public void Should_FreeTheEmail_When_TheUserIsDeleted() {
+        CreateUserInput input = new CreateUserInput("neo-" + UUID.randomUUID() + "@example.com", "Thomas", "Anderson");
+        User first = userClient.createUser(input).readData().createUser();
+        userClient.deleteUser(first.id()).readData();
 
-        GraphQLResponse<GetUserData> response = userAction.getUser("1");
+        User second = userClient.createUser(input).readData().createUser();
+        cleanup.register("user " + second.id(), () -> userClient.deleteUser(second.id()).readData());
 
-        assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_OK);
-        assertThat(response.getErrors().get(0).getExtensions().getCode()).isEqualTo("UNAUTHENTICATED");
-    }
-
-    @Test
-    public void getUserWhenNoTokenReturnsHttp401() {
-        UserGraphQLAction userAction = UserGraphQLAction.anonymous();
-
-        GraphQLResponse<GetUserData> response = userAction.getUser("1");
-
-        assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_UNAUTHORIZED);
+        Assert.assertEquals(second.email(), input.email(), "email of the second account");
     }
 }
 ```
 
-> The unauthenticated tests show the **one place a GraphQL response legitimately varies its HTTP status** — auth
-> middleware may reject at the transport (401) before any resolver runs, or the schema may surface
-> `UNAUTHENTICATED` in `errors[]` with a 200. Keep the test that matches your server's actual contract and delete
-> the other; never one test with a branch over both.
+### Who may call
+
+- **No test per operation for a missing token, and none for an unknown id or a blank field**: the backend's unit tests hold the last two, and one
+  endpoint needs one anonymous test. The route walk sees a GraphQL API as a single route, so it says nothing about the fields behind it.
+- **That one test pins how your server refuses**, the one place a GraphQL response legitimately varies its HTTP status: middleware may answer
+  `401` before any resolver runs, or the schema answers `200` with `UNAUTHENTICATED` in `errors[]`. Assert the one your server does, never both
+  behind a branch.
+- **Whose data and which permission** keep tests of their own, one per decision, since every field can hold one: the partial response in
+  `SKILL.md` is such a test.

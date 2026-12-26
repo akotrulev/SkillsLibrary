@@ -1,129 +1,148 @@
-# Fixture templates — `qa-dotnet:api-tests-playwright`
+# Templates: `qa-dotnet:api-tests-playwright`
 
-The fixture shape SKILL.md's rules describe, on the `BasePlaywrightApiTest` from SKILL.md § Base class
-template. DTOs come from `qa/dotnet/skills/api-models`, the `{Resource}Client` from
-`qa/dotnet/skills/api-client-writer` (its `(IAPIRequestContext)` constructor variant), the token from
-`qa/dotnet/skills/test-login-tokens`.
+What changes when the tests of [`test-shapes`](../../../test-shapes/SKILL.md) run on Playwright's HTTP client. The rules, the test
+names and bodies, the DTOs, `TeardownRegistry` and `route-access.json` are the shapes' own; the base class is in SKILL.md, "Base class template".
 
-## A resource fixture
+**Contents:** the base client · a client · a fixture · the route walk
+
+## The base client
+
+The one place that reads a status or a body. A failed assertion carries the body; a body that does not fit names the property path.
 
 ```csharp
 using System.Net;
-using Allure.NUnit.Attributes;
-using Allure.Net.Commons;
-using ApiTests.Base;
-using ApiTests.Clients;
-using ApiTests.Models;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Example.ApiTests.Models;
 using Microsoft.Playwright;
 using NUnit.Framework;
-using Tests.Support.Auth;
 
-namespace ApiTests.Tests;
+namespace Example.ApiTests.Clients;
 
-[AllureFeature("Users")]
-public class UserTests : BasePlaywrightApiTest
+public abstract class BaseApiClient(IAPIRequestContext context)
 {
-    private UserClient userClient = null!;
-    private UserClient anonymousClient = null!;
-
-    [SetUp]
-    public async Task CreateClientsAsync()
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
-        userClient = new UserClient(await NewContextAsync(await Tokens.TestUser.GetAccessTokenAsync()));
-        anonymousClient = new UserClient(await NewContextAsync(string.Empty));
-    }
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+    };
 
-    [Test]
-    [AllureStory("TC-USER-001 — list users")]
-    [AllureSeverity(SeverityLevel.critical)]
-    public async Task Should_ReturnUsers_When_TheCallerIsAuthorized()
+    protected IAPIRequestContext Context { get; } = context;
+
+    public Task<ProblemDto> ReadProblemAsync(IAPIResponse response, HttpStatusCode expected) =>
+        ReadAsync<ProblemDto>(response, expected);
+
+    protected static async Task<T> ReadAsync<T>(IAPIResponse response, HttpStatusCode expected)
     {
-        List<UserDto> users = await userClient.GetAllAsync(HttpStatusCode.OK);
-
-        Assert.That(users, Is.Not.Empty, "Expected at least one user.");
-    }
-
-    [Test]
-    [AllureStory("TC-USER-002 — unauthorized")]
-    [AllureSeverity(SeverityLevel.critical)]
-    public async Task Should_Return401_When_TheCallerIsAnonymous()
-    {
-        IAPIResponse response = await anonymousClient.GetAllAsync();
-
-        Assert.That((HttpStatusCode)response.Status, Is.EqualTo(HttpStatusCode.Unauthorized), await response.TextAsync());
-    }
-
-    [Test]
-    [AllureStory("TC-USER-004 — not found")]
-    [AllureSeverity(SeverityLevel.normal)]
-    public async Task Should_ReturnANotFoundProblem_When_TheUserDoesNotExist()
-    {
-        IAPIResponse response = await userClient.GetByIdAsync("999999");
-
-        AttachBody(response);
-        Assert.That((HttpStatusCode)response.Status, Is.EqualTo(HttpStatusCode.NotFound));
-        ProblemDetailsDto problem = Deserialize<ProblemDetailsDto>(response);
-        Assert.Multiple(() =>
+        await AssertStatusAsync(response, expected);
+        string body = await response.TextAsync();
+        try
         {
-            Assert.That(problem.Type, Is.EqualTo("BusinessViolation"));
-            Assert.That(problem.ErrorCode, Is.EqualTo("USER_NOT_FOUND"));
-        });
+            return JsonSerializer.Deserialize<T>(body, Json) ?? throw new JsonException("the body is null");
+        }
+        catch (JsonException e)
+        {
+            throw new InvalidOperationException($"{response.Url}: {e.Path} does not fit {typeof(T).Name} ({e.Message}). Body: {body}", e);
+        }
     }
+
+    protected static async Task AssertStatusAsync(IAPIResponse response, HttpStatusCode expected) =>
+        Assert.That((HttpStatusCode)response.Status, Is.EqualTo(expected), $"{response.Url}: {await response.TextAsync()}");
 }
 ```
 
-- The clients are built in the fixture's `[SetUp]`, after `PlaywrightTest` created `Playwright`; the base
-  `[TearDown]` disposes their contexts after the fixture's own `[TearDown]` has cleaned up.
-- The 401 test asserts the status only, with the body as the message: auth middleware emits no
-  `ProblemDetails`.
+## A client
 
-## Cleanup — `[TearDown]` only
-
-Create/update flows keep the RestSharp sibling's discipline: the rich happy-path template (request fields +
-server-generated fields + `GetById` round-trip in `Assert.Multiple`), and cleanup in the fixture's
-**`[TearDown]` only**. Each test records the ids it created; the `[TearDown]` deletes them through the client and
-asserts each delete's exact status, with the body as the message. No `try`/`catch`/`finally` in a test or a
-hook.
+The constructor takes the context, which carries the identity. Raw overload first; the typed one calls it.
 
 ```csharp
-private readonly List<string> createdUserIds = [];
-
-[Test]
-[AllureStory("TC-USER-010 — create")]
-[AllureSeverity(SeverityLevel.critical)]
-public async Task Should_ReturnTheCreatedUser_When_TheRequestIsValid()
+public sealed class OrderClient(IAPIRequestContext context) : BaseApiClient(context)
 {
-    CreateUserRequest request = Users.AValidRequest().Build();
+    private const string OrdersPath = "/orders";
 
-    UserDto created = await userClient.CreateAsync(request, HttpStatusCode.Created);
-    createdUserIds.Add(created.Id);
+    public Task<IAPIResponse> CreateAsync(NewOrderDto order) =>
+        Context.PostAsync(OrdersPath, new() { DataObject = order });
 
-    UserDto fetched = await userClient.GetByIdAsync(created.Id, HttpStatusCode.OK);
-    Assert.Multiple(() =>
-    {
-        Assert.That(created.Email, Is.EqualTo(request.Email));
-        Assert.That(created.Id, Is.Not.Empty);
-        Assert.That(fetched, Is.EqualTo(created));
-    });
-}
+    public async Task<OrderDto> CreateAsync(NewOrderDto order, HttpStatusCode expected) =>
+        await ReadAsync<OrderDto>(await CreateAsync(order), expected);
 
-[TearDown]
-public async Task DeleteCreatedUsersAsync()
-{
-    await Assert.MultipleAsync(async () =>
-    {
-        foreach (string id in createdUserIds)
-        {
-            IAPIResponse deleted = await userClient.DeleteAsync(id);
-            Assert.That((HttpStatusCode)deleted.Status, Is.EqualTo(HttpStatusCode.NoContent), $"DELETE /users/{id}: {await deleted.TextAsync()}");
-        }
-    });
-    createdUserIds.Clear();
+    public Task<IAPIResponse> GetAsync(Guid id) => Context.GetAsync($"{OrdersPath}/{id}");
+
+    public async Task<OrderDto> GetAsync(Guid id, HttpStatusCode expected) =>
+        await ReadAsync<OrderDto>(await GetAsync(id), expected);
+
+    public Task<IAPIResponse> ChangeQuantityAsync(Guid id, int quantity) =>
+        Context.PutAsync($"{OrdersPath}/{id}/quantity", new() { DataObject = new QuantityDto { Quantity = quantity } });
+
+    public async Task DeleteAsync(Guid id, HttpStatusCode expected) =>
+        await AssertStatusAsync(await Context.DeleteAsync($"{OrdersPath}/{id}"), expected);
 }
 ```
 
-- The id is recorded **before** any assertion, so a failing assertion still leaves the record for the
-  teardown to delete.
-- `Assert.MultipleAsync` attempts every delete and reports each failure, instead of leaking the rest behind the
-  first one. The fixture's `[TearDown]` runs before the base one, so `userClient`'s context is still open.
-- The request comes from a builder (`qa/dotnet/skills/test-data-builder`) — four or more fields.
+## A fixture
+
+One client per identity, opened in `[SetUp]`: a context is per test, its token is cached (`Tokens` holds one provider per
+test identity, `test-login-tokens`).
+
+```csharp
+[AllureFeature("Orders")]
+public sealed class OrderRuleTests : BasePlaywrightApiTest
+{
+    private OrderClient _ownerOrderClient = null!;
+    private OrderClient _otherCustomerOrderClient = null!;
+
+    [SetUp]
+    public async Task OpenClients()
+    {
+        _ownerOrderClient = new OrderClient(await NewContextAsync(await Tokens.Customer.GetAccessTokenAsync()));
+        _otherCustomerOrderClient = new OrderClient(await NewContextAsync(await Tokens.OtherCustomer.GetAccessTokenAsync()));
+    }
+
+    [Test]
+    [Category("critical")]
+    [AllureTms("TC-ORD-002")]
+    public async Task Should_RefuseTheQuantity_When_ItIsAboveTheCap()
+    {
+        OrderDto order = await _ownerOrderClient.CreateAsync(new NewOrderDto { Quantity = 5 }, HttpStatusCode.Created);
+        Cleanup.Register(() => _ownerOrderClient.DeleteAsync(order.Id, HttpStatusCode.NoContent));
+
+        IAPIResponse refusal = await _ownerOrderClient.ChangeQuantityAsync(order.Id, 21);
+
+        ProblemDto problem = await _ownerOrderClient.ReadProblemAsync(refusal, HttpStatusCode.UnprocessableEntity);
+        OrderDto unchanged = await _ownerOrderClient.GetAsync(order.Id, HttpStatusCode.OK);
+        Assert.Multiple(() =>
+        {
+            Assert.That(problem.Type, Is.EqualTo("quantity-cap"), "reason of the refusal");
+            Assert.That(unchanged.Quantity, Is.EqualTo(5), "quantity after the refusal");
+        });
+    }
+
+    [Test]
+    [Category("critical")]
+    [AllureTms("TC-ORD-003")]
+    public async Task Should_HideTheOrder_When_ItBelongsToAnotherCustomer()
+    {
+        OrderDto order = await _ownerOrderClient.CreateAsync(new NewOrderDto { Quantity = 1 }, HttpStatusCode.Created);
+        Cleanup.Register(() => _ownerOrderClient.DeleteAsync(order.Id, HttpStatusCode.NoContent));
+
+        IAPIResponse response = await _otherCustomerOrderClient.GetAsync(order.Id);
+
+        HttpStatusCode status = (HttpStatusCode)response.Status;
+        Assert.That(status, Is.EqualTo(HttpStatusCode.NotFound), await response.TextAsync());
+    }
+}
+```
+
+The deletion is registered on the line after the create, so a failing assertion still leaves nothing behind. The base
+teardown runs it before it disposes the contexts.
+
+## The route walk
+
+`Access/` of the shapes, with three changes: `RouteAccessProbe` takes the context of its caller, `ApiRoute.Verb` is the verb as text, and
+the probe sends and reads through the context:
+
+```csharp
+IAPIResponse response = await Context.FetchAsync(route.Url, new() { Method = route.Verb });
+HttpStatusCode status = (HttpStatusCode)response.Status;
+```
+
+The base class sets `MaxRedirects = 0`, so a redirect to a sign-in page is seen as the `302` it is, not as the page's `200`.

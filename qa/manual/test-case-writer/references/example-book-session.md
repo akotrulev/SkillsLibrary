@@ -81,7 +81,7 @@ Thirteen cases: three journeys, five rule and calculation cases, three state and
 
 | ID | Title | Priority | Type | Technique | Source | Preconditions (delta from Setup) | Steps | Expected Result | Test Data |
 |----|-------|----------|------|-----------|--------|----------------------------------|-------|-----------------|-----------|
-| TC-BOOK-013 | A booking request without a usable session id is refused and books nothing | P2 | negative | EP on `sessionId` (invalid classes) | §6 `sessionId` | Signed in as Cara | 1. Send `POST /bookings` with the row's `sessionId`<br>2. Open *My bookings* | Per row, the status listed (`#assumption`, OQ-2). *My bookings* is unchanged | missing → `400` · `not-a-uuid` → `400` · `00000000-0000-4000-8000-000000000000` (no such session) → `404` |
+| TC-BOOK-013 | A booking request without a usable session id is refused and books nothing | P2 | negative · manual | EP on `sessionId` (invalid classes) | §6 `sessionId` | Signed in as Cara | 1. Send `POST /bookings` with the row's `sessionId`<br>2. Open *My bookings* | Per row, the status listed (`#assumption`, OQ-2). *My bookings* is unchanged | missing → `400` · `not-a-uuid` → `400` · `00000000-0000-4000-8000-000000000000` (no such session) → `404` |
 
 ### Worked numbers
 
@@ -127,5 +127,5 @@ Thirteen cases: three journeys, five rule and calculation cases, three state and
 - **Every figure is in Worked numbers.** BR-2's threshold has its three values: one credit to spare and exactly enough (TC-BOOK-004), one short (TC-BOOK-002).
 - **A refusal asserts that nothing changed** (TC-BOOK-009: no booking, no credits spent, the seat count as it was).
 - **The undecided rule is a case** (TC-BOOK-011): the day OQ-1 is answered, only its expected result is written.
-- **One field case.** `sessionId` has three invalid classes and they share a parameterized row.
+- **One field case.** `sessionId` has three invalid classes and they share a parameterized row. It is marked `manual`: the backend's unit tests refuse a missing, malformed or unknown id, so no automated suite repeats it.
 - What pricing and posting set off elsewhere (the same event delivered twice, the posting run twice, a cancellation after posting) is derived by `cross-feature-test-design`; see its cancel-booking example.

@@ -7,32 +7,33 @@ Sections moved out of SKILL.md for on-demand loading. Read what the task needs.
 **End-to-end: a gate test (no retry) next to a known flaky one (quarantined and tracked).**
 
 ```java
-public class PaymentFlowTests {
+public class PaymentFlowTest extends BaseApiTest {
 
-    @Test
+    @Test(groups = {"payments", "critical"})
     public void Should_AuthorizePayment_When_CardIsValid() {
         AuthResult result = gateway.authorize(Cards.valid().withAmount(1999).build());
 
-        assertThat(result.status()).as(result.toString()).isEqualTo(AuthStatus.APPROVED);
+        Assert.assertEquals(result.status(), AuthStatus.APPROVED, result.toString());
     }
 
-    @Test(groups = "flaky")
+    @Test(groups = {"payments", "regression", "flaky"})
     @Flaky
     @Issue("PAY-1204")
     public void Should_MarkSettled_When_WebhookArrivesWithinSla() {
         String orderId = gateway.authorize(Cards.valid().build()).orderId();
 
         Settlement settlement = await().atMost(Duration.ofSeconds(10))
-            .until(() -> ledger.settlementFor(orderId), s -> s.state() == SettlementState.SETTLED);
+            .until(() -> ledger.settlementFor(orderId), s -> s.state() != SettlementState.PENDING);
 
-        assertThat(settlement.state()).isEqualTo(SettlementState.SETTLED);
+        Assert.assertEquals(settlement.state(), SettlementState.SETTLED, "settlement of order " + orderId);
     }
 }
 ```
 
 The first test runs on the gate and gets no retry: if a transient reddens it, Allure history shows it, and a
 second occurrence earns it a ticket and the `flaky` group. The second races the gateway's settlement webhook;
-it waits on the settlement condition (Awaitility, never a fixed sleep) and lives in quarantine under PAY-1204
+it waits until the settlement leaves `PENDING` (Awaitility, never a fixed sleep), so a rejected one fails on its
+state and not on a timeout, and lives in quarantine under PAY-1204
 until the race is fixed.
 
 CI shape — two jobs, so the quarantine lane can never block the merge (cross-link `qa-java:ci-pipelines` for

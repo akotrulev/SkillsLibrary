@@ -10,7 +10,7 @@ This skill stands up a **complete, runnable mobile test solution from zero**: di
 
 **Version rule:** new projects target **net10.0** (the library primary); net8 (LTS) / net9 (STS) are supported fallbacks — target them only to match an existing solution's `TargetFramework`, never up-level a down-level repo. Substitute your chosen TFM for `net10.0` everywhere below.
 
-Mobile has the heaviest local setup of any module (Appium server, platform drivers, an emulator/simulator or real device). The structure follows the dotnet layout: **flat projects at the solution root**, a shared **`TestCore`**, and **Central Package Management (CPM)**. Screen-object and test-authoring conventions are owned by the `qa-mobile-dotnet` skills — this skill owns the **project shell** and the **environment**. The compilable project that drops into `AppiumTests/` is `qa/dotnet/skills/ui-test-author/appium/assets/`; this skill does not copy it.
+Mobile has the heaviest local setup of any module (Appium server, platform drivers, an emulator/simulator or real device). The structure follows the dotnet layout: **flat projects at the solution root**, a shared **`TestCore`**, and **Central Package Management (CPM)**. Screen-object and test-authoring conventions are owned by the `qa-mobile-dotnet` skills — this skill owns the **project shell** and the **environment**. The compilable project that drops into `AppiumTests/` is `qa/dotnet/skills/ui-test-author/appium/assets/`; the commands below copy it.
 
 ## Tooling & versions
 
@@ -56,7 +56,8 @@ A booted emulator/simulator (or a connected device) and a running `appium` serve
 ├── global.json                         ┐
 ├── Directory.Build.props               │ solution-scoped, shared by every project
 ├── Directory.Packages.props            │ (CPM version table)
-├── nuget.config · .editorconfig        ┘
+├── .editorconfig · BannedSymbols.txt   │ (analyzer set)
+├── nuget.config                        ┘
 ├── .gitignore
 ├── TestCore/                           # ← shared library (composition seam)
 │   ├── Configuration/
@@ -67,6 +68,7 @@ A booted emulator/simulator (or a connected device) and a running `appium` serve
 └── AppiumTests/                        # this discipline's project
     ├── Pages/                          # screen objects and flows
     ├── Components/                     # region components; Controls/ holds native controls
+    ├── Seeders/                        # test data through the app's API
     ├── Support/
     │   ├── AppiumDriverFactory.cs      # builds AndroidDriver/IOSDriver from env
     │   ├── BaseMobileTest.cs           # driver per fixture + failure evidence
@@ -93,19 +95,33 @@ dotnet new globaljson --sdk-version 10.0.100 --roll-forward latestFeature
 dotnet new sln -n <Product>
 
 dotnet new classlib -o TestCore -f net10.0
-dotnet new nunit    -o AppiumTests -f net10.0
+rm TestCore/Class1.cs
+
+ASSETS=<skills>/qa/dotnet/skills/ui-test-author/appium/assets
+mkdir -p AppiumTests/{Support,Pages,Seeders,Tests}
+cp $ASSETS/Directory.Packages.props .
+cp $ASSETS/{AppiumTests.csproj,mobile.runsettings} AppiumTests/
+cp $ASSETS/{AppiumDriverFactory,BaseMobileTest,Env,GestureExtensions}.cs AppiumTests/Support/
+cp $ASSETS/{BaseAppiumPage,LoginPage,OrdersPage,OrderRow}.cs AppiumTests/Pages/
+cp $ASSETS/{OrderSeeder,SeededOrder}.cs AppiumTests/Seeders/
+cp $ASSETS/OrdersTests.cs AppiumTests/Tests/
+
 dotnet sln add TestCore AppiumTests
 dotnet add AppiumTests reference TestCore
+```
 
-cp <skills>/qa/dotnet/skills/ui-test-author/appium/assets/Directory.Packages.props .
-cp <skills>/qa/dotnet/skills/ui-test-author/appium/assets/*.cs <skills>/qa/dotnet/skills/ui-test-author/appium/assets/mobile.runsettings AppiumTests/
+- `dotnet new nunit` is not used: its csproj carries inline versions, which fail restore under CPM (`NU1008`). The copied
+  `AppiumTests.csproj` already references every package of the table, versionless.
+- The analyzer set (`Directory.Build.props`, `.editorconfig`, `BannedSymbols.txt`) and its four `PackageVersion` lines, added to
+  `Directory.Packages.props`, come from [`api-project-setup/references/analyzers.md`](../api-project-setup/references/analyzers.md).
+- `ScreenNamePage.cs` stays in the assets: it is the shape a new screen is copied from, not a file of the suite.
+- The Allure CLI that turns `allure-results/` into a report is installed and run as `qa/reporting/dotnet/skills/test-reports` says; there is no `allure` package on NuGet to install as a dotnet tool.
 
+```bash
 dotnet build                            # exit gate: 0 errors, 0 warnings
 # start appium + boot an emulator, then:
 PLATFORM=android dotnet test AppiumTests
 ```
-
-Create `Directory.Packages.props` (CPM on) **before** adding packages, then add them versionless (`dotnet add AppiumTests package Appium.WebDriver`, `Selenium.WebDriver`, `Selenium.Support`, `Allure.NUnit`). Sort the copied `.cs` files into `Support/`, `Pages/` and `Tests/` to match their namespaces. `Directory.Build.props` (settings only) is exactly as in `qa-dotnet:api-project-setup`. The Allure CLI that turns `allure-results/` into a report is installed and run as `qa/reporting/dotnet/skills/test-reports` says; there is no `allure` package on NuGet to install as a dotnet tool.
 
 ## Run
 
@@ -120,7 +136,7 @@ PLATFORM=ios DEVICE_NAME="iPhone 15" PLATFORM_VERSION=17.4 APP_PATH=/abs/App.app
 
 ## Conventions (the shell only)
 
-The standards the shell must meet are the qa-dotnet rule files, not a list here: `automation.md`, `page-objects.md`, `mobile-ui.md` and `suite-config.md`. Tell the user to install them with the shell (`/qa-dotnet:rules` copies them into `.claude/rules/qa-dotnet/`); until then read the plugin's copies in `qa/dotnet/skills/rules/`. Where they and this skill's recipes disagree, the rule files win.
+The standards the shell must meet are the qa-dotnet rule files, not a list here: `automation.md`, `page-objects.md`, `mobile-ui.md`, `suite-config.md` and `analyzers.md`. Tell the user to install them with the shell (`/qa-dotnet:rules` copies them into `.claude/rules/qa-dotnet/`); until then read the plugin's copies in `qa/dotnet/skills/rules/`. Where they and this skill's recipes disagree, the rule files win.
 
 - New waits are added to `BaseAppiumPage.Wait`, never inlined; the driver lives in `AppiumDriverFactory` + `BaseMobileTest`.
 
@@ -131,14 +147,14 @@ Screen-object emission, locator strategy, device-farm wiring, and native-feature
 Flat solution + shared `TestCore` + CPM make this purely additive. To add a sibling (e.g. **mobile + api** for backend setup/teardown of mobile test data):
 
 1. Install the sibling plugin and run its scaffold **inside this repo**, skipping `global.json`, `Directory.Build.props`, `Directory.Packages.props`, the `.sln`, and `TestCore` (already present).
-2. Add only its project (`dotnet new nunit -o ApiTests`, `dotnet sln add ApiTests`, `dotnet add ApiTests reference TestCore`) + its packages (which append `<PackageVersion>` to the shared table). The sibling keeps its **own** config files — nothing to merge.
+2. Add only its project (`dotnet new classlib -o ApiTests`, `dotnet sln add ApiTests`, `dotnet add ApiTests reference TestCore`) + its packages (which append `<PackageVersion>` to the shared table). The sibling keeps its **own** config files — nothing to merge.
 3. Promote shared config, the token provider and Allure setup up into `TestCore`; keep `AppiumDriverFactory` in `AppiumTests` and the RestClient factory in `ApiTests`.
 4. `dotnet test` runs all projects; run one by its path (`dotnet test AppiumTests`). Add `.slnf` filters per discipline. Web-UI (`UiTests`) and performance (`PerfTests`, NBomber) fold in the same way.
 
 ## Setup checklist
 
 - [ ] `global.json` pins SDK 10.0 (or the repo's 8.0/9.0); `Directory.Packages.props` (CPM) is the only version source; csprojs versionless
-- [ ] `Directory.Build.props` carries settings only
+- [ ] The analyzer files are in place; an added `var` fails the build with `IDE0008`
 - [ ] `TestCore` is a shared library; `AppiumTests` references it
 - [ ] Node 24 (22 supported); Appium 3 server installed; uiautomator2 (and/or xcuitest) driver installed; `driver doctor` clean
 - [ ] An emulator/simulator boots and `adb devices` (or `simctl`) lists it

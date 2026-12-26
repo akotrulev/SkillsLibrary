@@ -24,7 +24,8 @@ Versions are pinned **once** in `Directory.Packages.props` (CPM); csprojs refere
 | Test host | `Microsoft.NET.Test.Sdk` | **18.10.1** | |
 | Browser driver (default) | `Microsoft.Playwright.NUnit` | **1.63.0** | Pulls in `Microsoft.Playwright` and its test adapter, and provides `PageTest`. Reference it alone — never `Microsoft.Playwright` beside it. |
 | Browser driver (alt) | `Selenium.WebDriver` + `Selenium.Support` | **4.51.0** | Only when mandated; Selenium Manager resolves the drivers. Add their `PackageVersion` lines when you choose it. |
-| Assertions (opt) | `FluentAssertions` | **6.12.1** | Only if the solution already uses it — **deliberately pinned to 6.12.x** (last pre-commercial-license line). UI state is asserted with Playwright's `Expect(...)`, values with `Assert.That`. |
+| Assertions | NUnit + Playwright | — | UI state is asserted with Playwright's `Expect(...)`, values with `Assert.That`. No other assertion library. |
+| Analyzers | StyleCop, banned APIs, threading, NUnit | the reference's | [`api-project-setup/references/analyzers.md`](../api-project-setup/references/analyzers.md) holds the packages, their pins and the files. The build fails on `var`, a fixed wait or a style finding. |
 | Reporting | `Allure.NUnit` | **2.15.0** | `[AllureNUnit]` sits on `BaseTest`; report wiring is owned by `qa-reporting-dotnet`. |
 | Accessibility (opt) | `Deque.AxeCore.Playwright` | **4.13.0** | Only if a11y is in scope. |
 | Visual (opt) | `PercyIO.Playwright` / `Eyes.Playwright` | **1.0.4** / **1.37.49** | Hosted visual regression. The Applitools package is `Eyes.Playwright`; there is no `Applitools.Playwright` on NuGet. |
@@ -46,11 +47,12 @@ pwsh --version
 
 ```
 <Product>/                              # git repo root = solution root (flat projects)
-├── <Product>.sln
+├── <Product>.slnx
 ├── global.json                         ┐
 ├── Directory.Build.props               │ solution-scoped, shared by every project
+├── .editorconfig · BannedSymbols.txt   │ (analyzer set)
 ├── Directory.Packages.props            │ (CPM version table — from the writer's assets)
-├── nuget.config · .editorconfig        │
+├── nuget.config                        │
 ├── .gitignore · .dockerignore          ┘
 ├── TestCore/                           # ← shared library (composition seam)
 │   ├── Configuration/
@@ -80,6 +82,7 @@ git init
 dotnet new globaljson --sdk-version 10.0.100 --roll-forward latestFeature
 dotnet new sln -n <Product>
 dotnet new classlib -o TestCore -f net10.0
+rm TestCore/Class1.cs
 mkdir -p UiTests/Support UiTests/Pages UiTests/Components/Controls UiTests/Tests
 ```
 
@@ -94,6 +97,11 @@ Then copy the writer's assets from `qa/dotnet/skills/ui-test-author/playwright/a
 | `Components/Controls/*.cs` | `UiTests/Components/Controls/` (keep the controls the app's design system has) |
 | `LoginTests.cs` | `UiTests/Tests/` |
 
+Then add the analyzer set of [`api-project-setup/references/analyzers.md`](../api-project-setup/references/analyzers.md) to the solution root: its
+`Directory.Build.props`, `.editorconfig` and `BannedSymbols.txt`, and its four `PackageVersion` lines in the copied `Directory.Packages.props`.
+There is no `stylecop.json`. The assets build clean under it. Prove it once: change one local to `var` and the build fails with `IDE0008`. Then
+change it back. In an application's repository these files and the projects go in `tests/`, so the style rules do not reach the application's code.
+
 Rename the root namespace `Example.UiTests` to `<Product>.UiTests` in every `.cs` file, then:
 
 ```bash
@@ -106,7 +114,7 @@ BASE_URL=https://staging.example.test E2E_USER=qa@example.test E2E_PASSWORD="$E2
 
 `dotnet test` against a reachable app is the exit gate: green. The sample login tests and `AuthSetup` need a real account; a project with no signed-in tests deletes `AuthSetup.cs`. Do not start from `dotnet new nunit` — its csproj carries inline versions that break restore under CPM.
 
-For **Selenium** instead: add `PackageVersion` lines for `Selenium.WebDriver` and `Selenium.Support`, reference them versionlessly, and follow `qa/dotnet/skills/ui-test-author/selenium`; there is no browser-binary step. `Directory.Build.props` carries settings only, exactly as in `qa-dotnet:api-project-setup`.
+For **Selenium** instead: add `PackageVersion` lines for `Selenium.WebDriver` and `Selenium.Support`, reference them versionlessly, and follow `qa/dotnet/skills/ui-test-author/selenium`; there is no browser-binary step. The analyzer set is the same.
 
 ## The `.runsettings`
 
@@ -164,7 +172,7 @@ dotnet test --filter "TestCategory=smoke"
 
 ## Conventions (the shell only)
 
-The standards the shell must meet are the qa-dotnet rule files, not a list here: `automation.md`, `page-objects.md`, `web-ui.md` and `suite-config.md`. Tell the user to install them with the shell (`/qa-dotnet:rules` copies them into `.claude/rules/qa-dotnet/`); until then read the plugin's copies in `qa/dotnet/skills/rules/`. Where they and this skill's recipes disagree, the rule files win.
+The standards the shell must meet are the qa-dotnet rule files, not a list here: `automation.md`, `page-objects.md`, `web-ui.md`, `suite-config.md` and `analyzers.md`. Tell the user to install them with the shell (`/qa-dotnet:rules` copies them into `.claude/rules/qa-dotnet/`); until then read the plugin's copies in `qa/dotnet/skills/rules/`. Where they and this skill's recipes disagree, the rule files win.
 
 - **One base fixture** (`Support/BaseTest.cs`) owns the context options and failure evidence; launch settings live in `ui.runsettings`.
 - **Auth**: `BASE_URL`, `E2E_USER`, `E2E_PASSWORD` from the environment; the signed-in state file is written under `bin/` at run time.
@@ -176,7 +184,7 @@ Page-object architecture, selector strategy (`data-testid`-first), and test bodi
 
 Flat solution + shared `TestCore` + CPM make this purely additive. To add a sibling (e.g. **ui + api**):
 
-1. Install the sibling plugin and run its scaffold **inside this repo**, skipping `global.json`, `Directory.Build.props`, `Directory.Packages.props`, the `.sln`, and `TestCore` (already present).
+1. Install the sibling plugin and run its scaffold **inside this repo**, skipping `global.json`, `Directory.Build.props`, `.editorconfig`, `BannedSymbols.txt`, `Directory.Packages.props`, the `.slnx`, and `TestCore` (already present).
 2. Add only its project, `dotnet sln add ApiTests`, `dotnet add ApiTests reference TestCore`, then its packages (which append `<PackageVersion>` to the shared table). The sibling keeps its **own** configuration and `Dockerfile` — nothing to merge.
 3. Promote shared config and the token provider up into `TestCore`; keep `BaseTest` in `UiTests` and the RestClient factory in `ApiTests`.
 4. `dotnet test` runs both projects; `dotnet test UiTests` runs one. Add `.slnf` filters per discipline for focused load / CI sharding. Mobile (`AppiumTests`) and performance (`PerfTests`, NBomber console) fold in the same way.
@@ -185,7 +193,8 @@ Flat solution + shared `TestCore` + CPM make this purely additive. To add a sibl
 
 - [ ] `global.json` pins SDK 10.0 (or the repo's 8.0/9.0); `Directory.Packages.props` (CPM) is the only version source; csprojs versionless
 - [ ] `Microsoft.Playwright.NUnit` 1.63.0 referenced alone; NUnit 4.x
-- [ ] `Directory.Build.props` carries settings only
+- [ ] `Directory.Build.props`, `.editorconfig` and `BannedSymbols.txt` are the files of `analyzers.md`'s reference; an added `var` fails the build with `IDE0008`
+- [ ] No FluentAssertions and no `stylecop.json`
 - [ ] `TestCore` is a shared library; `UiTests` references it
 - [ ] Driver chosen deliberately (Playwright default; Selenium only if mandated)
 - [ ] `ui.runsettings` picked up through `RunSettingsFilePath`; only the four Playwright keys

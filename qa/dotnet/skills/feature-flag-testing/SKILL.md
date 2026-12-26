@@ -54,7 +54,7 @@ section order; the SDK surface is the `OpenFeature` NuGet + `LaunchDarkly.Server
 
 ## Stack
 
-- .NET 8, **NUnit** (the global default .NET runner) + **FluentAssertions** + **Allure.NUnit**
+- .NET 10 (8/9 supported — match the project's TFM), **NUnit** + **Allure.NUnit**
 - **OpenFeature** — the `OpenFeature` NuGet — the vendor-neutral API the *production code* talks
   (`IFeatureClient.GetBooleanValueAsync/GetStringValueAsync/...`), plus the built-in test spine:
   `OpenFeature.Providers.Memory.InMemoryProvider` + `Flag<T>`
@@ -67,11 +67,10 @@ section order; the SDK surface is the `OpenFeature` NuGet + `LaunchDarkly.Server
 ```xml
 <!-- Tests.csproj (excerpt) -->
 <ItemGroup>
-  <PackageReference Include="OpenFeature" Version="2.13.0" />                          <!-- includes InMemoryProvider -->
-  <PackageReference Include="LaunchDarkly.ServerSdk" Version="8.6.0" />                <!-- includes TestData -->
-  <PackageReference Include="LaunchDarkly.OpenFeature.ServerProvider" Version="2.1.0" />
-  <PackageReference Include="NUnit" Version="4.2.2" />
-  <PackageReference Include="FluentAssertions" Version="6.12.1" />
+  <PackageReference Include="OpenFeature" Version="2.14.2" />                          <!-- includes InMemoryProvider -->
+  <PackageReference Include="LaunchDarkly.ServerSdk" Version="8.19.0" />               <!-- includes TestData -->
+  <PackageReference Include="LaunchDarkly.OpenFeature.ServerProvider" Version="3.1.0" />
+  <PackageReference Include="NUnit" Version="4.6.1" />
 </ItemGroup>
 ```
 
@@ -93,14 +92,14 @@ used when the flag is missing or the provider isn't ready. That default is a *co
 
 ```csharp
 [Test]
-public async Task Should_FallBackToTheSafeLegacyPath_When_TheFlagIsUnknown()
+public async Task Should_UseTheClassicCheckout_When_TheFlagIsUnknown()
 {
-    var flags = await new FlagFixture("checkout").ClientAsync();   // NO flags pinned at all
+    IFeatureClient flags = await new FlagFixture().ClientAsync();
+    CheckoutService checkoutService = new(flags);
 
-    var checkout = new CheckoutService(flags);
+    Checkout checkout = await checkoutService.StartAsync("sku-1", Customers.Free);
 
-    // The code default (false → classic) drives the behavior — the safe branch, asserted explicitly.
-    (await checkout.StartCheckoutAsync("sku-1")).Flow.Should().Be("classic-checkout");
+    Assert.That(checkout.Flow, Is.EqualTo("classic-checkout"), "flow when no flag is defined");
 }
 ```
 
@@ -126,14 +125,16 @@ behavior* (this skill) vs a *dependency fault* behind it (`qa-dotnet:failure-inj
 - **Asserting only "no error" on the off-row.** The legacy branch has its *own* contract. *Fix:* the off-row
   asserts the legacy behavior as specifically as the on-row asserts the new one.
 - **Hand-rolling a targeting stub instead of testing the rule.** `Setup(f => f.IsEnabled(It.IsAny<...>())).Returns(true)`
-  bypasses the targeting semantics entirely. *Fix:* feed attributes through the `EvaluationContext` / `Context`
-  and let the (in-memory or real-LD) engine evaluate; assert matching, non-matching, **and fallthrough** (idea #3).
+  bypasses the targeting semantics entirely. *Fix:* pin the rule, call the code under
+  test as a customer of each kind, and assert what each gets: matching, non-matching, **and fallthrough** (idea #3).
+- **Evaluating the flag in the test itself.** `flags.GetBooleanValueAsync("new-checkout", …)` against a rule the test
+  wrote proves the fixture. *Fix:* the application evaluates; the test asserts its behaviour.
 - **Forgetting the fallthrough/default cases.** Targeting bugs live where no rule matches — and the *code default*
   is a separate, third state. *Fix:* one assertion per case: match / no-match / fallthrough; plus the
   unknown-flag test for the code default.
 - **Flag state leaking between tests.** A test that pins `new-checkout=on` in a shared singleton poisons every
-  test after it — order-dependent failures. *Fix:* fresh fixture per test (`[SetUp]`), domain-scoped OpenFeature
-  clients (`Api.Instance` is shared state — scope it), `Dispose()` the `LdClient` in `[TearDown]`.
+  test after it — order-dependent failures. *Fix:* fresh fixture per test, each with a domain of its own
+  (`Api.Instance` is shared state), `Dispose()` the `LdClient` in `[TearDown]`.
 - **`if (flagEnabled) { Assert A } else { Assert B }` inside one test.** Conditional logic in tests is banned —
   and it means the test passes no matter which branch ran. *Fix:* the parameterized matrix: one `[TestCase]` row
   per state, each with its own expected value.
@@ -173,8 +174,7 @@ flip vs dependency fault — adjacent, not the same).
   dependencies that lack one.
 - **Kill-switches get a lifecycle test**: on → flip via `td.Update(...)` mid-flight → assert the degradation path
   engages without a restart.
-- **Flag state never leaks between tests**: fresh fixture per test, domain-scoped OpenFeature clients
+- **Flag state never leaks between tests**: fresh fixture per test, an OpenFeature domain per fixture
   (`Api.Instance` is shared state), `Dispose()` the `LdClient` in teardown. Tests run alone, in any order.
-- **The flag client is constructor-injected** into the code under test — never a static lookup. NUnit +
-  FluentAssertions; **async all the way** (`await SetProviderAsync` so the first evaluation never races
+- **The flag client is constructor-injected** into the code under test — never a static lookup. **Async all the way** (`await SetProviderAsync` so the first evaluation never races
   initialization; never `.Result`).

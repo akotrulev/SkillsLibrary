@@ -35,8 +35,9 @@ call and its assertion.
 | Member | What it does |
 |---|---|
 | `ProductPage.registeredTool(name, timeoutMs)` | `REGISTERED_TOOL_JS` lists this frame's tools (`tool.window === window`), re-checking on every `toolchange` event, and resolves with `{ name, inputSchema, annotations }` (a string schema parsed) once `name` is listed. When the timeout passes first it rejects with an error naming the tools that were listed, which reaches Java as a `PlaywrightException`. Returns `Map<?, ?>` |
+| `ProductPage.inputSchema(name, timeoutMs)` | The `inputSchema` of that tool, as `Map<?, ?>`. Fails with the tool's name when it was registered without one |
 | `ProductPage.toolNamesAfterRemoval(name, timeoutMs)` | `TOOL_NAMES_AFTER_REMOVAL_JS` resolves with this frame's tool names once `name` is gone, or with the names still listed when the timeout passes, so the test's assertion reports them. Returns `List<String>` |
-| `ProductPage.callTool(name, input, timeoutMs)` | Waits for the tool to register, then `CALL_TOOL_JS`: `executeTool` with the object input, retried as a JSON string on `Failed to parse input`, raced against the timeout; returns the parsed result |
+| `ProductPage.callTool(name, input, timeoutMs)` | Waits for the tool to register, then `CALL_TOOL_JS`: `executeTool` with the object input, retried as a JSON string on `Failed to parse input`, raced against the timeout; returns the parsed result, as `Map<?, ?>`. A tool that navigates answers `null`, and one that answers text is no `Map`: such a tool gets a method of its own |
 
 Registration and removal are two methods with two scripts, not one method with a `present` flag.
 
@@ -44,24 +45,25 @@ Why an event-driven wait: Java has no `expect.poll`, and `page.waitForFunction` 
 predicate — a `Promise` is truthy, so it would return at once. `page.evaluate` itself has no timeout, so
 every method carries `TIMEOUT_MS` into its script.
 
-`page.evaluate` maps a JS object to `Map<String, Object>` and an array to `List<Object>`. The tests assert
-with AssertJ through `asInstanceOf(InstanceOfAssertFactories.MAP)`, so a missing or non-object value fails
-with its description instead of a `NullPointerException`; the cart badge uses Playwright's web-first
-`assertThat(locator)`.
+`page.evaluate` maps a JS object to `Map<String, Object>` and an array to `List<Object>`. The page object casts
+once, and a missing value fails there with the tool's name. The test compares one entry with a literal, and the
+message carries the whole map, so a failure shows what the tool did declare or answer. The cart badge uses
+Playwright's web-first `assertThat(locator)`.
 
 ## 3. Annotations on this route
 
-The evaluate route returns the spec's names with their defaults: `readOnlyHint`, `untrustedContentHint`,
-`consequentialHint` (all present, `false` unless set) and `debugging`. The asset asserts
-`consequentialHint`. From 1.64, `page.webmcp().tools()` returns `readOnly` / `untrustedContent` /
-`consequential`, only when true — change the key when the suite moves.
+The evaluate route returns what the browser reports, under the spec's names, `false` unless set. **Chromium 153, the one
+1.63 bundles, reports only `readOnlyHint` and `untrustedContentHint`**: a tool registered with
+`consequentialHint: true` comes back without it, so checklist item D19 has no Java test yet. Chromium 159 reports
+`consequentialHint` and `debugging` too (both run on 2026-12-26). From 1.64, `page.webmcp().tools()` returns
+`readOnly` / `untrustedContent` / `consequential`, only when true: add the D19 test when the suite moves.
 
 ## 4. Errors
 
 An `executeTool` failure reaches Java as a `PlaywrightException` carrying the DOMException name; the
 page's own message does not cross, and a throwing `execute` gives only an `OperationError`. Error-path
 tests assert an `isError` result (checklist C13). A throw that the test expects is asserted with
-`assertThrows(PlaywrightException.class, …)`, never caught.
+`Assert.expectThrows(PlaywrightException.class, …)`, never caught.
 
 ## 5. Frames
 
@@ -86,5 +88,5 @@ When `com.microsoft.playwright:playwright` 1.64 is on Maven Central (plan 003 §
 `page.webmcp().callTool("add_to_cart", Map.of("sku", "sku-123", "quantity", 2), new WebMCP.CallToolOptions().setTimeout(10_000))`
 replace `CALL_TOOL_JS` and the listing half of the two wait scripts inside `ProductPage`; `frame.webmcp()`
 covers child frames.
-Keep the event-driven wait for registration and removal — Java still has no polling assertion — and move
-the annotation assertion to the normalized `consequential` key.
+Keep the event-driven wait for registration and removal — Java still has no polling assertion — and add
+the D19 test on the normalized `consequential` key (§3).

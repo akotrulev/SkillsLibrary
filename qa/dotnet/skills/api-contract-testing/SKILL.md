@@ -45,24 +45,22 @@ using NUnit.Framework;
 
 namespace CartService.ContractTests;
 
-[TestFixture]
-public class OrdersConsumerTests
+public sealed class OrdersConsumerTests
 {
     private IPactBuilderV4 _pact = null!;
 
     [OneTimeSetUp]
-    public void Setup()
+    public void DefineThePact()
     {
-        var pact = Pact.V4("cart-service", "orders-service", new PactConfig
+        _pact = Pact.V4("cart-service", "orders-service", new PactConfig
         {
             PactDir = Path.Combine(TestContext.CurrentContext.WorkDirectory, "pacts"),
             LogLevel = PactLogLevel.Information,
-        });
-        _pact = pact.WithHttpInteractions();
+        }).WithHttpInteractions();
     }
 
     [Test]
-    public async Task GetOrder_Returns_Order()
+    public async Task Should_ReadTheOrder_When_TheProviderAnswersAsAgreed()
     {
         _pact
             .UponReceiving("a request for order 123")
@@ -76,71 +74,79 @@ public class OrdersConsumerTests
             {
                 id         = Match.Type("123"),
                 customerId = Match.Type("cus_alice"),
-                status     = Match.Regex("paid", "pending|paid|cancelled|refunded"),
+                status     = Match.Regex("paid", "^(pending|paid|cancelled|refunded)$"),
                 totalMinor = Match.Integer(9999),
                 currency   = Match.Regex("EUR", "^[A-Z]{3}$"),
             });
 
-        await _pact.VerifyAsync(async ctx =>
+        await _pact.VerifyAsync(async context =>
         {
-            var client = new OrdersClient(ctx.MockServerUri);
-            var order = await client.GetOrderAsync("123");
-            Assert.That(order.Id, Is.EqualTo("123"));
+            OrdersClient ordersClient = new(context.MockServerUri);
+            OrderDto order = await ordersClient.GetOrderAsync("123");
+            Assert.That(order, Is.EqualTo(new OrderDto("123", "cus_alice", "paid", 9999, "EUR")), "order read from the agreed answer");
         });
     }
 }
 ```
 
+- `OrdersClient` is the **production** client of the cart service. The test proves that it can read the agreed answer, so it compares every
+  field that client maps.
 - Assert **types** with `Match.Type` / `Match.Integer` / `Match.Regex` — not exact values, except where the contract truly requires a specific value (e.g. status enum).
 - `Given(...)` names a provider state — the provider implements a handler for that name.
-- `VerifyAsync` boots the in-process mock, runs the callback against `ctx.MockServerUri`, then writes the pact file under `PactDir` on success.
+- `VerifyAsync` boots the in-process mock, runs the callback against `context.MockServerUri`, then writes the pact file under `PactDir` on success.
 
 ## Provider verification (NUnit)
 
 ```csharp
+using Microsoft.Extensions.Hosting;
 using PactNet.Verifier;
 using NUnit.Framework;
 
 namespace OrdersService.ContractTests;
 
-[TestFixture]
-public class OrdersProviderTests
+public sealed class OrdersProviderTests
 {
-    private static IHost _host = null!;
-    private const int ProviderPort = 5050;
+    private static readonly Uri ProviderUrl = new("http://localhost:5050");
+
+    private IHost _host = null!;
 
     [OneTimeSetUp]
     public async Task StartProvider()
     {
-        _host = Program.CreateHostBuilder(new[] { $"--urls=http://localhost:{ProviderPort}" })
-                       .Build();
+        _host = Program.CreateHostBuilder([$"--urls={ProviderUrl}", "--environment=Test"]).Build();
         await _host.StartAsync();
     }
 
     [OneTimeTearDown]
-    public async Task StopProvider() => await _host.StopAsync();
+    public async Task StopProvider()
+    {
+        await _host.StopAsync();
+        _host.Dispose();
+    }
 
     [Test]
-    public void Verify()
+    public void Should_HonourEveryPact_When_ConsumersCallTheApi()
     {
-        var brokerUrl    = Environment.GetEnvironmentVariable("PACT_BROKER_BASE_URL")!;
-        var brokerToken  = Environment.GetEnvironmentVariable("PACT_BROKER_TOKEN")!;
-        var gitSha       = Environment.GetEnvironmentVariable("GIT_SHA")!;
-        var branch       = Environment.GetEnvironmentVariable("BRANCH_NAME")!;
+        using PactVerifier verifier = new("orders-service");
 
-        new PactVerifier("orders-service", new PactVerifierConfig())
-            .WithHttpEndpoint(new Uri($"http://localhost:{ProviderPort}"))
-            .WithPactBrokerSource(new Uri(brokerUrl), opts => opts
-                .TokenAuthentication(brokerToken)
+        verifier
+            .WithHttpEndpoint(ProviderUrl)
+            .WithPactBrokerSource(Env.PactBrokerUrl, options => options
+                .TokenAuthentication(Env.PactBrokerToken)
                 .ConsumerVersionSelectors(
                     new ConsumerVersionSelector { MainBranch = true },
                     new ConsumerVersionSelector { DeployedOrReleased = true })
-                .PublishResults(gitSha, new[] { branch }))
-            .WithProviderStateUrl(new Uri($"http://localhost:{ProviderPort}/_pact/provider-states"))
+                .PublishResults(Env.GitSha, publish => publish.ProviderBranch(Env.BranchName)))
+            .WithProviderStateUrl(new Uri(ProviderUrl, "/_pact/provider-states"))
             .Verify();
     }
 }
 ```
+
+- `Verify()` is the assertion: it throws, naming the interaction and the mismatch, when an answer breaks a pact.
+- `Env` reads `PACT_BROKER_BASE_URL`, `PACT_BROKER_TOKEN`, `GIT_SHA` and `BRANCH_NAME` when they are asked for, and throws with the variable's
+  name when one is missing.
+- `--environment=Test` is what switches the state handler below on.
 
 ### State handler endpoint (on the provider service)
 
@@ -149,21 +155,26 @@ PactNet expects a `POST /_pact/provider-states` endpoint that receives `{ state:
 ```csharp
 if (app.Environment.IsEnvironment("Test") || app.Environment.IsEnvironment("CI"))
 {
-    app.MapPost("/_pact/provider-states", async (ProviderStateRequest req, IOrdersRepository repo) =>
+    app.MapPost("/_pact/provider-states", async (ProviderStateRequest request, IOrdersRepository orders) =>
     {
-        if (req.Action != "setup") return Results.NoContent();
+        if (request.Action != "setup") return Results.NoContent();
 
-        switch (req.State)
+        switch (request.State)
         {
             case "order 123 exists for customer cus_alice":
-                await repo.UpsertAsync(new Order("123", "cus_alice", "paid", 9999, "EUR"));
+                await orders.UpsertAsync(new Order("123", "cus_alice", "paid", 9999, "EUR"));
                 break;
-            // additional states...
+            default:
+                return Results.NotFound($"no handler for state '{request.State}'");
         }
+
         return Results.NoContent();
     });
 }
 ```
+
+One `case` per `Given(...)` text of the consumers. A state nobody handles is refused, so the verification stops there and not on a puzzling `404`
+later.
 
 Never expose this endpoint in `Production` environment configuration.
 
@@ -177,7 +188,7 @@ dotnet test tests/CartService.ContractTests/CartService.ContractTests.csproj \
   --logger "trx;LogFileName=contract.trx"
 
 docker run --rm \
-  -v "$PWD/tests/CartService.ContractTests/bin/Debug/net10.0/pacts:/pacts" \   # use the service's TFM in the path
+  -v "$PWD/tests/CartService.ContractTests/bin/Debug/net10.0/pacts:/pacts" \
   -e PACT_BROKER_BASE_URL=$PACT_BROKER_BASE_URL \
   -e PACT_BROKER_TOKEN=$PACT_BROKER_TOKEN \
   pactfoundation/pact-cli:latest \
@@ -185,6 +196,8 @@ docker run --rm \
   --consumer-app-version "$GIT_SHA" \
   --branch "$BRANCH_NAME"
 ```
+
+The path holds the test project's TFM (`net10.0` here).
 
 ## CI — provider side
 
@@ -206,7 +219,7 @@ See `qa/_shared/contract-testing-pact` for the shared `can-i-deploy` and `record
 ## Rules (.NET-specific)
 
 - **Async all the way down.** `VerifyAsync` callbacks must be `async`; no `.Result` / `.Wait()`.
-- **Constructor injection** — the consumer's HTTP client takes an `HttpClient` (or base URL) via constructor; the test passes `ctx.MockServerUri`. No statics like `OrdersClient.BaseUrl = ...`.
+- **Constructor injection** — the consumer's HTTP client takes an `HttpClient` (or base URL) via constructor; the test passes `context.MockServerUri`. No statics like `OrdersClient.BaseUrl = ...`.
 - **`Pact.V4`** for new contracts; do not author V3 unless interoperating with an older Broker.
 - **`PactDir` per project**, placed under the test project's working directory and gitignored. Never commit pact files as the source of truth.
 - **State handlers via the `POST /_pact/provider-states` endpoint** — implemented in code, gated to non-Production environments.

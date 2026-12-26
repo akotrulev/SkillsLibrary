@@ -51,12 +51,14 @@ Scaffolds a typed Mailpit HTTP-API client (Java 21 `HttpClient` + Jackson) and T
 dependencies {
     testImplementation("org.testcontainers:testcontainers")
     testImplementation("com.fasterxml.jackson.core:jackson-databind")
-    testImplementation("org.awaitility:awaitility:4.2.2")
-    testImplementation("org.assertj:assertj-core:3.27.7")
+    testImplementation("org.awaitility:awaitility:4.4.1")
 }
 ```
 
 ### Mailpit container — `support/MailpitFixture.java`
+
+Port 1025 is SMTP, port 8025 the HTTP API and the UI. `MP_MAX_MESSAGES=0` switches off the rotation that would delete
+older mail. The container lives as long as the JVM, so no test class stops it for another.
 
 ```java
 package com.flexinvest.support;
@@ -70,7 +72,7 @@ public final class MailpitFixture {
         new GenericContainer<>("axllent/mailpit:v1.20.5")
             .withExposedPorts(1025, 8025)
             .withEnv("MP_MAX_MESSAGES", "0")
-            .waitingFor(Wait.forHttp("/api/v1/info").forPort(8025).forStatusCode(200));
+            .waitingFor(Wait.forHttp("/api/v1/info").forPort(8025));
 
     static {
         MAILPIT.start();
@@ -102,12 +104,18 @@ static void mailpitProps(DynamicPropertyRegistry registry) {
 
 ### Typed client — `support/email/MailpitClient.java`
 
+The mapper ignores what the records leave out: Mailpit's answers hold more fields than a test reads, and a new version adds
+some.
+
 ```java
 package com.flexinvest.support.email;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import java.io.IOException;
+import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -127,7 +135,8 @@ public final class MailpitClient {
     private final HttpClient http = HttpClient.newBuilder()
         .connectTimeout(Duration.ofSeconds(5))
         .build();
-    private final ObjectMapper json = new ObjectMapper();
+    private final ObjectMapper json = new ObjectMapper()
+        .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
     private final String baseUrl;
 
     public MailpitClient(String baseUrl) {
@@ -144,30 +153,27 @@ public final class MailpitClient {
             .orElseThrow();
     }
 
-    private Optional<MessageSummary> firstMatch(String query) throws Exception {
-        HttpResponse<String> resp = http.send(
-            HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/search?query=" + query + "&limit=1")).build(),
-            HttpResponse.BodyHandlers.ofString());
-        if (resp.statusCode() != 200) {
-            throw new AssertionError("Mailpit search failed: " + resp.statusCode() + " " + resp.body());
+    public Message get(String id) throws IOException, InterruptedException {
+        return json.readValue(fetch("/api/v1/message/" + id), Message.class);
+    }
+
+    public byte[] downloadAttachment(String messageId, String partId) throws IOException, InterruptedException {
+        return fetch("/api/v1/message/" + messageId + "/part/" + partId);
+    }
+
+    private Optional<MessageSummary> firstMatch(String query) throws IOException, InterruptedException {
+        byte[] found = fetch("/api/v1/search?query=" + query + "&limit=1");
+        return json.readValue(found, SearchResult.class).messages().stream().findFirst();
+    }
+
+    private byte[] fetch(String path) throws IOException, InterruptedException {
+        HttpResponse<byte[]> response = http.send(
+            HttpRequest.newBuilder(URI.create(baseUrl + path)).build(), HttpResponse.BodyHandlers.ofByteArray());
+        if (response.statusCode() != HttpURLConnection.HTTP_OK) {
+            throw new AssertionError("Mailpit answered " + response.statusCode() + " to " + path + ": "
+                + new String(response.body(), StandardCharsets.UTF_8));
         }
-        return json.readValue(resp.body(), SearchResult.class).messages().stream().findFirst();
-    }
-
-    public Message get(String id) throws Exception {
-        HttpResponse<String> resp = http.send(
-            HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/message/" + id)).build(),
-            HttpResponse.BodyHandlers.ofString());
-        if (resp.statusCode() != 200) throw new AssertionError("Mailpit get failed: " + resp.statusCode());
-        return json.readValue(resp.body(), Message.class);
-    }
-
-    public byte[] downloadAttachment(String messageId, String partId) throws Exception {
-        HttpResponse<byte[]> resp = http.send(
-            HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/message/" + messageId + "/part/" + partId)).build(),
-            HttpResponse.BodyHandlers.ofByteArray());
-        if (resp.statusCode() != 200) throw new AssertionError("Mailpit attachment failed: " + resp.statusCode());
-        return resp.body();
+        return response.body();
     }
 
     public record SearchResult(List<MessageSummary> messages, int total) {}
@@ -235,6 +241,9 @@ public final class EmailExtractors {
 
 ### TestNG signup test
 
+`waitFor` searches by recipient, so finding the message proves who it went to. A link that merely contains `token=` proves
+nothing, because `extractFirstLink` already looked for that: the test opens it.
+
 ```java
 public class SignupEmailIT extends IntegrationTestBase {
 
@@ -243,24 +252,27 @@ public class SignupEmailIT extends IntegrationTestBase {
     @Autowired private TestRestTemplate http;
 
     @Test
-    public void Should_SendWelcomeEmailWithActivationLink_When_UserSignsUp() throws Exception {
-        String email = "signup-" + java.util.UUID.randomUUID() + "@test.local";
-
-        ResponseEntity<Void> response = http.postForEntity("/auth/signup",
+    public void Should_SendAWorkingActivationLink_When_AUserSignsUp() throws Exception {
+        String email = "signup-" + UUID.randomUUID() + "@test.local";
+        ResponseEntity<Void> signedUp = http.postForEntity("/auth/signup",
             new SignupRequest(email, "Str0ng!Passw0rd"), Void.class);
-        assertEquals(response.getStatusCode(), HttpStatus.CREATED);
+        Assert.assertEquals(signedUp.getStatusCode(), HttpStatus.CREATED, "status of the sign-up");
 
-        var summary = mail.waitFor(email, "Welcome to FlexInvest", Duration.ofSeconds(15));
-        var full = mail.get(summary.id());
-        URI link = EmailExtractors.extractFirstLink(full.html(), "/activate?token=");
+        MailpitClient.MessageSummary summary = mail.waitFor(email, "Welcome to FlexInvest", Duration.ofSeconds(15));
+        MailpitClient.Message message = mail.get(summary.id());
+        URI activationLink = EmailExtractors.extractFirstLink(message.html(), "/activate?token=");
 
-        assertEquals(full.from().address(), "no-reply@flexinvest.test");
-        assertEquals(full.to().size(), 1);
-        assertEquals(full.to().get(0).address(), email);
-        assertNotNull(link.getQuery());
+        ResponseEntity<Void> activated = http.getForEntity(activationLink, Void.class);
+        SoftAssert softly = new SoftAssert();
+        softly.assertEquals(message.from().address(), "no-reply@flexinvest.test", "sender of the welcome email");
+        softly.assertEquals(activated.getStatusCode(), HttpStatus.OK, "status of the activation link");
+        softly.assertAll();
     }
 }
 ```
+
+`getForEntity(URI)` opens the link as it stands, so the app has to build it from the address it runs on: a fixed public
+URL in the test profile makes the link point at another environment.
 
 ## Rules
 

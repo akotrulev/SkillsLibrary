@@ -55,7 +55,8 @@ Role names: `ServiceHost` starts and owns the containers, `ServiceHostFixture` i
 derives from, `ServiceHostOptions` is what differs per service, `ExitedSuccessfully` is the wait for the
 one-shot migration. They live in `TestCore/Hosting/`. All five compile and ran against a fake service image on
 2026-12-17: the happy path, a migration that exits `4` (fails at once with the exit code and logs, where a
-log-message wait hung until the three-minute budget), and a failed test's log attachment.
+log-message wait hung until the three-minute budget), and a failed test's log attachment. The test under "Using it" ran
+against such an image on 2026-12-26.
 
 `TestCore/Hosting/ServiceEndpoints.cs`
 
@@ -96,10 +97,10 @@ public sealed class ExitedSuccessfully : IWaitUntil
             return false;
         }
 
-        var exitCode = await container.GetExitCodeAsync();
+        long exitCode = await container.GetExitCodeAsync();
         if (exitCode != 0)
         {
-            var logs = await container.GetLogsAsync();
+            (string Stdout, string Stderr) logs = await container.GetLogsAsync();
             throw new InvalidOperationException(
                 $"The one-shot container exited with code {exitCode}.{Environment.NewLine}{logs.Stdout}{Environment.NewLine}{logs.Stderr}");
         }
@@ -160,13 +161,13 @@ public sealed class ServiceHost : IAsyncDisposable
 
     public static async Task<ServiceHost> CreateAsync(ServiceHostOptions options, CancellationToken cancellationToken)
     {
-        var downstream = WireMockServer.Start();
+        WireMockServer downstream = WireMockServer.Start();
         await TestcontainersSettings.ExposeHostPortsAsync((ushort)downstream.Port, cancellationToken);
 
-        var password = Guid.NewGuid().ToString("N");
-        var network = new NetworkBuilder().WithName(Guid.NewGuid().ToString("D")).Build();
+        string password = Guid.NewGuid().ToString("N");
+        INetwork network = new NetworkBuilder().WithName(Guid.NewGuid().ToString("D")).Build();
 
-        var database = new PostgreSqlBuilder(options.DatabaseImage)
+        PostgreSqlContainer database = new PostgreSqlBuilder(options.DatabaseImage)
             .WithDatabase(DatabaseName)
             .WithUsername(DatabaseUser)
             .WithPassword(password)
@@ -174,11 +175,11 @@ public sealed class ServiceHost : IAsyncDisposable
             .WithNetworkAliases(DatabaseAlias)
             .Build();
 
-        var environment = options.Environment(new ServiceEndpoints(
+        IReadOnlyDictionary<string, string> environment = options.Environment(new ServiceEndpoints(
             $"postgres://{DatabaseUser}:{password}@{DatabaseAlias}:{DatabasePort}/{DatabaseName}",
             $"http://{TestHostFromContainer}:{downstream.Port}"));
 
-        var migration = new ContainerBuilder(options.ServiceImage)
+        IContainer migration = new ContainerBuilder(options.ServiceImage)
             .WithNetwork(network)
             .WithEnvironment(environment)
             .WithCommand(options.MigrateCommand.ToArray())
@@ -186,7 +187,7 @@ public sealed class ServiceHost : IAsyncDisposable
                 .AddCustomWaitStrategy(new ExitedSuccessfully(), o => o.WithMode(WaitStrategyMode.OneShot)))
             .Build();
 
-        var service = new ContainerBuilder(options.ServiceImage)
+        IContainer service = new ContainerBuilder(options.ServiceImage)
             .WithNetwork(network)
             .WithEnvironment(environment)
             .WithPortBinding(options.ServicePort, true)
@@ -238,22 +239,20 @@ public abstract class ServiceHostFixture
     private const string ApiBaseUrlKey = "API_BASE_URL";
     private static readonly TimeSpan StartBudget = TimeSpan.FromMinutes(3);
 
+    private ServiceHost? _host;
+
     protected abstract ServiceHostOptions Options { get; }
 
-    protected ServiceHost? Host { get; private set; }
-
-    protected virtual void StubStartupCalls(WireMockServer downstream)
-    {
-    }
+    protected ServiceHost Host => _host ?? throw new InvalidOperationException("The service host was not created");
 
     [OneTimeSetUp]
     public async Task StartServiceHostAsync()
     {
-        using var budget = new CancellationTokenSource(StartBudget);
-        Host = await ServiceHost.CreateAsync(Options, budget.Token);
-        StubStartupCalls(Host.Downstream);
-        await Host.StartAsync(budget.Token);
-        Environment.SetEnvironmentVariable(ApiBaseUrlKey, Host.BaseUrl.ToString());
+        using CancellationTokenSource budget = new(StartBudget);
+        _host = await ServiceHost.CreateAsync(Options, budget.Token);
+        StubStartupCalls(_host.Downstream);
+        await _host.StartAsync(budget.Token);
+        Environment.SetEnvironmentVariable(ApiBaseUrlKey, _host.BaseUrl.ToString());
     }
 
     [TearDown]
@@ -264,7 +263,7 @@ public abstract class ServiceHostFixture
             return;
         }
 
-        var logs = await Host!.ServiceLogsAsync();
+        (string Stdout, string Stderr) logs = await Host.ServiceLogsAsync();
         AllureApi.AddAttachment("service.stdout.log", "text/plain", Encoding.UTF8.GetBytes(logs.Stdout), ".log");
         AllureApi.AddAttachment("service.stderr.log", "text/plain", Encoding.UTF8.GetBytes(logs.Stderr), ".log");
     }
@@ -273,7 +272,11 @@ public abstract class ServiceHostFixture
     public async Task StopServiceHostAsync()
     {
         Environment.SetEnvironmentVariable(ApiBaseUrlKey, null);
-        await (Host?.DisposeAsync() ?? ValueTask.CompletedTask);
+        await (_host?.DisposeAsync() ?? ValueTask.CompletedTask);
+    }
+
+    protected virtual void StubStartupCalls(WireMockServer downstream)
+    {
     }
 }
 ```
@@ -298,12 +301,29 @@ Notes on the code, each a decision rather than a default:
 ## Using it
 
 A test class derives from the base and names its service. Stubs the service needs at startup go in
-`StubStartupCalls`; stubs a test needs go in that test's arrange step and are registered for teardown.
+`StubStartupCalls`; a stub a test needs goes in that test, and a `[TearDown]` clears it. The test below is what this
+fixture makes possible: the downstream's answer is staged, so the rule that depends on it can be proven.
 
 ```csharp
-[TestFixture]
-public class OrdersApiTests : ServiceHostFixture
+using System.Net;
+using Allure.NUnit;
+using Allure.NUnit.Attributes;
+using Example.ApiTests.Clients;
+using Example.ApiTests.Models;
+using Example.TestCore.Hosting;
+using NUnit.Framework;
+using RestSharp;
+using WireMock.RequestBuilders;
+using WireMock.ResponseBuilders;
+
+namespace Example.ApiTests.Tests;
+
+[AllureNUnit]
+[AllureFeature("Orders")]
+public sealed class OrderPaymentTests : ServiceHostFixture
 {
+    private OrderClient _orderClient = null!;
+
     protected override ServiceHostOptions Options { get; } = new(
         ServiceImage: "registry.example.test/orders:1.8.2",
         ServicePort: 8080,
@@ -317,21 +337,43 @@ public class OrdersApiTests : ServiceHostFixture
             ["LOG_LEVEL"] = "info",
         });
 
-    [Test]
-    public async Task Should_ReturnCreated_When_OrderIsValid()
+    [OneTimeSetUp]
+    public async Task SignIn()
     {
-        var response = await OrdersClient.CreateAsync(OrderBuilder.Valid().Build());
+        using TokenProvider tokens = new();
+        _orderClient = new OrderClient(await tokens.GetTokenAsync(TokenProvider.Ana));
+    }
 
-        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Created), response.Content);
+    [OneTimeTearDown]
+    public void SignOut() => _orderClient.Dispose();
+
+    [TearDown]
+    public void ClearStubs() => Host.Downstream.Reset();
+
+    [Test]
+    [Category("critical")]
+    public async Task Should_RefuseTheOrder_When_ThePaymentIsDeclined()
+    {
+        Host.Downstream
+            .Given(Request.Create().WithPath("/charges").UsingPost())
+            .RespondWith(Response.Create().WithStatusCode(HttpStatusCode.PaymentRequired));
+
+        RestResponse refusal = await _orderClient.CreateAsync(new NewOrderDto { Quantity = 2 });
+
+        ProblemDto problem = _orderClient.ReadProblem(refusal, HttpStatusCode.UnprocessableEntity);
+        Assert.That(problem.Type, Is.EqualTo("payment-declined"), "reason of the refusal");
     }
 }
 ```
 
+`OrderClient`, `TokenProvider` and the DTOs are those of [`test-shapes`](../../test-shapes/SKILL.md).
+
 The environment variable names, the migrate verb, the readiness path and the port are the service's own, from
 its README or deployment manifest; copy them, do not guess. The typed client reads `Env.ApiBaseUrl`. Rows are
 reset between tests with Respawn through `Host.DatabaseConnectionString`, over the schema the migration
-built, never `EnsureCreated()`. Between tests, `Host.Downstream.Reset()` clears the stub's mappings and its
-request log, which is also where a test asserts the service called the downstream.
+built, never `EnsureCreated()`. `Host.Downstream.Reset()` clears the stub's mappings and its request log, which is also
+where a test asserts the service called the downstream. It clears the startup stubs too: a fixture that has some calls
+`StubStartupCalls(Host.Downstream)` after it.
 
 ## Without Docker: a prebuilt binary
 
@@ -371,24 +413,24 @@ public sealed class ServiceProcess : IAsyncDisposable
         IReadOnlyDictionary<string, string> environment,
         string readinessPath)
     {
-        var port = FreePort();
-        var startInfo = new ProcessStartInfo(binaryPath)
+        ushort port = FreePort();
+        ProcessStartInfo startInfo = new(binaryPath)
         {
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
-        foreach (var argument in arguments(port))
+        foreach (string argument in arguments(port))
         {
             startInfo.ArgumentList.Add(argument);
         }
 
-        foreach (var (name, value) in environment)
+        foreach ((string name, string value) in environment)
         {
             startInfo.Environment[name] = value;
         }
 
-        var process = new Process { StartInfo = startInfo };
-        var service = new ServiceProcess(process, new Uri($"http://127.0.0.1:{port}"), readinessPath);
+        Process process = new() { StartInfo = startInfo };
+        ServiceProcess service = new(process, new Uri($"http://127.0.0.1:{port}"), readinessPath);
         process.OutputDataReceived += (_, e) => service.Append(e.Data);
         process.ErrorDataReceived += (_, e) => service.Append(e.Data);
         process.Start();
@@ -399,9 +441,9 @@ public sealed class ServiceProcess : IAsyncDisposable
 
     public async Task WaitUntilReadyAsync(TimeSpan budget, CancellationToken cancellationToken)
     {
-        using var http = new HttpClient { BaseAddress = BaseUrl };
-        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(200));
-        var elapsed = Stopwatch.StartNew();
+        using HttpClient http = new() { BaseAddress = BaseUrl };
+        using PeriodicTimer timer = new(TimeSpan.FromMilliseconds(200));
+        Stopwatch elapsed = Stopwatch.StartNew();
 
         while (elapsed.Elapsed < budget)
         {
@@ -440,11 +482,18 @@ public sealed class ServiceProcess : IAsyncDisposable
         _process.Dispose();
     }
 
+    private static ushort FreePort()
+    {
+        using TcpListener listener = new(IPAddress.Loopback, 0);
+        listener.Start();
+        return (ushort)((IPEndPoint)listener.LocalEndpoint).Port;
+    }
+
     private async Task<bool> IsReadyAsync(HttpClient http, CancellationToken cancellationToken)
     {
         try
         {
-            using var response = await http.GetAsync(_readinessPath, cancellationToken);
+            using HttpResponseMessage response = await http.GetAsync(_readinessPath, cancellationToken);
             return response.IsSuccessStatusCode;
         }
         catch (HttpRequestException exception)
@@ -460,13 +509,6 @@ public sealed class ServiceProcess : IAsyncDisposable
         {
             _output.AppendLine(line);
         }
-    }
-
-    private static ushort FreePort()
-    {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        return (ushort)((IPEndPoint)listener.LocalEndpoint).Port;
     }
 }
 ```

@@ -114,13 +114,12 @@ them — the sequence itself carries the ordering, and the third task is "the th
 - **The order of a plan with acceptance tests, `TD` tasks and the two closing tasks** are in
   plan-format §4 (order, `TD`) and §5 (the gate task, `DOC1`), and in `rules/plans.md`: the contract
   and stubs first, then the tests one task ahead of the code.
-- **Pair every implementation task with its own `Q` task, and keep the tests one ahead.** `Q1`, then
-  `B1` beside `Q2`, then `B2` beside `Q3`: an implementation task's `**Depends on:**` holds its own `Q`
+- **Pair every implementation task that has a rule or an access decision to prove with its own `Q`
+  task, and keep the tests one ahead.** A field-only criterion is a unit test (plan-format §4).
+  `Q1`, then `B1` beside `Q2`, then `B2` beside `Q3`: an implementation task's `**Depends on:**` holds its own `Q`
   task, the contract task and the tasks it overlaps; a `Q` task's holds the test-plan task and the `Q`
-  task before it, never an implementation task. Cut the `Q` tasks to match the implementation tasks,
-  each writing a compile unit of its own (its own test project, package or spec files), and keep `Q1`
-  small so the first code starts early. A client task binds to the contract and does not wait for its
-  server task.
+  task before it, never an implementation task. Each `Q` task writes a compile unit of its
+  own; keep `Q1` small. A client task does not wait for its server task.
 - **Prerequisites a human must do come first**, as their own tasks with `Agent: human` and an
   `**Owner:**` line (an account, an API key, a run only they can start).
 - **Fill the session, then stop.** Merge consecutive same-stack work into one task until it would
@@ -251,7 +250,7 @@ criteria. Fix what you find inline; a spec requirement with no task gets a task.
    define: `clearLayers()` in B3 and `clearFullLayers()` in B7 is a bug.
 5. **Order.** At each task, everything it needs comes from a task above it, and every `Depends on` points
    backwards. The contract, the schema and the stubs come before any `Q` task; every implementation
-   task with acceptance criteria depends on its own `Q` task and on no later one; no `Q` task depends
+   task with a rule or an access decision to prove depends on its own `Q` task and on no later one; no `Q` task depends
    on an implementation task; no client task depends on its server task unless they share a file.
 6. **Parallel order.** Every block opens with a `Depends on:` line of ids only, equal to its task
    block's; tasks whose `Files` overlap, or that build one tree, are ordered by an edge; the

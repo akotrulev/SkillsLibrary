@@ -142,12 +142,13 @@ everything that session needs and names nothing it does not:
   a plan is ~6k written, a suite with its basis ~12k.
 - **A `Q` block** reads the endpoint blocks it tests by section (the spec's `## API surface` blocks, not
   the spec), `docs/specs/validation-catalog.md`, the ACs it proves (`SPEC<NNN>-AC3…AC5`), and the OpenAPI asset's
-  path from the contract task's `As built`. Its traps are never asserting the stub, binding to the
-  contract and the test ids and never to code, and leaving the implementation's files alone: it runs
+  path from the contract task's `As built`. Its traps are never asserting the stub, no test of a field
+  rule (`plan-format.md` §4), binding to the contract and the test ids and never to code, and leaving
+  the implementation's files alone: it runs
   beside the implementation task before its own. It writes a compile unit of its own and ends by
   writing its filter into its implementation task's block.
 - **An implementation block in a plan with `Q` tasks** carries the read-only rule verbatim
-  (`plan-format.md` §4), depends on its own `Q` task and on no later one, names the `Q` tests it turns
+  (`plan-format.md` §4), depends on its own `Q` task, if it has one, and on no later one, names the `Q` tests it turns
   green and the filter that runs them, and has `Gate: own tests` expecting green.
 - **The close-out.** The reading list names the plan's `## Close-out — every task` last, and the
   block's final line is `Close out per the plan's "Close-out — every task" before you stop.` Only

@@ -78,12 +78,15 @@ next. Testcontainers reaches each exposed service on a random host port, so the 
 package com.{org}.apitests.system;
 
 import java.io.File;
+import java.net.URI;
 import java.time.Duration;
+import org.apache.http.HttpStatus;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.testcontainers.containers.ComposeContainer;
 import org.testcontainers.containers.output.Slf4jLogConsumer;
 import org.testcontainers.containers.wait.strategy.Wait;
+import org.testcontainers.containers.wait.strategy.WaitStrategy;
 import org.testng.annotations.AfterSuite;
 import org.testng.annotations.BeforeSuite;
 
@@ -99,13 +102,12 @@ public abstract class SystemUnderTest {
             new File("src/test/resources/compose.test.yaml"))
         .withBuild(true)
         .withEnv("PAYMENTS_MODE", "sandbox")
-        .withExposedService("api", API_PORT, Wait.forHttp("/actuator/health").forStatusCode(200))
-        .withExposedService("mailpit", MAILPIT_HTTP_PORT, Wait.forHttp("/api/v1/info").forStatusCode(200))
-        .withExposedService("postgres", POSTGRES_PORT, Wait.forHealthcheck())
-        .waitingFor("worker", Wait.forHealthcheck())
+        .withExposedService("api", API_PORT, healthy("/actuator/health"))
+        .withExposedService("mailpit", MAILPIT_HTTP_PORT, healthy("/api/v1/info"))
+        .withExposedService("postgres", POSTGRES_PORT, Wait.forHealthcheck().withStartupTimeout(STARTUP_BUDGET))
+        .waitingFor("worker", Wait.forHealthcheck().withStartupTimeout(STARTUP_BUDGET))
         .withLogConsumer("api", new Slf4jLogConsumer(LOG).withPrefix("api"))
-        .withLogConsumer("worker", new Slf4jLogConsumer(LOG).withPrefix("worker"))
-        .withStartupTimeout(STARTUP_BUDGET);
+        .withLogConsumer("worker", new Slf4jLogConsumer(LOG).withPrefix("worker"));
 
     @BeforeSuite(alwaysRun = true)
     public void startSystem() {
@@ -117,8 +119,8 @@ public abstract class SystemUnderTest {
         SYSTEM.stop();
     }
 
-    protected static String apiBaseUrl() {
-        return httpUrl("api", API_PORT);
+    protected static URI apiBaseUri() {
+        return URI.create(httpUrl("api", API_PORT));
     }
 
     protected static String mailpitBaseUrl() {
@@ -128,6 +130,10 @@ public abstract class SystemUnderTest {
     protected static String postgresJdbcUrl(String database) {
         return "jdbc:postgresql://" + SYSTEM.getServiceHost("postgres", POSTGRES_PORT) + ":"
             + SYSTEM.getServicePort("postgres", POSTGRES_PORT) + "/" + database;
+    }
+
+    private static WaitStrategy healthy(String path) {
+        return Wait.forHttp(path).forStatusCode(HttpStatus.SC_OK).withStartupTimeout(STARTUP_BUDGET);
     }
 
     private static String httpUrl(String service, int port) {
@@ -140,8 +146,8 @@ public abstract class SystemUnderTest {
   service whose compose entry has a `healthcheck:`. A service the test never calls (the worker) still gets a wait
   through `waitingFor`, or the first test races it.
 - **Service names are the compose names**; `"api"` resolves to the first instance (`api-1`).
-- **One startup budget** for the whole stack (`withStartupTimeout`); the first run on a clean agent builds and pulls,
-  so 3 minutes, not 30 s.
+- **The startup budget goes on every wait.** A wait gives up after its own 60 s; `ComposeContainer.withStartupTimeout` only caps the
+  waits added after it and never lengthens one. The first run on a clean agent is slow, so 3 minutes.
 - **`withBuild(true)`** builds this repo's services from the working tree — the code under review, not an old image.
 - **Logs stream to the test log** (`Slf4jLogConsumer`, prefixed per service), so a failed run carries every
   service's output. `stop()` removes the volumes by default, and the random project name per `ComposeContainer` keeps
@@ -168,31 +174,58 @@ configuration or in the in-process mode below.
 Requests go through the suite's typed clients, whose spec carries the `TraceparentFilter` from
 `api-client-writer/references/trace-context.md`: one trace id per test. The API's span, the broker hop and the
 worker's span then land in one trace in Tempo, and `test-reports` links it from the failed result. The clients
-take the resolved base URI through a constructor overload that passes it to `BaseApiClient`; the token comes from
-`test-login-tokens` (`TestTokens.buyer()` below).
+take the resolved address through one more constructor, `BaseApiClient(URI baseUri, String token)`: a `String` address would
+clash with the API-key constructor. The token comes from `test-login-tokens`.
 
 ```java
 package com.{org}.apitests.system.orders;
 
-import static org.testng.Assert.assertEquals;
+import static org.awaitility.Awaitility.await;
 
-import com.{org}.apitests.clients.orders.OrdersClient;
+import com.auth0.exception.Auth0Exception;
+import com.{org}.apitests.builders.OrderBuilder;
+import com.{org}.apitests.clients.OrderClient;
+import com.{org}.apitests.clients.StockClient;
+import com.{org}.apitests.models.NewStockDto;
+import com.{org}.apitests.models.StockDto;
 import com.{org}.apitests.system.SystemUnderTest;
-import io.restassured.response.Response;
+import io.qameta.allure.Feature;
+import java.time.Duration;
+import java.util.UUID;
+import org.apache.http.HttpStatus;
+import org.testng.Assert;
+import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
+import support.auth.Tokens;
 
+@Feature("Orders")
 public class PlaceOrderSystemTest extends SystemUnderTest {
+    private StockClient stockClient;
+    private OrderClient orderClient;
 
-    @Test
-    public void Should_ReturnCreated_When_AValidOrderIsPosted() {
-        var request = new PlaceOrderRequestBuilder().build();
+    @BeforeClass(alwaysRun = true)
+    public void signIn() throws Auth0Exception {
+        String token = Tokens.TEST_USER.getAccessToken();
+        stockClient = new StockClient(apiBaseUri(), token);
+        orderClient = new OrderClient(apiBaseUri(), token);
+    }
 
-        Response response = new OrdersClient(apiBaseUrl(), TestTokens.buyer()).create(request);
+    @Test(groups = {"orders", "critical"})
+    public void Should_ReserveTheStock_When_AnOrderIsPlaced() {
+        StockDto stock = stockClient.create(new NewStockDto("sku-" + UUID.randomUUID(), 5), HttpStatus.SC_CREATED);
 
-        assertEquals(response.statusCode(), 201, response.asPrettyString());
+        orderClient.create(new OrderBuilder().withLine(stock.sku(), 2).build(), HttpStatus.SC_CREATED);
+
+        StockDto left = await("reservation of " + stock.sku() + " by the worker")
+            .atMost(Duration.ofSeconds(30))
+            .until(() -> stockClient.get(stock.sku(), HttpStatus.SC_OK), current -> current.units() < 5);
+        Assert.assertEquals(left.units(), 3, "units left of " + stock.sku());
     }
 }
 ```
+
+The rule crosses the services: the API takes the order, the worker reserves the units. A rule that stays inside the API needs no
+stack. The poll ends at any reservation and the assertion says how many units, so one made twice fails.
 
 Spans reach Tempo only when the stack's `OTEL_EXPORTER_OTLP_ENDPOINT` points at a collector (`deploy/local/` on a
 laptop); the header is sent either way.
@@ -212,20 +245,19 @@ services:
       SPRING_MAIL_PORT: "1025"
 ```
 
-The test waits on the `MailpitClient` from `email-testing/references/mailpit.md`, built on `mailpitBaseUrl()`:
+The test waits on the `MailpitClient` from `email-testing/references/mailpit.md`, built on `mailpitBaseUrl()` beside the other
+clients. The wait already proves the recipient and the subject, so the assertion is on what the mail says:
 
 ```java
-@Test
-public void Should_SendTheConfirmation_When_AnOrderIsPlaced() {
+@Test(groups = {"orders", "critical"})
+public void Should_ConfirmTheOrderByEmail_When_ItIsPlaced() throws Exception {
     String email = "buyer-" + UUID.randomUUID() + "@test.local";
-    var request = new PlaceOrderRequestBuilder().withEmail(email).build();
 
-    Response response = new OrdersClient(apiBaseUrl(), TestTokens.buyer()).create(request);
-    assertEquals(response.statusCode(), 201, response.asPrettyString());
+    OrderDto order = orderClient.create(new OrderBuilder().withEmail(email).build(), HttpStatus.SC_CREATED);
 
-    var confirmation = new MailpitClient(mailpitBaseUrl()).waitFor(email, "Order confirmation", Duration.ofSeconds(30));
-
-    assertEquals(confirmation.to().get(0).address(), email);
+    MessageSummary summary = mailpitClient.waitFor(email, "Order confirmation", Duration.ofSeconds(30));
+    String confirmation = mailpitClient.get(summary.id()).text();
+    Assert.assertTrue(confirmation.contains(order.number()), "order number " + order.number() + " in the confirmation: " + confirmation);
 }
 ```
 
@@ -234,66 +266,8 @@ The shared email rules apply (unique recipient, condition-wait, no global wipe).
 
 ## One Spring service in-process
 
-When the test must replace a bean in one Spring service, or step through it in a debugger, run that service in the
-test JVM and only its dependencies and siblings in containers. `@ServiceConnection` binds a container bean to the
-service's connection properties; a `DynamicPropertyRegistrar` points it at a sibling:
-
-```java
-package com.{org}.ordering.system;
-
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
-import org.springframework.context.annotation.Bean;
-import org.springframework.test.context.DynamicPropertyRegistrar;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.containers.RabbitMQContainer;
-import org.testcontainers.containers.wait.strategy.Wait;
-
-@TestConfiguration(proxyBeanMethods = false)
-class SystemContainers {
-    private static final int PRICING_PORT = 8080;
-
-    @Bean
-    @ServiceConnection
-    PostgreSQLContainer<?> postgres() {
-        return new PostgreSQLContainer<>("postgres:18.7-alpine");
-    }
-
-    @Bean
-    @ServiceConnection
-    RabbitMQContainer rabbit() {
-        return new RabbitMQContainer("rabbitmq:4.4.0-management-alpine");
-    }
-
-    @Bean
-    GenericContainer<?> pricing() {
-        return new GenericContainer<>("{registry}/pricing:{released-tag}")
-            .withExposedPorts(PRICING_PORT)
-            .waitingFor(Wait.forHttp("/actuator/health").forStatusCode(200));
-    }
-
-    @Bean
-    DynamicPropertyRegistrar pricingUrl(GenericContainer<?> pricing) {
-        return registry -> registry.add("pricing.base-url",
-            () -> "http://" + pricing.getHost() + ":" + pricing.getMappedPort(PRICING_PORT));
-    }
-}
-```
-
-```java
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@Import(SystemContainers.class)
-public class PlaceOrderInProcessTest extends AbstractTestNGSpringContextTests {
-    @LocalServerPort private int port;
-    // tests call http://localhost:{port} through the typed clients, as above
-}
-```
-
-- Boot starts the container beans before the context needs them and stops them when it closes; the context cache
-  shares them across classes. The classes are the Testcontainers 1.x ones the Boot 3 BOM manages.
-- `DynamicPropertyRegistrar` needs Spring Framework 6.2 (Boot 3.4+); before that, a static `@DynamicPropertySource`.
-- This mode tests one service with real neighbours; only the compose run proves the services' own wiring.
+When the test must replace a bean in one Spring service, or step through it in a debugger, run that service in the test JVM and
+only its dependencies and siblings in containers: `references/in-process-spring.md`.
 
 ## Rules
 

@@ -4,13 +4,14 @@ paths:
   - "**/*{Test,Tests,IT}.java"
 ---
 
-<!-- be-java rules v3 (2026-12-10): tests. Installed by /be-java:rules; edit to fit this project. -->
+<!-- be-java rules v4 (2026-12-26): tests. Installed by /be-java:rules; edit to fit this project. -->
 
 # Java test standards
 
 Severity tags as in the core Java rules: **blocker**, **major**, **minor**, **nit**. The codebase wins where it consistently does otherwise.
 
 - A unit test constructs the class under test directly, with JUnit 5, Mockito and AssertJ. No Spring context: `@SpringBootTest`, `@DataJpaTest`, `@WebMvcTest` and `@MockBean` belong to integration tests. *major*
+- Field validation and the unknown id are proven here, one `@ParameterizedTest` row per rule: no API suite repeats them. *major*
 - Integration tests use the real database engine (Testcontainers), never H2. *major*
 - Names state behaviour: `should_<Outcome>_when_<Condition>`. *minor*
 - One logical assertion per test, and each assertion expects one value, never "this or that". *major*

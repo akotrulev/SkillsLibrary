@@ -36,17 +36,19 @@ the one fact that makes GraphQL testing its own discipline: **a GraphQL response
 >    long-lived stream over WebSocket (`graphql-ws`) — that's `qa-dotnet:realtime-stream-testing`; cross-link,
 >    don't reimplement.
 
+What gets a test is the rule file `automation.md`'s; what a finished test looks like is [`test-shapes`](../../test-shapes/SKILL.md).
+
 ## Decision matrix — operation type → test shape
 
 | Operation | What you're proving | Test shape |
 |-----------|---------------------|------------|
-| **Query** (read) | The right fields resolve with the right values | `POST { query, variables }` → assert `Errors` null/empty → field checks on `Data` |
-| **Query — not found / forbidden** | A failure surfaces correctly | status **200** → assert `Errors` non-empty → `Errors[0].Extensions.Code` (`NOT_FOUND`/`FORBIDDEN`) + `Data.<field>` is `null` |
-| **Query — partial** | Partial success is handled | one resolved field asserted on `Data` **and** the failing field's `Errors[]` entry asserted by `Path` |
+| **Query** (read) | The right fields resolve with the right values | `POST { query, variables }` → `ReadData()` (no errors) → field checks |
+| **Query — gone or forbidden** | A deleted or another caller's record stays hidden | status **200** → `ReadError()` → its `Code` (`NOT_FOUND`/`FORBIDDEN`) + `Data.<field>` is `null` |
+| **Query — partial** | Partial success is handled | one resolved field asserted on `Data` **and** the failing field's error asserted by `Field` |
 | **Mutation** (write) | The change happened and persisted | assert the mutation payload → **round-trip a query** → assert the new state is readable |
-| **Mutation — input validation** | Bad input rejected cleanly | `Errors` non-empty with `Extensions.Code == "BAD_USER_INPUT"`; `Data.<field>` null |
+| **Mutation — refused by a rule** | The rule holds and nothing changed | `ReadError()` with the rule's `Code` (`EMAIL_TAKEN`); `Data` null. A blank field is the backend's unit test |
 | **Subscription** (stream) | Server pushes events over time | **not this skill** → `qa-dotnet:realtime-stream-testing` |
-| **Introspection** | Schema exposes the expected types/fields | query `__schema`/`__type` → assert presence; in prod assert introspection **disabled** |
+| **Introspection** | The schema leaks nothing | query `__type` → a secret field is absent; in prod introspection is **disabled** |
 | **Persisted queries (APQ)** | Only registered hashes execute | hash-only → `PERSISTED_QUERY_NOT_FOUND` → register (query+hash) → hash-only now resolves |
 
 ## Stack
@@ -71,34 +73,32 @@ These sections live in `references/details.md` — **read it when the task touch
 ## Partial response — `Data` and `Errors` together (idea #2)
 
 A query selecting several fields can **partially succeed**: the authorized fields resolve, a forbidden/erroring
-field comes back `null` with an `Errors[]` entry pointing at its `Path`. Assert **both halves**.
+field comes back `null` with an `Errors[]` entry pointing at its `Path`. Assert **both halves**. `_user` is made in `[SetUp]`.
 
 ```csharp
 public const string GetUserWithBilling = """
     query GetUserWithBilling($id: ID!) {
       user(id: $id) { id email }
-      billingProfile(userId: $id) { plan balanceCents }   # requires elevated scope
+      billingProfile(userId: $id) { plan balanceCents }
     }
     """;
 
-public sealed record UserWithBillingData(User User, BillingProfile? BillingProfile);
+public sealed record UserWithBillingData(UserContact? User, BillingProfile? BillingProfile);
+public sealed record UserContact(string Id, string Email);
 public sealed record BillingProfile(string Plan, long BalanceCents);
 
 [Test]
-public async Task GetUserWithBilling_WhenForbiddenField_ResolvesUserAndErrorsOnBilling()
+public async Task Should_WithholdTheBilling_When_TheCallerLacksTheScope()
 {
-    GraphQLResponse<UserWithBillingData> response =
-        await billingClient.GetUserWithBillingAsync("1");
+    GraphQLResponse<UserWithBillingData> response = await _supportClient.GetUserWithBillingAsync(_user.Id);
 
+    GraphQLError error = response.ReadError();
     Assert.Multiple(() =>
     {
-        // half 1: the field that DID resolve
-        Assert.That(response.Data!.User.Email, Is.EqualTo("george.bluth@example.com"));
-        Assert.That(response.Data.BillingProfile, Is.Null);                 // forbidden field is null in data
-
-        // half 2: the error that names the field that did NOT resolve
-        Assert.That(response.Errors![0].Path, Is.EqualTo(new object[] { "billingProfile" }));
-        Assert.That(response.Errors[0].Extensions!.Code, Is.EqualTo("FORBIDDEN"));
+        Assert.That(response.Data?.User?.Email, Is.EqualTo(_user.Email), "field the caller may read");
+        Assert.That(response.Data?.BillingProfile, Is.Null, "field the caller may not read");
+        Assert.That(error.Field, Is.EqualTo("billingProfile"), "field the error names");
+        Assert.That(error.Code, Is.EqualTo("FORBIDDEN"), "reason");
     });
 }
 ```
@@ -109,135 +109,124 @@ public async Task GetUserWithBilling_WhenForbiddenField_ResolvesUserAndErrorsOnB
 ## Mutation — assert the payload, then round-trip the read (idea #4)
 
 A mutation returns a payload, but the payload alone doesn't prove the write **persisted**. Assert the returned
-object, then query it back. Track created ids and delete them in `[TearDown]` — no `try/finally` in the test,
-and no `try/catch` in the teardown: a cleanup that fails should fail loudly.
+object, then query it back.
 
 ```csharp
 [Test]
-public async Task CreateUser_WhenValid_PersistsAndIsReadable()
+public async Task Should_HideTheUser_When_ItIsDeleted()
 {
-    UserGraphQLClient userClient = new(AuthToken);
+    CreateUserInput input = new($"neo-{Guid.NewGuid():N}@example.com", "Thomas", "Anderson");
+    CreateUserData created = (await _userClient.CreateUserAsync(input)).ReadData();
 
-    GraphQLResponse<CreateUserData> created = await userClient.CreateUserAsync(
-        new CreateUserInput("neo@example.com", "Thomas", "Anderson"));
+    DeleteUserData deleted = (await _userClient.DeleteUserAsync(created.CreateUser.Id)).ReadData();
 
-    Assert.That(created.Errors, Is.Null);
-    Assert.That(created.Data!.CreateUser.Email, Is.EqualTo("neo@example.com"));
-
-    // round-trip: prove it persisted, don't trust the mutation's own echo
-    GraphQLResponse<GetUserData> fetched = await userClient.GetUserAsync(created.Data.CreateUser.Id);
-    Assert.That(fetched.Data!.User!.Email, Is.EqualTo("neo@example.com"));
-}
-
-[Test]
-public async Task CreateUser_WhenEmailEmpty_ReturnsBadUserInput()
-{
-    UserGraphQLClient userClient = new(AuthToken);
-
-    GraphQLResponse<CreateUserData> response = await userClient.CreateUserAsync(
-        new CreateUserInput(string.Empty, "A", "B"));
-
+    GraphQLError readBack = (await _userClient.GetUserAsync(created.CreateUser.Id)).ReadError();
     Assert.Multiple(() =>
     {
-        Assert.That(response.Errors, Is.Not.Null.And.Not.Empty);
-        Assert.That(response.Errors![0].Extensions!.Code, Is.EqualTo("BAD_USER_INPUT"));
-        Assert.That(response.Data?.CreateUser, Is.Null);
+        Assert.That(deleted.DeleteUser, Is.EqualTo(created.CreateUser.Id), "id in the payload");
+        Assert.That(readBack.Code, Is.EqualTo("NOT_FOUND"), "reason the user cannot be read back");
     });
 }
 ```
 
-## Introspection — assert the schema contract, and that prod disables it
+What a test creates and does not delete itself is registered with `Cleanup.Register` and removed in `[TearDown]`: no `try/finally` in the test, no
+`try/catch` in the teardown, so a cleanup that fails fails loudly. A refused mutation is in `references/details.md`.
 
-A single introspection query returns the schema's type system. Use it to assert a type/field exists — and, in a
-production-config check, to assert introspection is **turned off** (a common hardening requirement).
+## Introspection — what the schema may not show, and that prod disables it
+
+A single introspection query returns the schema's type system. Two rules live there: no type offers a field nobody may read, and production answers
+no introspection at all (a common hardening requirement). That an expected field exists needs no test: every query that selects it shows it.
 
 ```csharp
 public const string TypeIntrospection = """
-    query { __type(name: "User") { name fields { name } } }
+    query ($name: String!) { __type(name: $name) { fields { name } } }
     """;
 
-public sealed record IntrospectionData(TypeInfo? __Type);   // map "__type" via JsonPropertyName in the record
-public sealed record TypeInfo(string Name, IReadOnlyList<FieldInfo> Fields);
+public sealed record IntrospectionData([property: JsonPropertyName("__type")] TypeInfo? Type);
+public sealed record TypeInfo(IReadOnlyList<FieldInfo> Fields);
 public sealed record FieldInfo(string Name);
 
 [Test]
-public async Task Introspection_ExposesEmailFieldOnUserType()
+public async Task Should_OfferNoPasswordHash_When_TheUserTypeIsRead()
 {
-    GraphQLResponse<IntrospectionData> response = await schemaClient.IntrospectTypeAsync("User");
+    IReadOnlyList<string> fields = await _schemaClient.GetFieldNamesAsync("User");
 
-    IReadOnlyList<FieldInfo> fields = response.Data!.__Type!.Fields;
-    Assert.That(fields.Select(f => f.Name), Does.Contain("email"));
+    Assert.That(fields, Is.Not.Empty, "fields of User");
+    Assert.That(fields, Does.Not.Contain("passwordHash"), "fields of User");
 }
 
 [Test]
-public async Task Introspection_IsDisabledInProduction()
+public async Task Should_RefuseIntrospection_When_TheServerRunsAsProduction()
 {
-    GraphQLResponse<IntrospectionData> response = await prodSchemaClient.IntrospectTypeAsync("User");
+    GraphQLResponse<IntrospectionData> response = await _productionSchemaClient.IntrospectTypeAsync("User");
 
-    Assert.Multiple(() =>
-    {
-        Assert.That(response.Data?.__Type, Is.Null);          // hardened server returns null __type
-        Assert.That(response.Errors, Is.Not.Null.And.Not.Empty);
-    });
+    Assert.That(response.ReadError().Code, Is.EqualTo("GRAPHQL_VALIDATION_FAILED"), "reason of the refusal");
 }
 ```
 
-> Map `__type` to the C# property with `[JsonPropertyName("__type")]` on a normally-named record member — C#
-> identifiers starting with `__` are legal but `[JsonPropertyName]` keeps the mapping explicit and readable.
+The code is the server's own: this one is Apollo Server's, which also answers `400`, since the operation never ran. `GetFieldNamesAsync` calls
+`IntrospectTypeAsync` and returns the names, so the query over the fields stays out of the assertion.
 
 ## Persisted queries (Apollo APQ) — only registered hashes execute
 
-APQ sends a **SHA-256 hash** of the operation instead of the full text. The deterministic test: a hash-only
-request for an unregistered query returns `PERSISTED_QUERY_NOT_FOUND`; sending the full query **with** the hash
-registers it; the hash-only request then resolves.
+APQ sends a **SHA-256 hash** of the operation instead of the full text. A hash the server has not seen answers
+`PERSISTED_QUERY_NOT_FOUND`; the full query sent **with** its hash registers it; the hash alone then resolves. The hash is the client's work:
 
 ```csharp
-using System.Security.Cryptography;
-using System.Text;
+public Task<GraphQLResponse<T>> ExecuteByHashAsync<T>(string query, object variables) where T : class =>
+    SendAsync<T>(new { variables, extensions = PersistedQuery(query) });
 
-[Test]
-public async Task PersistedQuery_RejectsUnregisteredHash_ThenResolvesOnceRegistered()
+public Task<GraphQLResponse<T>> RegisterAsync<T>(string query, object variables) where T : class =>
+    SendAsync<T>(new { query, variables, extensions = PersistedQuery(query) });
+
+private static object PersistedQuery(string query)
 {
-    string query = UserOperations.GetUser;
     string sha256Hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(query))).ToLowerInvariant();
-    object persistedQuery = new { version = 1, sha256Hash };
-
-    // 1) hash only, query omitted → server doesn't know it yet
-    GraphQLResponse<GetUserData> miss = await client.ExecutePersistedAsync(
-        new { variables = new { id = "1" }, extensions = new { persistedQuery } });
-    Assert.That(miss.Errors![0].Extensions!.Code, Is.EqualTo("PERSISTED_QUERY_NOT_FOUND"));
-
-    // 2) register by sending query + hash together
-    GraphQLResponse<GetUserData> register = await client.ExecutePersistedAsync(
-        new { query, variables = new { id = "1" }, extensions = new { persistedQuery } });
-    Assert.That(register.Errors, Is.Null);
-
-    // 3) hash only now resolves from the server-side registry
-    GraphQLResponse<GetUserData> hit = await client.ExecutePersistedAsync(
-        new { variables = new { id = "1" }, extensions = new { persistedQuery } });
-    Assert.That(hit.Data!.User!.Id, Is.EqualTo("1"));
+    return new { persistedQuery = new { version = 1, sha256Hash } };
 }
 ```
 
-> `ExecutePersistedAsync` wraps `ExecuteRawAsync` to forward `extensions` in the POST body. Compute the hash over
-> the **exact** query string the server normalizes on — keep one canonical document constant per operation (don't
-> reformat it between hashing and sending).
+```csharp
+[Test]
+public async Task Should_RefuseTheHash_When_ItsQueryIsNotRegistered()
+{
+    string query = UserOperations.UniqueGetUser();
+
+    GraphQLResponse<GetUserData> response = await _persistedClient.ExecuteByHashAsync<GetUserData>(query, new { id = _user.Id });
+
+    Assert.That(response.ReadError().Code, Is.EqualTo("PERSISTED_QUERY_NOT_FOUND"), "reason of the refusal");
+}
+
+[Test]
+public async Task Should_AnswerTheHash_When_ItsQueryIsRegistered()
+{
+    string query = UserOperations.UniqueGetUser();
+    (await _persistedClient.RegisterAsync<GetUserData>(query, new { id = _user.Id })).ReadData();
+
+    GetUserData data = (await _persistedClient.ExecuteByHashAsync<GetUserData>(query, new { id = _user.Id })).ReadData();
+
+    Assert.That(data.User?.Id, Is.EqualTo(_user.Id), "user read by hash");
+}
+```
+
+> **The query is new in each test**: `UniqueGetUser()` puts a `Guid` in the operation's name. The server keeps what was registered, so with a fixed
+> query the first test passes once and fails on every later run. Hash the **exact** string you send.
 
 ## Anti-patterns
 
 - **Asserting `Is.EqualTo(HttpStatusCode.BadRequest)` for a GraphQL error.** GraphQL returns **200**; the error
-  is in the body. *Fix:* assert `response.Errors` is non-empty and check `Errors[0].Extensions.Code`.
+  is in the body. *Fix:* `response.ReadError()`, then its `Code` and `Field`.
 - **A typed client that throws on `errors` (Strawberry Shake / generated-client default).** You can't assert the
   error path if the client already threw. *Fix:* the thin `HttpClient` client returns the raw envelope.
 - **Asserting only `Data` (or only `Errors`) on a partial response.** Half the truth. *Fix:* assert the resolved
-  field on `Data` **and** the failing field's `Errors[]` entry by `Path`.
+  field on `Data` **and** the failing field's error by `Field`.
 - **String-interpolating input into the query** (`$"{{ user(id: \"{id}\") {{...}} }}"`). Injection risk, breaks
   caching/APQ. *Fix:* always pass `variables` separately.
 - **Trusting a mutation's echoed payload as proof of persistence.** *Fix:* round-trip a query and assert state.
 - **A `Data` record modelling the whole resource.** GraphQL returns only the **selected** fields. *Fix:* model
   the operation's selection set.
 - **`Assert.That(response.Errors, Is.Not.Empty)` and stopping.** "Some error" is not a contract. *Fix:* assert
-  the specific `Extensions.Code` and `Path`.
+  the specific `Code` and `Field`.
 - **`var`, `Newtonsoft.Json`, FluentAssertions, `Thread.Sleep`, `.Result`/`.Wait()`.** All banned by CLAUDE.md.
   *Fix:* explicit types, `System.Text.Json`, `Assert.That`/`Assert.Multiple`, async-all-the-way.
 - **Reaching for this skill for subscriptions.** *Fix:* `qa-dotnet:realtime-stream-testing`.
@@ -246,10 +235,10 @@ public async Task PersistedQuery_RejectsUnregisteredHash_ThenResolvesOnceRegiste
 
 ## Examples
 
-**End-to-end: a not-found query proves the envelope discipline.** A REST author writes
+**End-to-end: a deleted user proves the envelope discipline.** A REST author writes
 `Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound))` and the test fails because the server
-answered `200`. The GraphQL-correct version asserts `Status == OK`, then `Errors[0].Extensions.Code == "NOT_FOUND"`
-and `Data.User is null` — the status line carries no signal; the envelope carries all of it.
+answered `200`. The GraphQL-correct version reads the one error and asserts its `Code`, `NOT_FOUND` — the status line
+carries no signal; the envelope carries all of it.
 
 **Composing with the REST sibling's `ProblemDetails` instinct.** The REST sibling parses `ProblemDetailsDto` on
 a 4xx; here the analogue is the `GraphQLError` envelope on a 200 — same "validate the error shape, don't settle
@@ -258,16 +247,16 @@ for a status" discipline, different envelope.
 ## Rules (hard constraints)
 
 - **The gate is the `errors` envelope, not `StatusCode`.** Assert `Status == OK` (it documents the contract) but
-  make `Assert.That(response.Errors, Is.Null)` (happy) / the `Errors[0].Extensions.Code` + `Path` checks (error)
-  the real assertion. The one exception — transport-level auth/parse failures — is pinned explicitly per the
+  make `ReadData()` (happy: no errors) / `ReadError()` with its `Code` + `Field` (refusal)
+  the real gate. The one exception — transport-level auth/parse failures — is pinned explicitly per the
   server's contract.
 - **The client never throws on a GraphQL error.** `ExecuteAsync` returns `GraphQLResponse<T>` raw; the test owns
   what counts as failure. **Async all the way** — `await Http.SendAsync(...)`, never `.Result`/`.Wait()`.
 - **`Data` and `Errors` asserted together on partial responses** — the resolved field(s) on `Data` **and** the
-  failing field's `Errors[]` entry by `Path`/`Extensions.Code`.
+  failing field's error by `Field`/`Code`.
 - **Operations are parameterized — variables passed separately, never interpolated into the query string.**
 - **Model the typed `Data` per operation** (selection set) as a record, plus the shared `GraphQLError` envelope.
-  Wrap related checks in `Assert.Multiple`; assert specific `Extensions.Code` + `Path`, never a bare presence.
+  Wrap related checks in `Assert.Multiple`; assert specific `Code` + `Field`, never a bare presence.
 - **A mutation test round-trips a read** to prove persistence; data created in a test is cleaned up in
   `[TearDown]` (ids tracked as created; no `try/finally` in the test, no `try/catch` in the teardown).
 - **NUnit + `System.Text.Json` only** (no FluentAssertions, no Newtonsoft, no `var`). Subscriptions →

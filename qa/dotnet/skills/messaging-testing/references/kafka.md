@@ -87,9 +87,10 @@ assumption SQS and Service Bus baked in:
 ```
 IntegrationTests/
 ├── Fixtures/
-│   └── KafkaFixture.cs       ← boots the Kafka container, creates topics, exposes bootstrap servers + a producer factory
+│   └── KafkaFixture.cs       ← boots the Kafka container, creates topics, exposes bootstrap servers, seeder and probe
 ├── Messaging/
-│   ├── KafkaProbe.cs         ← test-side reader: fresh consumer group at Earliest, bounded consume-until-N (the "drain" analogue)
+│   ├── KafkaSeeder.cs        ← puts input records on a topic, confirmed by the broker
+│   ├── KafkaProbe.cs         ← test-side reader: fresh consumer group at Earliest, bounded read by key, typed results (the "drain" analogue)
 │   └── WaitFor.cs            ← bounded condition-wait for consumer side-effects (reused from qa-db-testing)
 └── OrderPublishingTests.cs
 ```
@@ -99,13 +100,14 @@ IntegrationTests/
 There is no in-memory Kafka. For deterministic local + CI tests, run a **real broker in a container** and point
 the clients at `GetBootstrapAddress()`. The cleanest path in .NET is the **`Testcontainers.Kafka`** module
 (`confluentinc/cp-kafka`); a Redpanda image is the lighter, faster-starting Kafka-API-compatible alternative.
-Reuse the standard Testcontainers fixture discipline (boot once per fixture; **never `Task.Delay`
-for readiness** — the module owns the wait strategy). **Create topics up front** with a known partition count
-(via `AdminClient`) so partition assertions are deterministic.
+Reuse the standard Testcontainers fixture discipline: boot once per fixture, pin the image tag (never `latest`), and
+**never `Task.Delay` for readiness**, because the module owns the wait strategy. **Create topics up front** with a
+known partition count (via `AdminClient`) so partition assertions are deterministic.
 
 ```csharp
 using Confluent.Kafka;
 using Confluent.Kafka.Admin;
+using IntegrationTests.Messaging;
 using NUnit.Framework;
 using Testcontainers.Kafka;
 
@@ -116,36 +118,55 @@ public abstract class KafkaFixture
     private KafkaContainer _broker = null!;
 
     protected string BootstrapServers { get; private set; } = null!;
+    protected KafkaSeeder Seeder { get; private set; } = null!;
     protected KafkaProbe Probe { get; private set; } = null!;
 
     [OneTimeSetUp]
     public async Task StartBrokerAsync()
     {
-        // Pin the image tag, never `latest`. The module declares its own readiness wait strategy.
         _broker = new KafkaBuilder("confluentinc/cp-kafka:7.6.1").Build();
         await _broker.StartAsync();
         BootstrapServers = _broker.GetBootstrapAddress();
+        Seeder = new KafkaSeeder(BootstrapServers);
         Probe = new KafkaProbe(BootstrapServers);
 
-        // Create the topics with a known partition count so partition/ordering assertions are deterministic.
-        using var admin = new AdminClientBuilder(
+        using IAdminClient admin = new AdminClientBuilder(
             new AdminClientConfig { BootstrapServers = BootstrapServers }).Build();
-        await admin.CreateTopicsAsync(new[]
-        {
+        await admin.CreateTopicsAsync(
+        [
             new TopicSpecification { Name = "orders",     NumPartitions = 3, ReplicationFactor = 1 },
             new TopicSpecification { Name = "orders.DLT", NumPartitions = 1, ReplicationFactor = 1 },
             new TopicSpecification { Name = "shipments",  NumPartitions = 1, ReplicationFactor = 1 },
-        });
+        ]);
     }
 
     [OneTimeTearDown]
     public async Task StopBrokerAsync() => await _broker.DisposeAsync();
+}
+```
 
-    // A short-lived producer for seeding input records. Await the produce so the record is flushed
-    // before the test moves on — that's a confirm, not a sleep.
-    protected IProducer<string, string> NewProducer() =>
-        new ProducerBuilder<string, string>(
-            new ProducerConfig { BootstrapServers = BootstrapServers, Acks = Acks.All }).Build();
+The seeder puts input records on a topic. It awaits `ProduceAsync` with `Acks.All`, so the broker has the record before
+the test moves on: that is a confirm, not a sleep.
+
+```csharp
+using System.Text.Json;
+using Confluent.Kafka;
+
+namespace IntegrationTests.Messaging;
+
+public sealed class KafkaSeeder(string bootstrapServers)
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    public Task SendAsync<T>(string topic, string key, T message) =>
+        SendRawAsync(topic, key, JsonSerializer.Serialize(message, Json));
+
+    public async Task SendRawAsync(string topic, string key, string value)
+    {
+        ProducerConfig config = new() { BootstrapServers = bootstrapServers, Acks = Acks.All };
+        using IProducer<string, string> producer = new ProducerBuilder<string, string>(config).Build();
+        await producer.ProduceAsync(topic, new Message<string, string> { Key = key, Value = value });
+    }
 }
 ```
 
@@ -161,94 +182,124 @@ Because consuming doesn't remove records, the test-side reader subscribes a **fr
 `Earliest` and **consumes until it has the records it expects or a deadline passes**. The bounded loop is the
 condition-wait — `Consume(TimeSpan)` long-polls each iteration; no `Task.Delay` anywhere.
 
+- **It reads by key.** The log keeps every earlier test's records, so a test asks for the key it created, never for
+  "the first record on the topic".
+- **It returns typed values.** Deserializing and header decoding live here, and a payload that does not fit names the
+  topic, the field and the body. A test never sees a `ConsumeResult`.
+- **`Receive` fails by itself when nothing arrives**, naming the topic, the key and the window. `Count` returns what
+  arrived, for "exactly N" and "none".
+- **It leaves no trace**: `EnableAutoCommit = false`, and `Close()` makes it leave its group cleanly.
+
 ```csharp
+using System.Text;
+using System.Text.Json;
 using Confluent.Kafka;
 
 namespace IntegrationTests.Messaging;
 
-public sealed class KafkaProbe
+public sealed record ReceivedRecord<T>(string Key, string? EventType, T Value);
+
+public sealed record KeyHistory(IReadOnlyList<string?> EventTypes, int PartitionCount);
+
+public sealed class KafkaProbe(string bootstrapServers)
 {
-    private readonly string _bootstrapServers;
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    public KafkaProbe(string bootstrapServers) => _bootstrapServers = bootstrapServers;
-
-    /// Read up to `count` records from `topic`, from the start, within `timeout`. Fresh group → reads the
-    /// whole log; the bounded consume loop IS the condition-wait. Returns what arrived (possibly fewer).
-    public IReadOnlyList<ConsumeResult<string, string>> Records(string topic, int count, TimeSpan timeout)
+    public ReceivedRecord<T> Receive<T>(string topic, string key, TimeSpan timeout)
     {
-        var config = new ConsumerConfig
-        {
-            BootstrapServers = _bootstrapServers,
-            GroupId = $"probe-{Guid.NewGuid()}",          // fresh group → reads from the start
-            AutoOffsetReset = AutoOffsetReset.Earliest,
-            EnableAutoCommit = false,                     // a probe commits nothing
-        };
+        ConsumeResult<string, string> record = ReadOne(topic, key, timeout);
+        return new ReceivedRecord<T>(record.Message.Key, EventTypeOf(record), Deserialize<T>(record));
+    }
 
-        var collected = new List<ConsumeResult<string, string>>();
-        using var consumer = new ConsumerBuilder<string, string>(config).Build();
+    public string ReceiveRaw(string topic, string key, TimeSpan timeout) => ReadOne(topic, key, timeout).Message.Value;
+
+    public int Count(string topic, string key, int max, TimeSpan timeout) => Read(topic, key, max, timeout).Count;
+
+    public KeyHistory History(string topic, string key, int count, TimeSpan timeout)
+    {
+        List<ConsumeResult<string, string>> records = Read(topic, key, count, timeout);
+        return new KeyHistory(
+            records.Select(EventTypeOf).ToList(),
+            records.Select(record => record.Partition.Value).Distinct().Count());
+    }
+
+    private ConsumeResult<string, string> ReadOne(string topic, string key, TimeSpan timeout) =>
+        Read(topic, key, count: 1, timeout).SingleOrDefault()
+        ?? throw new TimeoutException($"No record with key '{key}' reached '{topic}' within {timeout}.");
+
+    private List<ConsumeResult<string, string>> Read(string topic, string key, int count, TimeSpan timeout)
+    {
+        ConsumerConfig config = new()
+        {
+            BootstrapServers = bootstrapServers,
+            GroupId = $"probe-{Guid.NewGuid()}",
+            AutoOffsetReset = AutoOffsetReset.Earliest,
+            EnableAutoCommit = false,
+        };
+        using IConsumer<string, string> consumer = new ConsumerBuilder<string, string>(config).Build();
         consumer.Subscribe(topic);
 
-        var deadline = DateTime.UtcNow + timeout;
-        while (DateTime.UtcNow < deadline && collected.Count < count)
+        List<ConsumeResult<string, string>> found = [];
+        DateTime deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline && found.Count < count)
         {
-            var result = consumer.Consume(TimeSpan.FromMilliseconds(500));   // long-poll = the wait
-            if (result is not null) collected.Add(result);
+            ConsumeResult<string, string>? record = consumer.Consume(TimeSpan.FromMilliseconds(500));
+            if (record?.Message.Key == key) found.Add(record);
         }
-        consumer.Close();    // leave the group cleanly
-        return collected;
+        consumer.Close();
+        return found;
+    }
+
+    private static string? EventTypeOf(ConsumeResult<string, string> record) =>
+        record.Message.Headers.TryGetLastBytes("eventType", out byte[] value) ? Encoding.UTF8.GetString(value) : null;
+
+    private static T Deserialize<T>(ConsumeResult<string, string> record)
+    {
+        string body = record.Message.Value;
+        try
+        {
+            return JsonSerializer.Deserialize<T>(body, Json) ?? throw new JsonException("the body is null");
+        }
+        catch (JsonException e)
+        {
+            throw new InvalidOperationException($"'{record.Topic}': {e.Path} does not fit {typeof(T).Name}. Body: {body}", e);
+        }
     }
 }
 ```
 
 > `Consume(TimeSpan)` blocks up to that window for a record and returns the instant one arrives — it does
 > **not** sleep the full duration when records are present. The loop ends as soon as `count` records are in, or
-> fails the test (via the assertion below) if the deadline passes empty. That is the condition-wait; a bare
-> `Task.Delay(5000)` "until the record probably arrived" races the broker and is banned.
+> when the deadline passes. That is the condition-wait; a bare `Task.Delay(5000)` "until the record probably
+> arrived" races the broker and is banned.
 
 ## Core pattern 1 — producer-assert (the SUT produced record X)
 
-The SUT produces; the test reads with the probe and asserts the record's key, value and headers. An **empty**
-result means "nothing arrived within the window" — a failed produce, asserted deterministically.
+The SUT produces; the test reads with the probe and asserts the record's value and headers. The key is what the probe
+looks for: it drives partition routing, so a record under another key is a failed produce, as is no record at all.
+`OrderPublisher` is production code, constructor-injected with the bootstrap servers, and the order comes from the
+builder of `qa-dotnet:test-data-builder`.
 
 ```csharp
 public class OrderPublishingTests : KafkaFixture
 {
-    private OrderPublisher _sut = null!;   // production code, constructor-injected with the bootstrap servers
+    private OrderPublisher _sut = null!;
 
     [SetUp]
-    public void SetUp() => _sut = new OrderPublisher(BootstrapServers, "orders");   // constructor injection
+    public void SetUp() => _sut = new OrderPublisher(BootstrapServers, "orders");
 
     [Test]
-    public async Task Should_produce_OrderPlaced_When_an_order_is_submitted()
+    public async Task Should_PublishOrderPlaced_When_AnOrderIsSubmitted()
     {
-        var order = Orders.Pending().WithTotal(1999).Build();   // builder (qa/dotnet/skills/test-data-builder)
-
-        await _sut.SubmitAsync(order);                          // SUT produces the record
-
-        // Fresh-group read from the start, bounded consume = the condition-wait. Never a fixed Task.Delay.
-        var records = Probe.Records("orders", count: 1, timeout: TimeSpan.FromSeconds(10));
-
-        Assert.That(records, Is.Not.Empty, "no record produced to 'orders' within the poll window");
-        var placed = JsonSerializer.Deserialize<OrderPlaced>(records[0].Message.Value)!;
-        Assert.That(placed.OrderId, Is.EqualTo(order.Id));      // one logical assertion: the produced fact
-    }
-
-    [Test]
-    public async Task Should_stamp_the_key_and_eventType_header_When_producing()
-    {
-        var order = Orders.Pending().Build();
+        Order order = Orders.Pending().WithTotal(1999).Build();
 
         await _sut.SubmitAsync(order);
 
-        var records = Probe.Records("orders", count: 1, timeout: TimeSpan.FromSeconds(10));
-
-        Assert.That(records, Is.Not.Empty);
-        var message = records[0].Message;
-        Assert.Multiple(() =>                                   // one behaviour: the record envelope
+        ReceivedRecord<OrderPlaced> placed = Probe.Receive<OrderPlaced>("orders", order.Id.ToString(), TimeSpan.FromSeconds(10));
+        Assert.Multiple(() =>
         {
-            Assert.That(message.Key, Is.EqualTo(order.Id.ToString()));   // key drives partition routing
-            Assert.That(Encoding.UTF8.GetString(message.Headers.GetLastBytes("eventType")),
-                Is.EqualTo("OrderPlaced"));
+            Assert.That(placed.EventType, Is.EqualTo("OrderPlaced"), "eventType header");
+            Assert.That(placed.Value.TotalMinor, Is.EqualTo(1999), "total of the placed order");
         });
     }
 }
@@ -256,41 +307,33 @@ public class OrderPublishingTests : KafkaFixture
 
 ## Core pattern 2 — consumer-assert (the SUT consumed → side-effect Y)
 
-Here the SUT is a **consumer**. The test **produces an input record**, lets the consumer run, and waits for the
-observable side-effect — eventually consistent, so poll a probe on a condition. This reuses
-`qa-dotnet:db-connection`'s `WaitForAsync` verbatim.
+Here the SUT is a **consumer**, already running when the test starts. The test **produces an input record** and waits
+for the observable side-effect — eventually consistent, so poll on a condition, never on a clock. Read the effect through
+the API that shows it (`_shipments` is a `ShipmentClient`); a database probe goes in its place only for a fact no API
+shows, when the project's rule file names the case.
 
 ```csharp
 [Test]
-public async Task Should_write_a_shipment_row_When_an_OrderPaid_record_is_consumed()
+public async Task Should_PrepareTheShipment_When_TheOrderIsPaid()
 {
-    var orderId = Guid.NewGuid();
+    Guid orderId = Guid.NewGuid();
 
-    // 1. Produce the input record onto the topic the consumer subscribes to. Await → flushed.
-    using (var producer = NewProducer())
-    {
-        await producer.ProduceAsync("orders", new Message<string, string>
-        {
-            Key = orderId.ToString(),
-            Value = JsonSerializer.Serialize(new OrderPaid(orderId)),
-        });
-    }
+    await Seeder.SendAsync("orders", orderId.ToString(), new OrderPaid(orderId));
 
-    // 2. The SUT consumer is already running and picks it up.
-
-    // 3. Wait on the SIDE-EFFECT, not on a clock. Poll the DB probe until the row appears (or time out).
-    var shipment = await WaitFor.Async(
-        probe:     ct => _shipmentsProbe.GetByOrderId(orderId, ct),
-        predicate: s  => s.Status == "Ready",
+    ShipmentDto shipment = await WaitFor.Async(
+        probe:     ct => _shipments.FindByOrderIdAsync(orderId, ct),
+        predicate: s  => s.Status != "Pending",
         timeout:   TimeSpan.FromSeconds(10),
         interval:  TimeSpan.FromMilliseconds(200));
-
-    Assert.That(shipment.OrderId, Is.EqualTo(orderId));        // one logical assertion: the side-effect
+    Assert.That(shipment.Status, Is.EqualTo("Ready"), $"shipment of order {orderId}");
 }
 ```
 
-The `WaitFor.Async` wait condition is the same bounded poll as `qa-dotnet:db-connection` and `service-bus`/`sqs` — included so
-the node is self-contained:
+The condition is "no longer pending", not "ready": a shipment that ends as `Failed` then fails the assertion at once,
+with its status, in place of a timeout.
+
+`WaitFor.Async` is the same bounded poll as in `qa-dotnet:db-connection` and `service-bus`/`sqs`, included so the node is
+self-contained:
 
 ```csharp
 public static class WaitFor
@@ -302,15 +345,15 @@ public static class WaitFor
         TimeSpan                          interval,
         CancellationToken                 ct = default) where T : class
     {
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(timeout);
-        while (!cts.IsCancellationRequested)
+        T? last = null;
+        DateTime deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
         {
-            var value = await probe(cts.Token);
-            if (value is not null && predicate(value)) return value;
-            await Task.Delay(interval, cts.Token);   // poll cadence INSIDE the wait condition, not an assertion sleep
+            last = await probe(ct);
+            if (last is not null && predicate(last)) return last;
+            await Task.Delay(interval, ct);
         }
-        throw new TimeoutException($"Side-effect did not satisfy the predicate within {timeout}.");
+        throw new TimeoutException($"No {typeof(T).Name} met the condition within {timeout}. Last seen: {last}");
     }
 }
 ```
@@ -322,27 +365,29 @@ public static class WaitFor
 ## Offsets, consumer groups & commit semantics
 
 The defining Kafka behaviour: **consuming doesn't remove the record; committing an offset only marks your
-group's position.** A *different* group, or the same group reset to `Earliest`, re-reads the whole log. Tests
-exploit this — the probe always uses a **fresh group**, so it sees every record regardless of what the SUT's
-group has committed.
+group's position.** Two things follow for a test:
+
+- A *different* group, or the same group reset to `Earliest`, re-reads the whole log. The probe always uses a
+  **fresh group**, so it sees every record regardless of what the SUT's group has committed.
+- A consumer that stops after its work but before its commit gets the same record again. Delivery is **at least
+  once**, and the rule worth a test is that the business effect still happens once.
 
 ```csharp
 [Test]
-public async Task Should_let_a_fresh_group_reread_the_whole_log_When_a_prior_group_already_consumed()
+public async Task Should_PrepareOneShipment_When_OrderPaidArrivesTwice()
 {
-    using (var producer = NewProducer())
-        await producer.ProduceAsync("orders",
-            new Message<string, string> { Key = "k1", Value = """{"orderId":"a"}""" });
+    Guid orderId = Guid.NewGuid();
 
-    // Group A reads — the record is NOT deleted.
-    var groupA = Probe.Records("orders", count: 1, timeout: TimeSpan.FromSeconds(10));
-    Assert.That(groupA, Has.Count.EqualTo(1));
+    await Seeder.SendAsync("orders", orderId.ToString(), new OrderPaid(orderId));
+    await Seeder.SendAsync("orders", orderId.ToString(), new OrderPaid(orderId));
 
-    // A brand-new group at Earliest still sees the same record — the log was never drained.
-    var groupB = Probe.Records("orders", count: 1, timeout: TimeSpan.FromSeconds(10));
-    Assert.That(groupB, Has.Count.EqualTo(1));   // proof: Kafka is a re-readable log, not a consume-and-destroy queue
+    int shipments = Probe.Count("shipments", orderId.ToString(), max: 2, timeout: TimeSpan.FromSeconds(5));
+    Assert.That(shipments, Is.EqualTo(1), $"shipments of order {orderId}");
 }
 ```
+
+"No second record" can only be seen by waiting the whole window out, so a passing run takes the full `timeout`: keep it
+as short as the consumer's normal delay allows.
 
 When the **SUT consumer** commits manually (`EnableAutoCommit=false` + `Commit(result)` after processing), the
 behaviour you assert is the *side-effect* (pattern 2), not the offset — offsets are the consumer's bookkeeping,
@@ -350,34 +395,30 @@ the row/record is the contract.
 
 ## Keys → partition routing & per-key ordering
 
-A record's **key** is hashed to a partition, so same-key records share a partition and keep their order. This
-is the ordering primitive — assert it directly.
+A record's **key** is hashed to a partition, so same-key records share a partition and keep their order. The rule it
+serves: whoever reads the events of one order sees them in the order they happened.
 
 ```csharp
-private record Seq(int Seq);
-
 [Test]
-public async Task Should_keep_per_key_ordering_When_records_share_a_key()
+public async Task Should_KeepTheSequence_When_OneOrderChangesStatus()
 {
-    using (var producer = NewProducer())
-    {
-        await producer.ProduceAsync("orders", new Message<string, string> { Key = "cust-42", Value = """{"seq":1}""" });
-        await producer.ProduceAsync("orders", new Message<string, string> { Key = "cust-42", Value = """{"seq":2}""" });
-        await producer.ProduceAsync("orders", new Message<string, string> { Key = "cust-42", Value = """{"seq":3}""" });
-    }
+    Order order = Orders.Pending().Build();
 
-    var records = Probe.Records("orders", count: 3, timeout: TimeSpan.FromSeconds(10));
+    await _sut.SubmitAsync(order);
+    await _sut.PayAsync(order);
+    await _sut.CancelAsync(order);
 
-    Assert.That(records, Has.Count.EqualTo(3));
+    KeyHistory history = Probe.History("orders", order.Id.ToString(), count: 3, timeout: TimeSpan.FromSeconds(10));
     Assert.Multiple(() =>
     {
-        Assert.That(records.Select(r => r.Partition.Value).Distinct().Count(),
-            Is.EqualTo(1));                                  // same key → same partition
-        Assert.That(records.Select(r => JsonSerializer.Deserialize<Seq>(r.Message.Value)!.Seq),
-            Is.EqualTo(new[] { 1, 2, 3 }));                  // order preserved within the partition
+        Assert.That(history.EventTypes, Is.EqualTo(new[] { "OrderPlaced", "OrderPaid", "OrderCancelled" }), "events of the order");
+        Assert.That(history.PartitionCount, Is.EqualTo(1), "partitions holding the order's events");
     });
 }
 ```
+
+The partition count is asserted beside the sequence because events spread over several partitions can still arrive in
+the right order by luck.
 
 > Records with **different** keys may land on different partitions and arrive **interleaved** — never assert a
 > total order across a multi-partition topic. Order is a *per-partition* (per-key) guarantee only.
@@ -385,23 +426,21 @@ public async Task Should_keep_per_key_ordering_When_records_share_a_key()
 ## App-level dead-letter topic (DLT) — a convention, not a broker feature
 
 Kafka has **no broker DLQ**. When the SUT consumer can't process a record, its **error handler produces the
-record to a separate `<topic>.DLT` topic**. The test seeds a poison record and asserts it lands on the DLT —
-exactly the same shape as `service-bus`/`sqs`'s DLQ assertion, but the dead-lettering is **app code**, not the broker.
+record to a separate `<topic>.DLT` topic** (a `catch` → `ProduceAsync`, the .NET analogue of Spring Kafka's
+`DeadLetterPublishingRecoverer`). The test seeds a poison record and asserts that its original payload lands on the
+DLT — exactly the same shape as `service-bus`/`sqs`'s DLQ assertion, but the dead-lettering is **app code**, not the
+broker. The payload is not JSON, so the probe's raw read is used.
 
 ```csharp
 [Test]
-public async Task Should_route_the_poison_record_to_the_DLT_When_processing_fails()
+public async Task Should_ParkTheRecord_When_ThePayloadIsInvalid()
 {
-    using (var producer = NewProducer())
-        await producer.ProduceAsync("orders",
-            new Message<string, string> { Key = "bad", Value = "{ not valid order json }" });
+    string key = Guid.NewGuid().ToString();
 
-    // The SUT consumer fails to deserialize/process; its error handler (a catch → ProduceAsync, the .NET
-    // analogue of Spring Kafka's DeadLetterPublishingRecoverer) republishes onto the DLT topic.
-    var dead = Probe.Records("orders.DLT", count: 1, timeout: TimeSpan.FromSeconds(10));
+    await Seeder.SendRawAsync("orders", key, "{ not valid order json }");
 
-    Assert.That(dead, Is.Not.Empty, "expected the poison record on the DLT topic");
-    Assert.That(dead[0].Message.Value, Does.Contain("not valid order json"));   // the original payload
+    string parked = Probe.ReceiveRaw("orders.DLT", key, TimeSpan.FromSeconds(10));
+    Assert.That(parked, Is.EqualTo("{ not valid order json }"), "payload on the DLT");
 }
 ```
 
@@ -411,16 +450,16 @@ public async Task Should_route_the_poison_record_to_the_DLT_When_processing_fail
 
 ## Receiving a batch / draining
 
-To assert "exactly N records were produced", read with a count and bounded timeout — the probe's consume loop
-stops as soon as N arrive (or the deadline passes):
+To assert "exactly N records were produced", ask the probe for **one more than you expect**. A read that stops at N
+cannot see the N+1th:
 
 ```csharp
-var drained = Probe.Records("orders", count: 3, timeout: TimeSpan.FromSeconds(5));
-Assert.That(drained, Has.Count.EqualTo(3));      // SUT produced exactly 3
+int produced = Probe.Count("orders", customerId, max: 4, timeout: TimeSpan.FromSeconds(5));
+Assert.That(produced, Is.EqualTo(3), $"records of customer {customerId}");
 ```
 
-(There's no delete step — the records stay in the log; a fresh group re-reads them. Isolation comes from a
-**unique topic per fixture**, not from draining.)
+(There's no delete step — the records stay in the log; a fresh group re-reads them. Isolation comes from a key the test
+created and a **unique topic per fixture**, not from draining.)
 
 ## Anti-patterns
 
@@ -431,8 +470,10 @@ Assert.That(drained, Has.Count.EqualTo(3));      // SUT produced exactly 3
   records the SUT already produced and reads **nothing**, so the assert flakes or fails for the wrong reason.
   *Fix:* a **fresh group id** + **`Earliest`** for every probe read (the `KafkaProbe` does this).
 - **Treating an empty consume result as success.** Empty means nothing arrived in the window — a failed
-  produce, not a pass. *Fix:* `Assert.That(records, Is.Not.Empty)` (or `Has.Count.EqualTo(n)`) before reading
-  values.
+  produce, not a pass. *Fix:* the probe's `Receive` throws, naming the topic, the key and the window; use `Count` only
+  where a number is the expectation.
+- **Reading "the first record on the topic".** An earlier test's record is still in the log and answers for yours.
+  *Fix:* read by the key the test created.
 - **Asserting a total order across a multi-partition topic.** Different keys → different partitions → records
   interleave. *Fix:* assert order **within a key/partition** only; pin records to one partition with a shared
   key when order is under test.
@@ -448,50 +489,43 @@ Assert.That(drained, Has.Count.EqualTo(3));      // SUT produced exactly 3
 
 ## Examples
 
-**End-to-end: a consume → process → produce flow, asserted on the output topic, with the poison case routed to
-the DLT.**
+**End-to-end: a consume → process → produce flow, asserted on the output topic.** The poison case of the same consumer
+is the DLT test above.
 
 ```csharp
 public class FulfilmentConsumerTests : KafkaFixture
 {
     [Test]
-    public async Task Should_produce_ShipmentReady_When_a_valid_OrderPaid_is_consumed()
+    public async Task Should_AnnounceTheShipment_When_TheOrderIsPaid()
     {
-        var orderId = Guid.NewGuid();
-        using (var producer = NewProducer())
-            await producer.ProduceAsync("orders", new Message<string, string>
-            {
-                Key = orderId.ToString(),
-                Value = JsonSerializer.Serialize(new OrderPaid(orderId)),
-            });
+        Guid orderId = Guid.NewGuid();
 
-        // The SUT consumer subscribes to "orders" and produces onto "shipments".
-        var ready = Probe.Records("shipments", count: 1, timeout: TimeSpan.FromSeconds(10));
+        await Seeder.SendAsync("orders", orderId.ToString(), new OrderPaid(orderId));
 
-        Assert.That(ready, Is.Not.Empty, "consumer did not produce a ShipmentReady record");
-        Assert.That(ready[0].Message.Key, Is.EqualTo(orderId.ToString()));   // correlation key preserved
+        ReceivedRecord<ShipmentReady> ready = Probe.Receive<ShipmentReady>("shipments", orderId.ToString(), TimeSpan.FromSeconds(10));
+        Assert.That(ready.Value.OrderId, Is.EqualTo(orderId), "order the shipment belongs to");
     }
 }
 ```
 
 Lifecycle for this test:
 1. `[OneTimeSetUp]` (in `KafkaFixture`) boots the Kafka container once and creates the topics with a known
-   partition count; bootstrap servers + the `KafkaProbe` are surfaced.
-2. The test produces an input record (awaiting the produce → flushed); the running SUT consumer produces onto
-   the output topic.
-3. The test reads the output topic with a **fresh-group** probe (the condition-wait) and asserts the
-   correlation key was preserved.
-4. `[OneTimeTearDown]` disposes the container. (No per-test drain — isolation is by unique topic, since the
+   partition count; bootstrap servers, the `KafkaSeeder` and the `KafkaProbe` are surfaced.
+2. The test produces an input record (awaiting the produce → flushed); the running SUT consumer subscribes to `orders`
+   and produces onto `shipments`.
+3. The test reads the output topic with a **fresh-group** probe (the condition-wait), by the order's key: a consumer
+   that drops the correlation key fails here.
+4. `[OneTimeTearDown]` disposes the container. (No per-test drain — isolation is by unique topic and key, since the
    log isn't consumed-and-destroyed.)
 
-**Test-data builder for record payloads (4+ fields → builder, per the global rules).**
+**Test-data builder for record payloads (4+ fields → builder, per the global rules).** `OrderBuilder` carries
+`WithTotal(...)`, `WithCustomer(...)` and `Build()`: see `qa-dotnet:test-data-builder`.
 
 ```csharp
 public static class Orders
 {
     public static OrderBuilder Pending() => new OrderBuilder().WithStatus("Pending");
 }
-// OrderBuilder.WithTotal(...).WithCurrency(...).WithCustomer(...).Build() — see qa/dotnet/skills/test-data-builder
 ```
 
 ## Rules (hard constraints)
@@ -504,8 +538,8 @@ public static class Orders
   the start (the log isn't drained — `Latest` or a reused group would miss already-produced records).
 - The SUT's producer/consumer is **constructor-injected** with the bootstrap servers / client — never a static
   client or a bootstrap string read inside a `[Test]`.
-- Assert the **fact**, not the absence: an empty consume result is a *failed* produce — `Is.Not.Empty` /
-  `Has.Count.EqualTo(n)` before reading values.
+- Assert the **fact**, not the absence: an empty consume result is a *failed* produce, and the probe's `Receive`
+  throws on it.
 - **Order is a per-partition (per-key) guarantee** — never assert a total order across a multi-partition topic.
 - **No broker DLQ** — assert the **app-level DLT** topic (`<topic>.DLT` / `<topic>-dlt`) the consumer's error
   handler produces to.
@@ -515,7 +549,7 @@ public static class Orders
   (`Close()` the consumer to leave the group cleanly).
 - Local broker = **Kafka/Redpanda via Testcontainers** (pinned image; topics created in `[OneTimeSetUp]`); a
   shared test cluster reads `BootstrapServers` + SASL creds from **env, lazily, never logged**.
-- Test names `Should_X_When_Y`; one logical assertion per test; builders for 4+-field payloads; structured
+- Test names `Should_<Outcome>_When_<Condition>`; one logical assertion per test; builders for 4+-field payloads; structured
   logging; no secrets in code.
 
 ## Cross-references

@@ -16,13 +16,15 @@ public sealed class DataGrid
 
     public ILocator DataRows { get; }
 
-    public GridRow Row(string key) =>
-        new(_rows.Filter(new() { Has = _root.Page.GetByRole(AriaRole.Gridcell, new() { Name = key, Exact = true }) }), _root);
+    public GridRow Row(string key) => new(RowsOf(key), _root);
+
+    public ILocator RowsOf(string key) =>
+        _rows.Filter(new() { Has = _root.Page.GetByRole(AriaRole.Gridcell, new() { Name = key, Exact = true }) }).Describe($"Grid rows of {key}");
 
     public async Task<IReadOnlyList<string>> ColumnValuesAsync(string column)
     {
-        var header = _root.GetByRole(AriaRole.Columnheader, new() { Name = column, Exact = true });
-        var position = await header.GetAttributeAsync("aria-colindex");
+        ILocator header = _root.GetByRole(AriaRole.Columnheader, new() { Name = column, Exact = true });
+        string? position = await header.GetAttributeAsync("aria-colindex");
         return await DataRows.Locator($"[role=gridcell][aria-colindex=\"{position}\"]").AllInnerTextsAsync();
     }
 

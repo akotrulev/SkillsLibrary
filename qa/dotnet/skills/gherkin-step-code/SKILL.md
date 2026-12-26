@@ -63,6 +63,17 @@ A precondition that a record must not exist (`Given deal {string} does not exist
 
 If a step needs a page object/method that doesn't exist, stop and build it via `page-object-design`/`page-objects-from-url` (or hand to `qa-ui-dotnet`/`qa-mobile-dotnet`). Do not inline locators into the step to "make it pass."
 
+### 10. One step for Given and When; no step calls a step
+
+What one scenario does as its action is another one's precondition. That is one method carrying both attributes, never two with the
+same body: Reqnroll binds a method to each keyword it is attributed with.
+
+A step never calls another step, by its method or by its text. What two steps share is a sequence, and it lives in a flow both call.
+`the operator ships the order` in [`ShippedOrderSteps.cs`](../test-shapes/assets/StepDefinitions/ShippedOrderSteps.cs) shows both: `[Given]`
+and `[When]` on one method, whose body is one call of [`ShippingFlow`](../test-shapes/assets/Flows/ShippingFlow.cs).
+
+A step that is also needed as `Then` is two steps: `Then` asserts and the others never do.
+
 ## Templates
 
 ### Step definition — `StepDefinitions/AuthenticationSteps.cs` (Playwright/web)
@@ -178,7 +189,7 @@ public void WhenISignInWith(string email, string password) =>
 
 1. Read the `.feature` files + Step Catalog + Cleanup handoff and the available page objects.
 2. For each distinct catalog step, write **one** step method in the right domain binding class; reuse for repeats; one binding per field, filter or column.
-3. Pick the binding keyword (`[Given]`/`[When]`/`[Then]`) from the catalog; use Cucumber-Expression params matching the catalog's `{...}` placeholders and `Examples` columns.
+3. Pick the binding keyword (`[Given]`/`[When]`/`[Then]`) from the catalog, both `[Given]` and `[When]` when scenarios use the step in both places; use Cucumber-Expression params matching the catalog's `{...}` placeholders and `Examples` columns.
 4. Implement each body with one page intent method or one call on an exposed control or element; put assertions in `Then` with web-first `Expect`.
 5. Check no binding body is empty; a scenario not yet automatable is tagged `@not-automated` (or the suite's skip tag) with a ticket instead.
 6. For any missing page object/method, build it (`page-object-design`/`page-objects-from-url`) before binding the step.
@@ -187,4 +198,4 @@ public void WhenISignInWith(string email, string password) =>
 
 ## Rules
 
-The standards this skill's output must meet are the qa-dotnet rule files, not a list here: `bdd.md`, `automation.md`, `test-data.md` (reference data and pre-clean), and `page-objects.md` plus `web-ui.md` or `mobile-ui.md` for the page objects the steps call. Read the project's copy in `.claude/rules/qa-dotnet/`, or the plugin's in `qa/dotnet/skills/rules/` when the project has not installed them (`/qa-dotnet:rules` does). Where they and this skill's recipes disagree, the rule files win.
+The standards this skill's output must meet are the qa-dotnet rule files, not a list here: `bdd.md`, `automation.md`, `test-data.md` (reference data and pre-clean), and `page-objects.md` plus `web-ui.md` or `mobile-ui.md` for the page objects the steps call. Read the project's copy in `.claude/rules/qa-dotnet/`, or the plugin's in `qa/dotnet/skills/rules/` when the project has not installed them (`/qa-dotnet:rules` does). Where they and this skill's recipes disagree, the rule files win. A finished scenario with its steps, shared state and flow is in [`test-shapes`](../test-shapes/SKILL.md) (`ShippedOrder.feature`, `ShippedOrderSteps.cs`): read it before the first binding.

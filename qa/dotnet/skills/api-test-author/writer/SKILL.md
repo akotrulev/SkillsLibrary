@@ -6,33 +6,70 @@ disable-model-invocation: true
 
 # QA — API Test Writer (.NET)
 
-Scaffolds NUnit-based API tests against a REST backend that emits a uniform `ProblemDetails` envelope on every 4xx. Output mirrors a single canonical fixture, applies a rich happy-path template for 2xx and a strict `ProblemDetails` template for 4xx.
+Writes NUnit tests over typed RestSharp clients. Each test proves a business rule, or who may do what. What is
+automated and how a test reads is `automation.md`; what a finished one looks like is
+[`test-shapes`](../../test-shapes/SKILL.md). This skill goes from the source of truth to those shapes.
 
-## Source of truth & input modes
+## Source of truth
 
-Before generating, establish the **source of truth** — one of:
+| You are given | What it settles | What you do |
+|---|---|---|
+| **An OpenAPI document** | Paths, bodies, status codes, and which routes ask for a token. It states few rules | Every DTO (`api-models`), every client (`api-client-writer`) and the route walk; then the list below, and a test per rule on it |
+| **Test cases with ids** (`qa/manual/test-case-writer`) | What to test: a person decided | One test per case, one to one, a case the list below would leave out included. Only a case marked ` · manual` in its `Type` is not automated. DTOs and clients for these cases only |
+| **Acceptance criteria, a story, a spoken list** | The rules, usually with their figures | The list below, from those words |
 
-1. **An OpenAPI/Swagger spec** — derive the resources, endpoints, body shapes, and the scenario set per endpoint (happy, 401, 404, 400 validation, boundary) directly from it. Do not re-ask what the spec already states. Missing DTOs/clients are generated first via `qa/dotnet/skills/api-models` then `qa/dotnet/skills/api-client-writer`.
-2. **A formal test-case document** (TC-IDs, e.g. from `qa/manual/test-case-writer`) — map **one test method per TC-ID** and carry the id forward for traceability (below). Generate only the DTOs/clients the planned cases actually need.
-3. **A verbal scenario list** — fall back to the interactive Generation-steps questions below.
+Never ask for what the source already states.
 
-**TC-ID traceability.** When a test-case document drives generation, tag each test so Allure can trace test → case. Use `[AllureTms("TC-USER-001", "<link or id>")]` where a TMS is wired, otherwise `[Property("TmsLink", "TC-USER-001")]` (or an `[AllureStory("TC-USER-001 — …")]` carrying the id). Every TC-ID must map to a generated test or be explicitly deferred.
+## First step: list the rules and the access decisions
 
-## Canonical example
+Before any test code, write this list into the response (in a plan task, into its `As built` note):
 
-The reference fixture is `ApiTests/Tests/RecurringDepositTests.cs`. Mirror its structure: rich happy-path assertions for 200 responses, strict `ProblemDetails` validation for 4xx responses. Skim it before generating new tests against a similar resource.
+| # | Rule or access decision | Stated in | Rows | Shape |
+|---|---|---|---|---|
+| 1 | An order holds at most 20 units | story ORD-12 | 21 is refused, the order keeps its 5 | a refusal |
+| 2 | 5 units get 5% off, 10 get 10% | `GET /orders/{id}`, description of `total` | 4, 5, 9, 10 | tiers |
+| 3 | A customer sees only their own orders | user, asked | one | whose data |
+| 4 | Customers never reach `/admin` | `security` of the document | none, the walk covers it | route walk |
 
-## Deep-dive reference
+Left out: a table of what was not taken, why, and where it is proven. *"`quantity` is required: a field's own rule,
+the service's unit tests." "`404` for an unknown order: the same." "Sort by date: a manual case."* A person can
+then object to a gap before the code exists.
 
-These sections live in `references/details.md` — **read it when the task touches them**: **Templates**.
+**Leads in an OpenAPI document.** Each is a question to ask, not yet a rule:
+
+- a `409`, `422` or `429` and the reason it documents;
+- a `status` enum beside routes that change it (`/ship`, `/cancel`): what each state allows next;
+- a figure in a `description`, or a `maximum` that reads as a limit of the business and not of the field;
+- a computed field in a response (`total`, `fee`, `dueDate`);
+- an owner in the path or body (`customerId`, `/me`): whose data;
+- a scope or role in `security` beyond "signed in": a named permission.
+
+The outcome and its figures come from the source or the user, never from the code or from what the service answers.
+
+**No rule in the document?** Say so. Deliver the DTOs, the clients and the route walk, list the leads, and ask which rules they
+carry. With nobody to ask, the leads go in the report as open questions. Never fill the gap with a list of cases per endpoint.
+
+**A suite that already tests every field or every `401`** does not make you add more. Name those tests in the report as
+"candidate to delete" (`qa/_shared/test-audit`), and leave them.
+
+## Which shape
+
+| The rule is | Copy |
+|---|---|
+| A limit, fee or tier | `OrderRuleTests`, the `[TestCase]` rows: one literal per tier and per edge of a tier |
+| A refusal that changes nothing | `OrderRuleTests`, the cap: the raw overload, the reason, the state read back |
+| Whose data | `OrderOwnershipTests`: two customers, two clients |
+| Who may call a route | `RouteAccessTests`, its probe and `route-access.json`, once per API, tagged `critical` |
+| A state change and what it allows next; a delete; the filter a person finds a record with; a named permission | [`references/templates.md`](references/templates.md) |
+| A fact no API shows | `OrderRetentionTests`, only when the project's rule file names the case |
+
+Every class named here is in [`test-shapes/assets/`](../../test-shapes/assets/).
 
 ## Generation checks
 
 Two checks bracket the code, both in [`references/generation-checks.md`](references/generation-checks.md):
-**oracles first** — a scenario × oracle table (response, data, negative, side effect), taken from the
-contract or the requirement and never from the code, before any test is written; and a **hallucination gate**
-after — every endpoint (and test id) the new tests use is looked up in the stored OpenAPI spec (and the app
-source) and reported `MISSING` instead of guessed.
+**oracles first**, the scenario × oracle table with one row per rule of the list; and a **hallucination gate** after, which
+looks up every endpoint the new tests use in the stored OpenAPI spec and reports it `MISSING` instead of guessing.
 
 ## Rules
 
@@ -40,51 +77,31 @@ The standards this skill's output must meet are the qa-dotnet rule files, not a 
 
 ## Conventions
 
-### Fixture shape (new fixtures only)
-- File `ApiTests/Tests/{Resource}Tests.cs`; class `{Resource}Tests : BaseApiTest`, namespace `ApiTests.Tests`, `[TestFixture]` on the class.
-- The client is created inside each test from the single `AuthToken` that `BaseApiTest` exposes; an unauthenticated client gets `string.Empty` and is constructed inline. `[SetUp]` may create test data (templates in `references/details.md`).
-- Names follow the rule file (`Should_X_When_Y`); a suite already on `[Action]_[Condition]_[ExpectedOutcome]` keeps its shape. Each endpoint's anonymous test is `Should_ReturnUnauthorized_When_NotAuthenticated` (or the suite's equivalent) and uses the 401 template.
-
-### Assertion templates
-- **Happy path (200):** the typed overload; assert every request field on the response, every server-generated field (`Status`, `CreatedOn`, `UpdatedOn`, …), then `GetById` for the persistence round-trip. A one-field check is only for a trivial read.
-- **400 / 404 / 422:** the raw overload, `AttachBody(response)`, then status → `Deserialize<ProblemDetailsDto>(response)` → tracking fields (`TraceId`, `RequestId`, `Instance`) → `Type`, `Title`, `Status` → the `Errors` dictionary (400) or `ErrorCode` and extension fields (404/422). `TryProblem` is the lenient deserializer for a documented defect whose body may not parse (a 500).
-- `Deserialize<T>(response)` on `BaseApiTest` is the one place that catches `JsonException`: it rethrows with the property path, the target type and the raw body, so a parse failure reads as contract drift. Its options set `UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow`, so an undeclared response field is drift too (`api-models` § Strict deserialization).
-
-### Test data setup and cleanup
-- `[SetUp]` / `[OneTimeSetUp]` may create data into instance fields; a `[TearDown]` deletes it. Ids created in a test body go into `_createdIds` on the fixture and `[TearDown]` deletes them.
-- **Read-only reference data**: a list, search or filter test may read curated data the environment holds, named by a constant in the fixture and never modified; it asserts the result is not empty before asserting on every item.
-- **Pre-clean**: a test that uses a fixed name first deletes any leftover with that name through the client or seeder in `[SetUp]`; the `[TearDown]` still deletes what the test created.
-- **Keep on failure**: where the suite keeps a failed test's data, `BaseApiTest`'s teardown registry deletes on a pass and logs the kept ids on a failure; names are then unique per run. The rules for all three are in `test-data.md`.
-- A precondition only some tests need is set up inline as their first step, not in `[SetUp]`. Client instances in `[SetUp]` / `[TearDown]` are created inline, not stored.
-- **Trading accounts** are fetched, never created: `new AccountClient(AuthToken).GetAll(HttpStatusCode.OK).First(a => a.AccountType == "Trading")`; no `[TearDown]` for them.
-- **Payment methods** follow tokenize → create: `PaymentMethodClient.Tokenize(accountId, PaysafeTestCards.Build(PaysafeTestCard.VisaUs1, currency), HttpStatusCode.OK)` returns a `TokenizedMethodDto`; pass its `Token` and `Last4` into `MethodInDto` with `Type = "Card"`, `ExpiryMonth` / `ExpiryYear` (`PaysafeTestCards.DefaultExpiryMonth/Year`) and the currency. Never hardcode a card number; use the `PaysafeTestCards` enum in `ApiTests/TestData/PaysafeTestCards.cs`. Delete with `methodClient.Delete(account.Id, method.Id)` in `[TearDown]`; `[OneTimeSetUp]` when the method is read-only across tests, `[SetUp]` when tests mutate or delete it.
-
-### Scenario sets
-- **CRUD resource**: create (round-trip), get, update, delete, 400 / 404 / 422, and 401 per endpoint. A delete is proven by a following raw `GetById` that returns `404`, not by the delete's `204` alone. An update is one test per changed field: clone the seeded body (`{Resource}InDtoBuilder.From(seeded)`), change that one field, then assert it changed and the other fields kept their values. A full update (PUT) compares the whole fetched object with the expected one when the DTO is a `record` (value equality); a class DTO compares field by field.
-- **Read-only / search endpoint** (beside the CRUD set, over reference data): the list returns the requested page size; a filter holds on every returned item (`Is.Not.Empty`, then `Is.All` over the projected field, never `items[0]` or a loop); get-by-id of a listed item matches the list item. Query parameters come from a typed builder (`qa/dotnet/skills/test-data-builder` § Query-parameter builder). Templates: `references/details.md` § Read-only / search scenario set.
-
-### Deserialization
-- Positive tests get the DTO from the typed overload; negative or structural tests use `Deserialize<T>(response)`.
-- A plain array is `Deserialize<List<T>>(response)`; an envelope (`{ "data": [...] }`) gets a `{Resource}ListDto` with a `Data` property, generated with `qa/dotnet/skills/api-models`.
+- **A new suite** takes `BaseApiTest`, `TeardownRegistry` and `BaseApiClient` from the shapes. **An existing one** keeps its own
+  base class, its naming and its synchronous or asynchronous clients; only what the rule files call a finding changes.
+- **Fixture:** `ApiTests/Tests/{Resource}{Rule}Tests.cs`, one class per area of rules, `[AllureFeature]` on the class. The
+  clients are fields opened in `[OneTimeSetUp]` from the token provider, one per identity, named for who calls (`_ownerOrderClient`).
+- **Attributes:** the test, its tier (`qa/manual/suite-tiers`) and one id. With Allure the id is `[AllureTms("TC-ORD-001")]`,
+  otherwise `[Property("TmsLink", "TC-ORD-001")]`; in a plan's `Q` task it is the criterion's category (`qa/_shared/test-first`). Every case id
+  ends in a test or in a named deferral.
+- **A refusal** asserts the reason the API documents, by its machine-readable field: the problem's `type`, or the extension
+  the API uses (`errorCode`). Never the title or message. The body reaches the report with a failure: in the assertion message, or by the suite's `AttachBody`.
+- **Data:** what a test creates is registered for deletion on the line after the create. A fetched shared record (a
+  reference account, a curated row) is named by a constant, never changed. A sequence several tests need to reach a state is
+  a flow (`ShippingFlow`).
+- **Bodies:** the typed overload returns the DTO; an envelope (`{ "data": [...] }`) gets its own `{Resource}ListDto`. A body of
+  four or more fields comes from a builder.
 
 ## Generation steps
 
-0. Establish the **source of truth** (see *Source of truth & input modes*). From an **OpenAPI/Swagger spec**, derive resources, endpoints, body shapes, and the scenario set per endpoint — skip the interactive questions the spec already answers. From a **test-case document**, map one test method per TC-ID and tag it for traceability. Only fall back to steps 1–3 for verbal scenarios.
-1. Ask: **new fixture** or **adding methods to an existing fixture**?
-2. Ask: which client/resource to use.
-3. Ask: which scenario(s) to cover (happy path, unauthorized, not found, validation error, etc.), from the CRUD set or the read-only / search set (*Scenario sets*).
-4. Write the scenario × oracle table (`references/generation-checks.md` §1) — no test code before it exists.
-5. Read the canonical example `ApiTests/Tests/RecurringDepositTests.cs` to confirm the expected style for both templates before generating.
-6. If the DTO doesn't exist yet, use the `qa/dotnet/skills/api-models` skill to generate it. If the test asserts a `ProblemDetails` extension field that's missing from `ProblemDetailsDto` (e.g. a new `{entity}Id`), add it via `qa/dotnet/skills/api-models` rather than reading from `Errors`.
-7. Generate the file or add the method(s) to the target fixture:
-   - **200 happy path** → apply the rich happy-path template (request fields + server-generated fields + `GetById` round-trip in `Assert.Multiple`). For Pause/Resume/Cancel-style action endpoints, assert state change + `UpdatedOn` + invariants.
-   - **400 validation** → apply the strict ProblemDetails template; expect `Type="ValidationViolation"`, `Title="Validation violation"`, and `Errors["FieldName"]` containing the FluentValidation message fragment.
-   - **404 not found** → apply the strict ProblemDetails template; expect `Type="BusinessViolation"`, `Title="Business rule violation"`, `ErrorCode="{ENTITY}_NOT_FOUND"`, plus the relevant `{entity}Id`/`accountId` extension fields.
-   - **422 invalid state / business rule** → apply the strict ProblemDetails template; expect `Type="BusinessViolation"`, `Title="Business rule violation"`, `ErrorCode="INVALID_TRANSACTION_STATE"` (or other domain code), plus `transactionId`/`currentStatus`/`expectedStatus` extensions where applicable.
-   - **401 unauthorized** → single status-code assertion; no body validation.
-   - For positive tests, use the typed client overload (`{resource}Client.{Method}(HttpStatusCode.OK)`); if the client does not yet have one, add it following the `qa/dotnet/skills/api-client-writer` skill.
-   - For 4xx tests, use the raw `RestResponse` overload, call `AttachBody(response)`, then `Deserialize<ProblemDetailsDto>(response)` from `BaseApiTest`.
-   - Use explicit types (no `var`) for all local variables in test methods.
-   - Track any resource the test creates (`_createdIds.Add(dto.Id)`) and delete it in `[TearDown]` — no `try`/`finally` in the test, no `try`/`catch` in the teardown.
-8. Run the hallucination gate (`references/generation-checks.md` §2); report every `MISSING` endpoint and write no test against it.
-9. Run `dotnet build ApiTests/ApiTests.csproj` — expect 0 errors.
+1. Settle the source of truth. Ask at most what it leaves open: which rules, and which figures.
+2. Write the list of rules and access decisions, with what was left out. For supplied cases, the list is the cases.
+3. Write the scenario × oracle table, one row per rule. No test code before both exist.
+4. Generate the missing DTOs and clients (`api-models`, `api-client-writer`). A reason or extension field the problem DTO
+   lacks is added to that DTO.
+5. Write or extend the route walk: one test per kind of caller, a line in `route-access.json` for every new route. A route whose
+   roles the source does not say is asked about, not guessed.
+6. Write the tests from the shapes, one test per rule, its variants as rows.
+7. Run the hallucination gate; report every `MISSING` endpoint and write no test against it.
+8. `dotnet build ApiTests/ApiTests.csproj`, then run the new classes. In a `Q` task, build and list only.
+9. Report the list, what was left out, and the candidates to delete.

@@ -17,10 +17,10 @@ This is the BDD analogue of the UI project scaffold; it assumes a Playwright (we
 - `io.cucumber:cucumber-java` (the `@Given/@When/@Then` annotations + Cucumber Expressions)
 - `io.cucumber:cucumber-junit-platform-engine` (the idiomatic runner — **not** the deprecated JUnit 4 `@RunWith(Cucumber.class)`)
 - `io.cucumber:cucumber-picocontainer` (DI — constructor injection, zero config: just add the dependency)
-- `org.junit:junit-bom` + `org.junit.platform:junit-platform-suite` + `junit-platform-launcher` (runtime)
+- `org.junit:junit-bom` (**5.14.2**, the 5.x line of the Platform that Cucumber 7.34 runs on) + `org.junit.platform:junit-platform-suite` + `junit-platform-launcher` (runtime)
 - Web: `com.microsoft.playwright:playwright` (**1.63.0**, sync API — the pin in the **Versions** table of `qa/java/skills/ui-test-author/playwright/SKILL.md`) or Selenium 4 — there is no Playwright Test runner on the JVM, you drive the automation library from step defs. The Cucumber `Hooks` class mirrors J1's `BaseTest` (it cannot extend a TestNG class): `HEADED`, `BASE_URL`, the test-id attribute and the R7 failure evidence
 - Mobile: `io.appium:java-client` **11.0.0** (Appium 3) with `selenium-support` ≥ 4.50, the pins in the **Versions** table of `qa/java/skills/ui-test-author/appium/SKILL.md`; java-client 10.x on Appium 2 is the supported lane
-- Assertions in `Then` steps: AssertJ / Playwright `assertThat` (match the existing UI project)
+- Assertions in `Then` steps: Playwright's `assertThat` on a locator; JUnit's `Assertions` (`org.junit.jupiter:junit-jupiter-api`), expected value first, for a value. AssertJ is not used
 - Features under `src/test/resources/features/`; step defs + hooks + context under `src/test/java/.../steps` and `.../support`
 - `io.qameta.allure:allure-cucumber7-jvm` **3.0.0** when the project reports through Allure (the library default) — allure-java 3.0, the same major as every other `allure-*` module (Java 17+; the Allure Gradle plugin 4.3.0 rejects mixed 2.x/3.x adapters)
 
@@ -61,13 +61,13 @@ dependencies {
     testImplementation("io.cucumber:cucumber-junit-platform-engine")
     testImplementation("io.cucumber:cucumber-picocontainer")
 
-    testImplementation(platform("org.junit:junit-bom:5.11.4"))
+    testImplementation(platform("org.junit:junit-bom:5.14.2"))
+    testImplementation("org.junit.jupiter:junit-jupiter-api")
     testImplementation("org.junit.platform:junit-platform-suite")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 
     testImplementation("com.microsoft.playwright:playwright:1.63.0")
 
-    testImplementation("org.assertj:assertj-core:3.27.7")
     testImplementation("io.qameta.allure:allure-cucumber7-jvm:3.0.0")
 }
 

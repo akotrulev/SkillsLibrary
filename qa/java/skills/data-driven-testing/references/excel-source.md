@@ -7,22 +7,23 @@ indexes where you can.
 
 ```java
 @DataProvider(name = "excelPricingCases")
-public static Object[][] excelPricingCases() throws Exception {
-    var cases = new ArrayList<TaxCase>();
-    try (var in = TaxCaseProviders.class.getResourceAsStream("/data/pricing-cases.xlsx");
-         var workbook = WorkbookFactory.create(in)) {
-        var sheet = workbook.getSheetAt(0);
-        for (int r = 1; r <= sheet.getLastRowNum(); r++) {
-            var row = sheet.getRow(r);
-            if (row == null) continue;
-            var tc = new TaxCase();
-            tc.setRegion(row.getCell(0).getStringCellValue());
-            tc.setAmountCents((long) row.getCell(1).getNumericCellValue());
-            tc.setExpectedTaxCents((long) row.getCell(2).getNumericCellValue());
-            cases.add(tc);
+public static Object[][] excelPricingCases() throws IOException {
+    List<Object[]> cases = new ArrayList<>();
+    try (InputStream stream = TaxCaseProviders.class.getResourceAsStream("/data/pricing-cases.xlsx");
+         Workbook workbook = WorkbookFactory.create(stream)) {
+        Sheet sheet = workbook.getSheetAt(0);
+        for (int index = 1; index <= sheet.getLastRowNum(); index++) {
+            Row row = sheet.getRow(index);
+            if (row == null) {
+                continue;
+            }
+            cases.add(new Object[] {new TaxCase(
+                    row.getCell(0).getStringCellValue(),
+                    Math.round(row.getCell(1).getNumericCellValue()),
+                    Math.round(row.getCell(2).getNumericCellValue()))});
         }
     }
-    return cases.stream().map(c -> new Object[]{ c }).toArray(Object[][]::new);
+    return cases.toArray(Object[][]::new);
 }
 ```
 

@@ -21,7 +21,7 @@ public final class CronJobRunner {
         command.addAll(List.of(arguments));
         Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
         String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        assertThat(process.waitFor()).as("%s -> %s", String.join(" ", command), output).isZero();
+        Assert.assertEquals(process.waitFor(), 0, "exit code of " + String.join(" ", command) + " -> " + output);
     }
 }
 ```
@@ -89,18 +89,25 @@ public final class Race {
         }
     }
 }
+```
 
-@Test(invocationCount = 20)
+Keep `count` small (2–10): every call holds a thread until the gate opens.
+
+```java
+@Test(invocationCount = 20, groups = {"booking", "critical"})
 public void Should_ConfirmExactlyOneBooking_When_TwoMembersTakeTheLastSeat() throws Exception {
-    Session session = sessions.seed(Sessions.valid().capacity(1).build());
-    createdSessionIds.add(session.id());
+    SessionDto session = sessionSeeder.seed(new SessionBuilder().withCapacity(1).build());
+    cleanup.register("session " + session.id(), () -> sessionSeeder.delete(session.id()));
 
-    List<Response> responses = Race.startTogether(2, index -> memberBookingClients.get(index).book(session.id()));
+    List<Integer> statuses = Race.startTogether(2, index -> memberBookingClients.get(index).book(session.id()).statusCode());
 
-    assertThat(responses.stream().filter(response -> response.statusCode() == HttpStatus.SC_CREATED).count())
-        .as("confirmed of %s requests for session %s", responses.size(), session.id()).isEqualTo(1L);
-    assertThat(bookingProbe.confirmedCount(session.id()))
-        .as("confirmed rows for session %s", session.id()).isEqualTo(1L);
+    int accepted = Collections.frequency(statuses, HttpStatus.SC_CREATED);
+    SessionDto afterTheRace = sessionClient.get(session.id(), HttpStatus.SC_OK);
+    SoftAssert softly = new SoftAssert();
+    softly.assertEquals(accepted, 1, "accepted requests, of " + statuses);
+    softly.assertEquals(afterTheRace.confirmed(), 1, "confirmed bookings of session " + session.id());
+    softly.assertAll();
 }
 ```
 
+`cleanup` is the `TeardownRegistry` of the project's `BaseApiTest` (`test-shapes`).

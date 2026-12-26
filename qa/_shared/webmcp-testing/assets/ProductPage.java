@@ -5,6 +5,7 @@ import com.microsoft.playwright.Page;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 public final class ProductPage {
     private static final String REGISTERED_TOOL_JS = """
@@ -95,13 +96,19 @@ public final class ProductPage {
         return (Map<?, ?>) page.evaluate(REGISTERED_TOOL_JS, Map.of("name", name, "timeout", timeoutMs));
     }
 
+    public Map<?, ?> inputSchema(String name, int timeoutMs) {
+        Object schema = registeredTool(name, timeoutMs).get("inputSchema");
+        return (Map<?, ?>) Objects.requireNonNull(schema, name + " is registered without an inputSchema");
+    }
+
     public List<String> toolNamesAfterRemoval(String name, int timeoutMs) {
         List<?> names = (List<?>) page.evaluate(TOOL_NAMES_AFTER_REMOVAL_JS, Map.of("name", name, "timeout", timeoutMs));
         return names.stream().map(String::valueOf).toList();
     }
 
-    public Object callTool(String name, Map<String, Object> input, int timeoutMs) {
+    public Map<?, ?> callTool(String name, Map<String, Object> input, int timeoutMs) {
         registeredTool(name, timeoutMs);
-        return page.evaluate(CALL_TOOL_JS, Map.of("name", name, "input", input, "timeout", timeoutMs));
+        Object result = page.evaluate(CALL_TOOL_JS, Map.of("name", name, "input", input, "timeout", timeoutMs));
+        return (Map<?, ?>) Objects.requireNonNull(result, name + " returned no result");
     }
 }

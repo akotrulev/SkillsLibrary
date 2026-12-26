@@ -6,14 +6,14 @@ disable-model-invocation: true
 
 # QA — Selenium Java Page Object & Test Generator
 
-Scaffolds Selenium 4 page objects, components and TestNG UI tests in Java, on the layout of [`akotrulev/EndavaUi`](https://github.com/akotrulev/EndavaUi) with its element accessors made private. A thin `BasePage` holds the driver, one `WebDriverWait` and the finders; pages expose intent and queries that return values, never a `WebElement`; components take their root element; and a `DriverFactory` manages a `ThreadLocal<WebDriver>` for parallel-safe runs.
+Scaffolds Selenium 4 page objects, components and TestNG UI tests in Java, on the layout of [`akotrulev/EndavaUi`](https://github.com/akotrulev/EndavaUi) with its element accessors made private. A thin `BasePage` holds the driver, the explicit wait and the finders; pages expose intent and queries that return values, never a `WebElement`; components take their root element; and a `DriverFactory` manages a `ThreadLocal<WebDriver>` for parallel-safe runs.
 
 ## Stack
 
 - Java 21
 - Gradle
 - **Selenium 4** (`org.seleniumhq.selenium:selenium-java`)
-- **WebDriverManager** (`io.github.bonigarcia:webdrivermanager`) for browser driver setup
+- **Selenium Manager** finds or downloads the browser's driver. It ships inside `selenium-java` (4.6 or later) and runs when no driver is on the `PATH`: no dependency, no setup call
 - **TestNG** for tests (the global default for Java test runners)
 - **Allure TestNG** for reporting
 
@@ -41,43 +41,58 @@ import org.openqa.selenium.support.ui.WebDriverWait;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Set;
 
 public abstract class BasePage {
     private static final By LOADING_BAR = By.cssSelector("[data-test='loading-bar']");
 
+    private static final Duration TIMEOUT = Duration.ofSeconds(10);
+
     protected final WebDriver driver;
-    private final WebDriverWait wait;
 
     protected BasePage(WebDriver driver) {
         this.driver = driver;
-        this.wait = new WebDriverWait(driver, Duration.ofSeconds(10));
     }
 
     protected WebElement find(By locator) {
-        return wait.until(ExpectedConditions.visibilityOfElementLocated(locator));
+        return waitUpToTimeout().until(ExpectedConditions.visibilityOfElementLocated(locator));
     }
 
     protected List<WebElement> findAll(By locator) {
-        return wait.until(ExpectedConditions.presenceOfAllElementsLocatedBy(locator));
+        return waitUpToTimeout().until(ExpectedConditions.presenceOfAllElementsLocatedBy(locator));
+    }
+
+    protected void clickIntoNewTab(By locator) {
+        Set<String> openTabs = driver.getWindowHandles();
+        find(locator).click();
+        String newTab = waitUpToTimeout().withMessage(locator + " opened no new tab")
+                .until(browser -> browser.getWindowHandles().stream().filter(tab -> !openTabs.contains(tab)).findFirst().orElse(null));
+        driver.switchTo().window(newTab);
     }
 
     protected void waitForLandmark(By landmark) {
-        wait.withMessage(getClass().getSimpleName() + " did not load: " + landmark + " is not visible")
+        waitUpToTimeout().withMessage(getClass().getSimpleName() + " did not load: " + landmark + " is not visible")
                 .until(ExpectedConditions.visibilityOfElementLocated(landmark));
     }
 
     protected void waitUntilLoadingBarGone() {
-        wait.withMessage("The loading bar is still visible")
+        waitUpToTimeout().withMessage("The loading bar is still visible")
                 .until(ExpectedConditions.invisibilityOfElementLocated(LOADING_BAR));
+    }
+
+    private WebDriverWait waitUpToTimeout() {
+        return new WebDriverWait(driver, TIMEOUT);
     }
 
     public abstract void verifyPageLoaded();
 }
 ```
 
+`withMessage` changes the wait it is called on, so each call gets a new `WebDriverWait`: a shared one would report a page's landmark message for every later failure.
+
 Every page extends `BasePage` and finds through `find` / `findAll`, never `driver.findElement` directly. A component does not extend it. `waitUntilLoadingBarGone()` is a named application wait: the page action that starts a load (a search, a filter) calls it before it returns, never the test.
 
-### Page object — `src/main/java/pom/{Name}Page.java`
+### Page object — `src/test/java/pom/{Name}Page.java`
 
 ```java
 package pom;
@@ -164,7 +179,7 @@ public ProductCard product(String name) {
 
 A list that re-renders between calls makes a held root stale; there, hold the row's key and re-find the root on every call, as the Appium `OrderRow` asset does.
 
-To check every row of a result, the page or grid returns one column's values (`List<String> prices()`, mapped from `findAll`); the test asserts the list is not empty, then asserts on all of it with AssertJ `allSatisfy` / `allMatch`, never a loop in the test or the first row standing for the set. Where the app's ids embed the row index, the component resolves the index from the row's content; the test never passes one.
+To check every row of a result, the page or grid returns one column's distinct values (`Set<String> categories()`, mapped from `findAll`); the test compares them with the one expected, with the values in the message, so an empty result fails too. Never a loop in the test or the first row standing for the set. Where the app's ids embed the row index, the component resolves the index from the row's content; the test never passes one.
 
 ### Control component — a `Dropdown` over `Select`
 
@@ -199,17 +214,38 @@ The page holds it and exposes intent: `public void sortBy(String order) { new Dr
 
 Multi-step journeys (checkout, onboarding) live under a sub-package: `pom/checkout/CheckoutInformationPage.java`, `CheckoutOverviewPage.java`, `CompleteOrderPage.java`. Each step returns the next step's page object. A sequence a test's setup needs across them is a `CheckoutFlow` class that takes those pages in its constructor.
 
+### A link that opens a new tab
+
+WebDriver stays on the old tab until it is told to switch. `BasePage.clickIntoNewTab` waits for the handle that was not there before the click and switches to it. The page method returns the page object of the new tab, and that page has the way back:
+
+```java
+public InvoicePage openInvoice() {
+    String orderTab = driver.getWindowHandle();
+    clickIntoNewTab(INVOICE_LINK);
+    return new InvoicePage(driver, orderTab);
+}
+```
+
+```java
+public void close() {
+    driver.close();
+    driver.switchTo().window(openerTab);
+}
+```
+
+- The driver has one current tab: until `close()`, a call on the first page's object acts on the new tab. A test that ends there needs no `close()`, because `quitDriver()` closes every tab.
+- Never the second or last of `getWindowHandles()`: WebDriver returns the handles in arbitrary order. Never a switch in a test.
+
 ### Test — `src/test/java/{Feature}Test.java`
 
 ```java
+import org.testng.Assert;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
 import pom.Env;
 import pom.InventoryPage;
 import pom.LoginPage;
 import pom.LoginPage.Credentials;
-
-import static org.assertj.core.api.Assertions.assertThat;
 
 public class LoginTest extends BaseTest {
     private LoginPage loginPage;
@@ -227,15 +263,15 @@ public class LoginTest extends BaseTest {
     public void Should_ShowProducts_When_CredentialsAreValid() {
         InventoryPage inventory = loginPage.signIn(user);
 
-        assertThat(inventory.title()).as("inventory page title").isEqualTo("Products");
+        Assert.assertEquals(inventory.title(), "Products", "inventory page title");
     }
 
     @Test(groups = "regression")
     public void Should_ShowCredentialsError_When_PasswordIsWrong() {
         loginPage.signIn(new Credentials(user.username(), user.password() + "-wrong"));
 
-        assertThat(loginPage.errorMessage()).as("sign-in error")
-                .isEqualTo("Epic sadface: Username and password do not match any user in this service");
+        Assert.assertEquals(loginPage.errorMessage(),
+                "Epic sadface: Username and password do not match any user in this service", "sign-in error");
     }
 }
 ```
@@ -244,7 +280,7 @@ public class LoginTest extends BaseTest {
 
 ## Rules
 
-The standards this skill's output must meet are the qa-java rule files, not a list here: `qa-java.md` (core), `qa-java-ui.md` and `qa-java-page-objects.md`. Read the project's copy in `.claude/rules/qa-java/`, or the plugin's in `qa/java/skills/rules/` when the project has not installed them (`/qa-java:rules` does). Where they and this skill's recipes disagree, the rule files win.
+The standards this skill's output must meet are the qa-java rule files, not a list here: `qa-java.md` (core), `qa-java-ui.md` and `qa-java-page-objects.md`. Read the project's copy in `.claude/rules/qa-java/`, or the plugin's in `qa/java/skills/rules/` when the project has not installed them (`/qa-java:rules` does). Where they and this skill's recipes disagree, the rule files win. A finished example of each shape is in [`test-shapes`](../../test-shapes/SKILL.md): read it before the first test.
 
 ## Conventions
 
@@ -252,19 +288,19 @@ The standards this skill's output must meet are the qa-java rule files, not a li
 - A page exposes intent (`signIn`, `sortBy`) and queries that return values (`errorMessage()`, `title()`, `product(name).price()`), never a `WebElement`. Navigation returns the next page.
 - Region components (cards, rows) take their root `WebElement`; control components (`Dropdown`, a date picker, a grid) take the widget's root and live in `pom/components/controls/`. Neither extends `BasePage`.
 - Tests extend `BaseTest`, build their pages and reach the screen under test in `@BeforeMethod(alwaysRun = true)`, and keep the body to the action and its outcome. Groups: `@Test(groups = "smoke" | "regression" | ...)`.
-- Waits are the base's `WebDriverWait` with `ExpectedConditions`; a wait a page needs beyond `find` is a named method on that page, and the app's own busy signal (loading bar, snackbar) is a named wait on `BasePage`, called by the action that triggers it.
-- The driver comes from `DriverFactory.setDriver()` / `getDriver()` / `quitDriver()`, one per test thread (`ThreadLocal`). The browser is `BROWSER` (default `chrome`), and URLs and credentials come from `Env`.
+- Waits are `BasePage`'s, a `WebDriverWait` with `ExpectedConditions`; a wait a page needs beyond `find` is a named method on that page, and the app's own busy signal (loading bar, snackbar) is a named wait on `BasePage`, called by the action that triggers it.
+- The driver comes from `DriverFactory.setDriver()` / `getDriver()` / `quitDriver()`, one per test thread (`ThreadLocal`). The browser is `BROWSER` (default `chrome`; some shells and agents set it to `true`, so `unset BROWSER` before a local run), and URLs and credentials come from `Env`. A certificate no authority signed is accepted through `setAcceptInsecureCerts(Env.acceptsUntrustedCertificates())` on the browser's options, which production refuses (`ui-project-setup`).
 
 ## Generation steps
 
 1. Confirm **page name**, **elements + locators**, **actions**, **widgets** and **next pages** with the user.
 2. For each element with no `data-test` attribute, add a `missing-testids.md` row and use the next rung; the code carries no marker.
 3. For each widget, reuse the project's control in `pom/components/controls/` or add one (a `Dropdown` for a native `<select>`).
-4. Generate `src/main/java/pom/{Name}Page.java`:
+4. Generate `src/test/java/pom/{Name}Page.java`:
    - Constructor calls `super(driver)`; `verifyPageLoaded()` on the landmark
    - One `private static final By` per element
    - One intent method per user action (`void` or next-page return), one query per value a test reads
    - For repeating items, a method that returns the region component picked by its content
 5. If a destination page doesn't exist yet, create a stub or recursively generate it.
 6. Generate the test class extending `BaseTest`: setup in `@BeforeMethod(alwaysRun = true)`, one `@Test` per scenario with a `Should_X_When_Y` name, assertions on user-visible values.
-7. Run `./gradlew test` — expect 0 failures. If browser drivers fail to download, check the `WebDriverManager` version and the `BROWSER` variable.
+7. Run `./gradlew test` — expect 0 failures. If browser drivers fail to download, read Selenium Manager's log line: it names the browser and the driver it looked for. Behind a proxy or without internet, set `SE_PROXY`, or put the driver on the `PATH`.

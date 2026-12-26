@@ -15,8 +15,7 @@ happy-path skill in this library: the REST/gRPC authors assert *the dependency a
 > **The discipline this skill encodes** — four ideas that separate a correct chaos test from a happy-path reflex:
 >
 > 1. **A chaos test does NOT assert the dependency works — it INJECTS a fault and asserts the app DEGRADES
->    GRACEFULLY.** The happy-path reflex "assert the call succeeded" is *exactly wrong* here (the way "assert a
->    hardcoded literal" is wrong for i18n and "find the element and tap it" is wrong for native features). You add a
+>    GRACEFULLY.** The happy-path reflex "assert the call succeeded" is *exactly wrong* here. You add a
 >    **toxic** (latency, bandwidth cap, `timeout`, `reset_peer`, sliced/partial response) to the dependency
 >    connection and assert the app **retries / trips a circuit breaker / honors a timeout / serves a fallback** —
 >    the failure-handling path normal tests never exercise.
@@ -43,17 +42,18 @@ happy-path skill in this library: the REST/gRPC authors assert *the dependency a
 | **A timeout is honored (no hang)** | `timeout` (ms) or large `latency` > the app's deadline | the call fails as a *timeout* inside the app's budget; the user-facing path returns an error/fallback, not a 30s hang |
 | **A circuit breaker opens under sustained failure** | `timeout` / `reset_peer` held across N calls | resilience4j breaker goes **CLOSED → OPEN**; subsequent calls short-circuit (`CallNotPermittedException`) without hitting the dependency |
 | **The breaker recovers when the dependency heals** | inject, drive calls to OPEN, then **`toxic.remove()`** | after the wait window the breaker goes **OPEN → HALF_OPEN → CLOSED**; calls succeed again (idea #3 lifecycle) |
-| **Retry-with-backoff fires the contracted number of times** | `reset_peer` / `timeout` on the first N attempts | the app makes exactly *maxAttempts* tries (assert via the dependency-side call count or resilience4j `Retry` metrics), then succeeds or falls back |
+| **Retry-with-backoff fires the contracted number of times** | `reset_peer` / `timeout` on the first N attempts | the app makes exactly `maxAttempts` attempts (the first call counts), then succeeds or falls back |
 | **A fallback is served, not an error page** | `timeout` / connection cut | the degraded response is the contracted fallback (cached value, default, friendly message) — assert its content |
 | **A partial / garbled response is handled** | `slicer` (fragment the stream) or `limitData` (cut after N bytes) | the app surfaces a parse/IO error and recovers — does NOT persist a truncated record or corrupt state |
 | **Bandwidth starvation degrades, not crashes** | `bandwidth` (KB/s) DOWNSTREAM | the app stays responsive (timeout/fallback) under a throttled backend dependency (distinct from device-network conditioning) |
-| **Probabilistic / flappy faults** | any toxic with `setToxicity(0.3)` | the app tolerates an intermittent fault — retries smooth over the fraction that fail |
+| **Probabilistic / flappy faults** | any toxic with `setToxicity` below 1 | an invariant that holds whichever connections fail: no order is lost, none is stored twice |
 
 ## Stack
 
-- Java 21, Gradle (Kotlin DSL), **TestNG** (the global default Java runner) + **AssertJ** + **Allure TestNG**
-- **Testcontainers** — `org.testcontainers:testcontainers` + `org.testcontainers:toxiproxy` (the
-  `ToxiproxyContainer` module) + the dependency module (e.g. `:postgresql`, `:kafka`)
+- Java 21, Gradle (Kotlin DSL), **TestNG** (the global default Java runner) + **Allure TestNG**
+- **Testcontainers 2** — `org.testcontainers:testcontainers-toxiproxy` (the `ToxiproxyContainer` module) + the dependency
+  module (e.g. `testcontainers-postgresql`, `testcontainers-kafka`). On 1.x the artifacts are `org.testcontainers:toxiproxy` and
+  `:postgresql`, and both classes are in `org.testcontainers.containers`
 - **toxiproxy-java** (`eu.rekawek.toxiproxy:toxiproxy-java`) — `ToxiproxyClient`, `Proxy`, `proxy.toxics()`,
   `ToxicDirection`
 - **resilience4j** (`io.github.resilience4j:resilience4j-circuitbreaker` / `-retry` / `-timelimiter`) — the
@@ -62,17 +62,14 @@ happy-path skill in this library: the REST/gRPC authors assert *the dependency a
   `BaseChaosTest` container lifecycle)
 
 ```kotlin
-// build.gradle.kts (excerpt)
 dependencies {
-    testImplementation("org.testcontainers:testcontainers:1.20.4")
-    testImplementation("org.testcontainers:toxiproxy:1.20.4")
-    testImplementation("org.testcontainers:postgresql:1.20.4")        // the dependency you fault (example)
-    testImplementation("eu.rekawek.toxiproxy:toxiproxy-java:2.1.7")
-    testImplementation("io.github.resilience4j:resilience4j-circuitbreaker:2.2.0")
-    testImplementation("io.github.resilience4j:resilience4j-retry:2.2.0")
-    testImplementation("org.testng:testng:7.10.2")
-    testImplementation("org.assertj:assertj-core:3.26.3")
-    testImplementation("org.awaitility:awaitility:4.2.2")             // bounded condition-poll — never Thread.sleep
+    testImplementation(platform("org.testcontainers:testcontainers-bom:2.0.5"))
+    testImplementation("org.testcontainers:testcontainers-toxiproxy")
+    testImplementation("org.testcontainers:testcontainers-postgresql")
+    testImplementation("eu.rekawek.toxiproxy:toxiproxy-java:2.1.11")
+    testImplementation("io.github.resilience4j:resilience4j-circuitbreaker:2.4.0")
+    testImplementation("org.testng:testng:7.12.0")
+    testImplementation("org.awaitility:awaitility:4.4.1")
     testImplementation("io.qameta.allure:allure-testng:3.0.0")
 }
 ```
@@ -86,155 +83,163 @@ dependencies {
 
 ## Deep-dive reference
 
-These sections live in `references/details.md` — **read it when the task touches them**: **The mechanism — proxy BETWEEN app and dependency (idea #2)**; **The toxic fixture — `support/chaos/ChaosProxy.java`**; **Partial / garbled response — `slicer` / `limitData`**; **Probabilistic faults — `toxicity`**.
+These sections live in `references/details.md` — **read it when the task touches them**: **The fault injector — `support/chaos/ChaosProxy.java`**; **The mechanism — proxy BETWEEN app and dependency (idea #2)**; **Retry count**; **Probabilistic faults — `toxicity`**; **Partial / garbled response — `slicer` / `limitData`**.
+
+The samples test an `OrderService` that waits at most 2 s for its database, makes four attempts behind a breaker, and
+queues an order it cannot store. The contracted fallback is therefore a receipt that says `QUEUED`.
 
 ## Inject-a-fault, assert-degradation (idea #1)
 
-The simplest chaos test: with no toxic the call succeeds; **with the toxic injected the app must fail fast or fall
-back — never hang**. Assert the *degraded behaviour*, not the fault.
+With no toxic the order is confirmed; **with the toxic injected the app must fail fast or fall back — never hang**.
+Inject more latency than the app's own deadline (5 s against 2 s), and assert the *degraded behaviour*, not the fault.
 
 ```java
 package db;
 
-import support.chaos.BaseChaosTest;
+import org.testng.Assert;
+import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
+import org.testng.asserts.SoftAssert;
+import support.chaos.BaseChaosTest;
 
 import java.time.Duration;
 import java.time.Instant;
 
-import static org.assertj.core.api.Assertions.assertThat;
+public class SlowDatabaseTest extends BaseChaosTest {
+    private OrderService orderService;
 
-public class SlowDependencyTest extends BaseChaosTest {
+    @BeforeMethod(alwaysRun = true)
+    public void startApplication() {
+        orderService = new OrderService(proxiedJdbcUrl());
+    }
 
-    @Test
-    public void shouldFailFastWhenTheDatabaseIsSlowerThanTheTimeout() throws Exception {
-        chaos.injectLatency(5_000, 0);
-
-        OrderService app = OrderService.connectedTo(chaos.host(), chaos.port());
-
+    @Test(groups = {"resilience", "critical"})
+    public void Should_QueueTheOrder_When_TheDatabaseIsTooSlow() throws Exception {
+        CHAOS.injectLatency(5_000);
         Instant start = Instant.now();
-        OrderResult result = app.placeOrder("sku-1");
-        Duration elapsed = Duration.between(start, Instant.now());
 
-        assertThat(result.isFallback()).as("degrades to fallback under latency").isTrue();
-        assertThat(elapsed).as("fails fast inside the timeout budget").isLessThan(Duration.ofSeconds(3));
+        OrderReceipt receipt = orderService.place("sku-1");
+
+        Duration wait = Duration.between(start, Instant.now());
+        SoftAssert softly = new SoftAssert();
+        softly.assertEquals(receipt.status(), OrderStatus.QUEUED, "order placed while the database is slow");
+        softly.assertTrue(wait.toMillis() < 3_000, "the customer waited under 3 s, was " + wait);
+        softly.assertAll();
     }
 }
 ```
 
-## The full lifecycle — steady → inject → degraded → remove → recovered (idea #3)
+> The assertions are on the **timeout being honored + a fallback served**, not on the 5 s delay: "the call took 5 s" asserts
+> the *fault*. A `TimeLimiter` stops waiting without stopping a blocked JDBC call, so the driver needs a socket timeout of its
+> own, or slow calls pile up threads.
 
-One test proves the app **degrades under fault and heals when it clears**. This is the chaos analogue of the
-drain-then-assert lifecycle in `qa-java:realtime-stream-testing`.
+## The full lifecycle — inject → degraded → heal → recovered (idea #3)
 
 ```java
-@Test
-public void shouldDegradeUnderConnectionDropThenRecoverWhenHealed() throws Exception {
-    OrderService app = OrderService.connectedTo(chaos.host(), chaos.port());
+@Test(groups = {"resilience", "critical"})
+public void Should_ConfirmOrdersAgain_When_TheConnectionIsRestored() throws Exception {
+    CHAOS.cutConnection();
+    OrderReceipt duringTheCut = orderService.place("sku-1");
+    Assert.assertEquals(duringTheCut.status(), OrderStatus.QUEUED, "order placed during the cut");
 
-    assertThat(app.placeOrder("sku-1").isSuccess()).isTrue();
+    CHAOS.heal();
 
-    chaos.cutConnection(0);
-
-    assertThat(app.placeOrder("sku-1").isFallback()).as("degrades while the connection is cut").isTrue();
-
-    chaos.healed();
-
-    Awaitility.await().atMost(Duration.ofSeconds(10)).pollInterval(Duration.ofMillis(200))
-        .untilAsserted(() -> assertThat(app.placeOrder("sku-1").isSuccess()).isTrue());
+    await("orders are confirmed again").atMost(Duration.ofSeconds(10)).pollInterval(Duration.ofSeconds(1))
+        .untilAsserted(() -> Assert.assertEquals(orderService.place("sku-1").status(), OrderStatus.CONFIRMED,
+            "order placed after the connection is back"));
 }
 ```
 
+- The first assertion proves the fault reached the app. Without it a proxy nobody connects to passes the test.
+- Recovery takes as long as the breaker's wait duration, so it is awaited on the real state; a failed wait prints the last
+  status it saw. A `Thread.sleep` would guess.
+
 ## Assert the resilience PATTERN — circuit breaker via resilience4j (idea #4)
 
-Hold a fault across several calls and assert the **circuit-breaker state machine**, not the fault. The breaker is
-the unit under test; Toxiproxy just supplies the sustained failure that should trip it.
+Hold a fault across several calls and assert the **circuit-breaker state machine**, not the fault. The test builds the
+`CircuitBreaker` and hands it to the app's constructor. The calls that drive it past its threshold live in a flow, so no test
+holds a loop:
+
+```java
+public final class OrderFlow {
+    private final OrderService orderService;
+
+    public OrderFlow(OrderService orderService) {
+        this.orderService = orderService;
+    }
+
+    public void placeMany(String sku, int count) {
+        for (int placed = 0; placed < count; placed++) {
+            orderService.place(sku);
+        }
+    }
+}
+```
 
 ```java
 package db;
 
+import static org.awaitility.Awaitility.await;
+
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
-import support.chaos.BaseChaosTest;
+import org.testng.Assert;
+import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
+import org.testng.asserts.SoftAssert;
+import support.chaos.BaseChaosTest;
 
 import java.time.Duration;
 
-import static org.assertj.core.api.Assertions.assertThat;
+public class CircuitBreakerTest extends BaseChaosTest {
+    private CircuitBreaker breaker;
+    private OrderService orderService;
+    private OrderFlow orderFlow;
 
-public class CircuitBreakerChaosTest extends BaseChaosTest {
+    @BeforeMethod(alwaysRun = true)
+    public void startApplication() {
+        breaker = CircuitBreaker.of("orders-db", OrderService.breakerConfig());
+        orderService = new OrderService(proxiedJdbcUrl(), breaker);
+        orderFlow = new OrderFlow(orderService);
+    }
 
-    @Test
-    public void shouldOpenTheBreakerWhenTheDependencySustainsFailures() throws Exception {
-        OrderService app = OrderService.connectedTo(chaos.host(), chaos.port());
-        CircuitBreaker breaker = app.breaker();
+    @Test(groups = {"resilience", "critical"})
+    public void Should_StopCallingTheDatabase_When_ItKeepsFailing() throws Exception {
+        CHAOS.cutConnection();
+        orderFlow.placeMany("sku-1", 10);
 
-        assertThat(breaker.getState()).isEqualTo(CircuitBreaker.State.CLOSED);
+        OrderReceipt receipt = orderService.place("sku-1");
 
-        chaos.injectTimeout(0);
-        new OrderLoad(app, "sku-1").placeSafely(10);
+        SoftAssert softly = new SoftAssert();
+        softly.assertEquals(breaker.getState(), CircuitBreaker.State.OPEN, "breaker after ten failed orders");
+        softly.assertEquals(receipt.attempts(), 0, "database calls made for an order placed while the breaker is open");
+        softly.assertAll();
+    }
 
-        assertThat(breaker.getState()).isEqualTo(CircuitBreaker.State.OPEN);
+    @Test(groups = {"resilience", "critical"})
+    public void Should_CloseTheBreaker_When_TheDatabaseHeals() throws Exception {
+        CHAOS.cutConnection();
+        orderFlow.placeMany("sku-1", 10);
+        Assert.assertEquals(breaker.getState(), CircuitBreaker.State.OPEN, "breaker during the cut");
 
-        chaos.healed();
-        Awaitility.await().atMost(Duration.ofSeconds(15))
-            .untilAsserted(() -> {
-                app.placeOrderSafely("sku-1");
-                assertThat(breaker.getState()).isEqualTo(CircuitBreaker.State.CLOSED);
-            });
+        CHAOS.heal();
+
+        await("orders are confirmed again").atMost(Duration.ofSeconds(15)).pollInterval(Duration.ofSeconds(1))
+            .untilAsserted(() -> Assert.assertEquals(orderService.place("sku-1").status(), OrderStatus.CONFIRMED,
+                "order placed after the database is back"));
+        Assert.assertEquals(breaker.getState(), CircuitBreaker.State.CLOSED, "breaker after the first good order");
     }
 }
 ```
 
-`OrderLoad` is a test-side load driver, not application API: it calls the real `OrderService` method the given number of times and returns the outcomes, so the test body stays linear.
-
-```java
-public final class OrderLoad {
-    private final OrderService app;
-    private final String sku;
-
-    public OrderLoad(OrderService app, String sku) {
-        this.app = app;
-        this.sku = sku;
-    }
-
-    public List<OrderResult> placeSafely(int times) {
-        return IntStream.range(0, times).mapToObj(call -> app.placeOrderSafely(sku)).toList();
-    }
-
-    public List<OrderResult> placeWithRetry(int times) {
-        return IntStream.range(0, times).mapToObj(call -> app.placeOrderWithRetry(sku)).toList();
-    }
-}
-```
-
-## Retry count — assert exactly the contracted attempts
-
-A `reset_peer` on the connection makes attempts fail; assert the app makes **exactly** the contracted number of
-tries (via the resilience4j `Retry` metrics, or by counting calls that reach the upstream), then succeeds/falls
-back — not infinite, not one.
-
-```java
-@Test
-public void shouldRetryExactlyThreeTimesThenFallBackOnConnectionResets() throws Exception {
-    OrderService app = OrderService.connectedTo(chaos.host(), chaos.port());
-    chaos.cutConnection(0);
-
-    OrderResult result = app.placeOrderWithRetry("sku-1");
-
-    assertThat(result.isFallback()).isTrue();
-    assertThat(app.retryMetrics().getNumberOfFailedCallsWithRetryAttempt()).isEqualTo(1);
-    assertThat(app.lastAttemptCount()).as("maxAttempts honored").isEqualTo(3);
-}
-```
+> The contract is the **state transition** (CLOSED → OPEN → HALF_OPEN → CLOSED) and the **short-circuit**: in OPEN the
+> call never reaches the proxy. By default a breaker leaves OPEN only when a call arrives after the wait duration, so the poll
+> places orders; reading the state alone would wait for ever. HALF_OPEN closes after
+> `permittedNumberOfCallsInHalfOpenState` calls (10 by default); this app sets 1.
 
 ## The boundary — functional fault-injection vs production chaos engineering
 
-This skill is **functional fault-injection inside a test**: a deterministic toxic on a dependency connection,
-asserted against the app's resilience code, in CI. It is **not production chaos engineering** — Gremlin / Litmus /
-Chaos Mesh injecting faults into a *live* cluster (pod kills, node drain, real network partitions) with steady-state
-hypotheses and blast-radius control. Those run against running infrastructure; this runs in your test suite. If the
-request is "run a GameDay on prod" or "kill pods in the cluster", that is out of scope — flag it and point at the
-chaos-engineering platforms.
+A deterministic toxic on a dependency connection, asserted against the app's resilience code, in CI. Faults in a **live** cluster
+(pod kills, node drain, a GameDay on prod) are chaos engineering, out of scope: flag it and point at Gremlin, Litmus or Chaos Mesh.
 
 ## Anti-patterns
 
@@ -242,9 +247,9 @@ chaos-engineering platforms.
   nothing about resilience. *Fix:* assert the app's **degraded behaviour** — retry count, breaker state, honored
   timeout, fallback content.
 - **Pointing the app at the real dependency instead of the proxy.** No proxy in the path → the toxic reaches
-  nothing. *Fix:* rewire the app's connection string / base URL / bootstrap server to `chaos.host():chaos.port()`.
+  nothing. *Fix:* rewire the app's connection string / base URL / bootstrap server to `CHAOS.host():CHAOS.port()`, and assert the degraded state once.
 - **Injecting a toxic and never removing it.** You prove degradation but not **recovery**, and you leak the fault
-  into the next test. *Fix:* run the full lifecycle — `healed()` (remove) then assert recovery; remove in teardown.
+  into the next test. *Fix:* run the full lifecycle — `heal()` then assert recovery; `BaseChaosTest` heals in an `@AfterMethod(alwaysRun = true)`.
 - **`Thread.sleep` to wait for the breaker to open/close or the dependency to "settle".** Banned by CLAUDE.md and
   flaky. *Fix:* **Awaitility** `await().atMost(...).untilAsserted(...)` on the real state (breaker state, a
   successful call).
@@ -253,16 +258,13 @@ chaos-engineering platforms.
   open-ended wait.
 - **Faulting the wrong direction.** `DOWNSTREAM` faults dependency→app responses; `UPSTREAM` faults app→dependency
   requests. *Fix:* pick the `ToxicDirection` that matches the failure you mean to simulate.
-- **One Toxiproxy/dependency per `@Test` method.** Slow and churns ports. *Fix:* stand them up once in
-  `@BeforeClass` on a shared `Network`; reset toxics (`healed()`) between tests, not the containers.
-- **Raw `proxy.toxics().timeout(...)` in a `@Test`.** *Fix:* wrap all toxic wiring in `ChaosProxy` with intent names, and name each toxic so it can be removed.
-- **Treating this as production chaos engineering.** *Fix:* deterministic toxic in a test ≠ GameDay on a live
-  cluster — see the boundary note; route prod-chaos requests to Gremlin/Litmus/Chaos Mesh.
+- **One Toxiproxy/dependency per `@Test` method.** Slow and churns ports. *Fix:* `static final` containers on
+  one `Network`, which nothing stops by hand; reset toxics (`heal()`) between tests, not the containers.
+- **Raw `proxy.toxics().timeout(...)` in a `@Test`.** *Fix:* wrap all toxic wiring in `ChaosProxy` with intent names.
 
 ## Examples
 
 **Composing with the dependency families.** The thing you fault is stood up by Testcontainers
 (`ToxiproxyContainer` next to a `PostgreSQLContainer` / `KafkaContainer` on a shared `Network`); the dependency
 itself is exercised happy-path by `qa-java:db-testcontainers` / `qa-java:messaging-testing`. Chaos adds the proxy in
-front and asserts the resilience layer — it **composes** with those skills, it doesn't replace them. A
-data-driven fault matrix (toxic × parameter) binds cleanly via `qa-java:data-driven-testing`.
+front and asserts the resilience layer. A data-driven fault matrix (toxic × parameter) binds cleanly via `qa-java:data-driven-testing`.

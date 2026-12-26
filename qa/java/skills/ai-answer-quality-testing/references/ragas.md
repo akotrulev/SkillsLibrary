@@ -11,7 +11,7 @@ just implements the triad legs for you.
 **Faithfulness**, **ResponseRelevancy**, and LLM- *and* non-LLM **context precision/recall** metrics, plus a
 corpus→**test-set generator**. It is **Python** — there is no JVM library — so from this Java suite you drive it the
 same honest way the stack drives promptfoo/DeepEval: **as a subprocess** (`ProcessBuilder` → `python eval_rag.py`)
-whose JSON output you parse with Jackson and gate, the CLI-port shape of
+whose exit code is the gate, the CLI-port shape of
 `qa-java:passive-scan`. Pin the **evaluator LLM** to the house-default Claude (CLAUDE.md) — Ragas
 defaults to OpenAI.
 
@@ -46,12 +46,12 @@ from ragas.embeddings import LangchainEmbeddingsWrapper
 from langchain_anthropic import ChatAnthropic
 from langchain_community.embeddings import HuggingFaceEmbeddings   # or your prod embedding model
 
-EVALUATOR = LangchainLLMWrapper(ChatAnthropic(model="claude-opus-4-8", temperature=0))  # pinned id+version
+EVALUATOR = LangchainLLMWrapper(ChatAnthropic(model="claude-opus-4-8"))  # pinned id+version
 EMBEDDINGS = LangchainEmbeddingsWrapper(HuggingFaceEmbeddings(model_name="BAAI/bge-small-en-v1.5"))
 ```
 
 > Calibrate it against a human-labelled gold set before trusting verdicts — same discipline as the parent skill.
-> `temperature=0` minimizes (does not eliminate) judge variance; re-baseline on a model bump.
+> No `temperature`: current Claude models can answer `400` to it. Re-baseline on a model bump.
 
 ## The metric library, mapped to the RAG triad + the two stages
 
@@ -127,11 +127,12 @@ result = evaluate(
 )
 
 df = result.to_pandas()                                    # per-row, per-metric scores
-df.to_json("evals/.results/rag.json", orient="records")    # the artifact the Java gate parses
+df.to_json("evals/.results/rag.json", orient="records")    # per-row scores, for the report
 # gate: fail the build if any metric's mean < its threshold (set per metric, deliberately)
 THRESHOLDS = {"faithfulness": 0.85, "non_llm_context_recall": 0.8, "answer_relevancy": 0.7}
 fails = {m: df[m].mean() for m, t in THRESHOLDS.items() if df[m].mean() < t}
-raise SystemExit(1) if fails else print("RAG gate passed")
+if fails:
+    raise SystemExit(f"RAG gate failed: {fails}")
 ```
 
 ## Synthesize a draft golden set — `TestsetGenerator` (then human-review)
@@ -150,33 +151,37 @@ testset = generator.generate_with_langchain_docs(docs, testset_size=50)   # mix 
 testset.to_pandas().to_json("evals/rag/golden/draft-cases.json", orient="records")
 ```
 
-## Running the spine from Java — `ProcessBuilder` → Python → Jackson → gate
+## Running the spine from Java — `ProcessBuilder` → Python → gate
+
+`EvalCommand` is in `qa-java:ai-feature-testing`'s `references/details.md`:
 
 ```java
-// src/test/java/rag/support/Ragas.java — invoke the Ragas eval script as a subprocess, gate TestNG on exit code
-package rag.support;
+package llm.support;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import java.nio.file.*;
-import static org.assertj.core.api.Assertions.assertThat;
+import java.io.IOException;
 
 public final class Ragas {
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private Ragas() {
+    }
 
-    public static void runGate(String script, String results) throws Exception {
-        Process proc = new ProcessBuilder("evals/.venv/bin/python", script).inheritIO().start();
-        int exit = proc.waitFor();
-
-        // the script exits non-zero when any metric mean falls below its threshold — that is the gate
-        Path report = Path.of(results);
-        if (Files.exists(report)) {
-            var rows = MAPPER.readTree(report.toFile());
-            // map per-row scores -> Allure named results (qa-java:test-reports)
-        }
-        assertThat(exit).as("RAG eval gate — a triad/recall metric scored below threshold").isZero();
+    public static int run(String scriptPath) throws IOException, InterruptedException {
+        return EvalCommand.run("evals/.venv/bin/python", scriptPath);
     }
 }
 ```
+
+```java
+@Test(groups = {"llm", "regression"})
+public void Should_ScoreAboveEveryThreshold_When_TheRagSetIsEvaluated() throws IOException, InterruptedException {
+    int exitCode = Ragas.run("evals/rag/eval_rag.py");
+
+    Assert.assertEquals(exitCode, 0, "exit code of the RAG evaluation gate");
+}
+```
+
+The script exits non-zero when a metric's mean falls below its threshold, or when it crashed: that is the gate, and
+its console output says which. `evals/.results/rag.json` holds the per-row scores to map to named Allure results
+(`qa-java:test-reports`).
 
 ## Anti-patterns (Ragas-specific — the RAG + parent anti-patterns still apply)
 

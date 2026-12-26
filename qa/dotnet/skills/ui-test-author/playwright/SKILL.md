@@ -40,7 +40,8 @@ Nullable reference types on; Central Package Management, so no `Version=` in a `
 UiTests/
 ├── UiTests.csproj        ui.runsettings          (Directory.Packages.props at the solution root)
 ├── AuthSetup.cs          root namespace Example.UiTests — signed-in state, once per run
-├── Support/BaseTest.cs   the one lifecycle
+├── Support/              BaseTest.cs, the one lifecycle; TeardownRegistry.cs
+├── Clients/              BaseApiClient.cs, OrdersClient.cs and the records they send and read
 ├── Pages/                LoginPage.cs, HomePage.cs, OrdersPage.cs; region components beside their page
 ├── Components/Controls/  DatePicker.cs, Dropdown.cs, Combobox.cs, DataGrid.cs, GridRow.cs
 └── Tests/                LoginTests.cs, OrdersTests.cs — one test class per feature
@@ -77,16 +78,18 @@ namespace itself, because NUnit runs a `[SetUpFixture]` only for the namespace i
 | [`assets/BaseTest.cs`](assets/BaseTest.cs) | `BASE_URL`, `ContextOptions()` amending the base, tracing, failure evidence to NUnit and Allure |
 | [`assets/AuthSetup.cs`](assets/AuthSetup.cs) | The root-namespace `[SetUpFixture]` that saves the signed-in state |
 | [`assets/LoginPage.cs`](assets/LoginPage.cs), [`assets/HomePage.cs`](assets/HomePage.cs) | Intent methods, a `SignInForm` component, the error scoped with `parent.Locator(child)`; the landing page |
-| [`assets/LoginTests.cs`](assets/LoginTests.cs) | `Should_X_When_Y` tests, categories, pages built per test |
+| [`assets/LoginTests.cs`](assets/LoginTests.cs) | `Should_X_When_Y` tests, the tier on the test and the area on the class, pages built per test |
 | `assets/Components/Controls/`: [`DatePicker`](assets/Components/Controls/DatePicker.cs), [`Dropdown`](assets/Components/Controls/Dropdown.cs), [`Combobox`](assets/Components/Controls/Combobox.cs), [`DataGrid`](assets/Components/Controls/DataGrid.cs), [`GridRow`](assets/Components/Controls/GridRow.cs) | Control components built from their root, with intent methods |
-| [`assets/OrdersPage.cs`](assets/OrdersPage.cs), [`assets/OrdersTests.cs`](assets/OrdersTests.cs) | A page composing a date filter, a status dropdown and a grid; tests that seed an order through `Page.APIRequest` in `[SetUp]`, delete it in `[TearDown]` and pick its row by content |
-| [`assets/PageHtmlClient.cs`](assets/PageHtmlClient.cs), [`assets/RenderingTests.cs`](assets/RenderingTests.cs) | The raw-HTML client built from `Page.APIRequest`; tests that assert a server-rendered route's content and `Cache-Control` on its raw HTML ([`references/server-rendered-pages.md`](references/server-rendered-pages.md)) |
+| [`assets/OrdersPage.cs`](assets/OrdersPage.cs), [`assets/OrdersTests.cs`](assets/OrdersTests.cs) | A page composing a date filter, a status dropdown and a grid; tests that seed an order through `OrdersClient` in `[SetUp]`, delete it in `[TearDown]` and pick its row by content |
+| [`assets/TeardownRegistry.cs`](assets/TeardownRegistry.cs) | The records a test created, deleted in its `[TearDown]`; empty when the seed itself failed |
+| [`assets/BaseApiClient.cs`](assets/BaseApiClient.cs), [`assets/OrdersClient.cs`](assets/OrdersClient.cs), [`assets/NewOrder.cs`](assets/NewOrder.cs) | The seeding clients built from `Page.APIRequest`: exact status asserted, strict deserializing |
+| [`assets/PageHtmlClient.cs`](assets/PageHtmlClient.cs), [`assets/PageHtml.cs`](assets/PageHtml.cs), [`assets/RenderingTests.cs`](assets/RenderingTests.cs) | The raw-HTML client built from `Page.APIRequest`; tests that assert a server-rendered route's content and `Cache-Control` on its raw HTML ([`references/server-rendered-pages.md`](references/server-rendered-pages.md)) |
 
 Start from the assets: copy them, rename the root namespace, and keep their shape.
 
 ## Rules
 
-The standards this skill's output must meet are the qa-dotnet rule files, not a list here: `automation.md`, `page-objects.md`, `web-ui.md` and `test-data.md` for seeded and reference data. Read the project's copy in `.claude/rules/qa-dotnet/`, or the plugin's in `qa/dotnet/skills/rules/` when the project has not installed them (`/qa-dotnet:rules` does). Where they and this skill's recipes disagree, the rule files win.
+The standards this skill's output must meet are the qa-dotnet rule files, not a list here: `automation.md`, `page-objects.md`, `web-ui.md` and `test-data.md` for seeded and reference data. Read the project's copy in `.claude/rules/qa-dotnet/`, or the plugin's in `qa/dotnet/skills/rules/` when the project has not installed them (`/qa-dotnet:rules` does). Where they and this skill's recipes disagree, the rule files win. A finished example of each shape is in [`test-shapes`](../../test-shapes/SKILL.md): read it before the first test.
 
 ## Mechanics the rules rely on
 
@@ -96,7 +99,31 @@ The standards this skill's output must meet are the qa-dotnet rule files, not a 
 - The `Visible` property (1.63) instead of `:visible`; `FrameLocator` / `ContentFrame` for iframes; `AddLocatorHandlerAsync` for overlays that may appear; `Expect(locator, "message")` (1.60) where the record or user matters. `ILocator` has no `.Text`; that is Selenium's `IWebElement`.
 - A slow state raises the matcher's timeout (`ToBeVisibleAsync(new() { Timeout = 15_000 })`) or sets `ExpectTimeout` once in the runsettings.
 - Categories tag the area and the one tier (`[Category("login")]`, then `smoke`, `critical` or `regression` per `qa/manual/suite-tiers`), `[AllureFeature]` on the class; a journey is one test shaped by `references/journey-tests.md`.
-- An API call inside a UI test asserts the exact status with the body as the message: `Assert.That(created.Status, Is.EqualTo(201), await created.TextAsync())`, never `res.Ok` or `ToBeOKAsync()`.
+- An API call inside a UI test goes through a client that asserts the exact `HttpStatusCode` with the body as the message (`assets/BaseApiClient.cs`), never `res.Ok` or `ToBeOKAsync()`.
+
+## A link that opens a new tab
+
+The page method that clicks also waits for the tab, and returns the page object of the new one. The click runs inside the wait, so the
+tab cannot open before anyone listens:
+
+```csharp
+public async Task<InvoicePage> OpenInvoiceAsync()
+{
+    IPage invoiceTab = await _page.RunAndWaitForPopupAsync(() => _invoiceLink.ClickAsync());
+    return new InvoicePage(invoiceTab);
+}
+```
+
+```csharp
+InvoicePage invoicePage = await _orderPage.OpenInvoiceAsync();
+
+await Expect(invoicePage.Number, "number of the invoice").ToHaveTextAsync("INV-2026-0042");
+```
+
+- The test never holds an `IPage` of its own and never reads `Context.Pages[1]`.
+- Both tabs stay usable: Playwright acts on a page without switching to it. The new tab is in the same context, so it is signed in and
+  sees `Context.RouteAsync` mocks; a `Page.RouteAsync` mock belongs to the first tab only.
+- On a failure the trace holds both tabs. `BaseTest`'s screenshot and video show the first one only.
 
 ## Generation steps
 
@@ -114,7 +141,7 @@ The standards this skill's output must meet are the qa-dotnet rule files, not a 
    or shared region is a region component. Add a `missing-testids.md` row for every fallback.
 5. Write `Tests/<Feature>Tests.cs` from `assets/LoginTests.cs` (`assets/OrdersTests.cs` when it needs data):
    derives from `BaseTest`; pages built, records seeded and the screen reached in a `[SetUp]`; one linear
-   `[Test]` per scenario with a `Should_X_When_Y` name and categories.
+   `[Test]` per scenario with a `Should_X_When_Y` name and its tier; the area category sits on the class.
 6. For signed-in fixtures, keep `AuthSetup` in the root namespace and amend `ContextOptions()` with
    `StorageStatePath`; for devices, amend it from `Playwright.Devices[...]`.
 7. Run the hallucination gate (generation checks §2) and report every `MISSING` test id. Build, install the browser with `pwsh bin/Debug/net10.0/playwright.ps1 install chromium`, and run

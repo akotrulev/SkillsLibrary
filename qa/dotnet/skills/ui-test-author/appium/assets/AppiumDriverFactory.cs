@@ -10,8 +10,8 @@ public static class AppiumDriverFactory
 
     public static AppiumDriver Create()
     {
-        var server = new Uri(Env.AppiumUrl);
-        var platform = Env.Required("PLATFORM");
+        Uri server = new(Env.AppiumUrl);
+        string platform = Env.Required("PLATFORM");
         return platform switch
         {
             "android" => new AndroidDriver(server, AndroidOptions(), CommandTimeout),
@@ -22,7 +22,7 @@ public static class AppiumDriverFactory
 
     private static AppiumOptions AndroidOptions()
     {
-        var options = new AppiumOptions
+        AppiumOptions options = new()
         {
             AutomationName = "UiAutomator2",
             PlatformName = "Android",
@@ -36,7 +36,7 @@ public static class AppiumDriverFactory
 
     private static AppiumOptions IosOptions()
     {
-        var options = new AppiumOptions
+        AppiumOptions options = new()
         {
             AutomationName = "XCUITest",
             PlatformName = "iOS",

@@ -83,7 +83,7 @@ Run the second command on a Mac, the third on Windows. **Never an unpinned `appi
     └── DesktopTests.csproj
 ```
 
-The window objects live in `Windows/`: every skill and the agent's backlog check glob `DesktopTests/Windows/`. Create it as `dotnet new nunit -o DesktopTests -f net10.0` (`net10.0-windows` for FlaUI), add it to the sln, reference `TestCore`, copy `Directory.Packages.props` from `ui-test-author/appium/assets/` and add the lane's packages versionless. `Env.cs` and `mobile.runsettings` (renamed `desktop.runsettings`) copy over unchanged. For the FlaUI lane delete `Appium.WebDriver`, `Selenium.*` and add `FlaUI.Core`, `FlaUI.UIA3`.
+The window objects live in `Windows/`: every skill and the agent's backlog check glob `DesktopTests/Windows/`. Create it as `dotnet new classlib -o DesktopTests -f net10.0` (`<TargetFramework>net10.0-windows</TargetFramework>` for FlaUI), delete its `Class1.cs`, add it to the sln, reference `TestCore`, copy `Directory.Packages.props` from `ui-test-author/appium/assets/`, add the analyzer set as in `mobile-project-setup`, and add the lane's packages versionless. `dotnet new nunit` is not used: its inline versions fail restore under central versions (`NU1008`). `Env.cs` and `mobile.runsettings` (renamed `desktop.runsettings`) copy over unchanged. For the FlaUI lane delete `Appium.WebDriver`, `Selenium.*` and add `FlaUI.Core`, `FlaUI.UIA3`.
 
 ## Options and configuration
 
@@ -104,8 +104,8 @@ public static class AppiumDriverFactory
 
     public static AppiumDriver Create()
     {
-        var server = new Uri(Env.AppiumUrl);
-        var platform = Env.Required("PLATFORM");
+        Uri server = new(Env.AppiumUrl);
+        string platform = Env.Required("PLATFORM");
         return platform switch
         {
             "macos" => new MacDriver(server, MacOptions(), CommandTimeout),
@@ -116,15 +116,14 @@ public static class AppiumDriverFactory
 
     private static AppiumOptions MacOptions()
     {
-        var options = new AppiumOptions { PlatformName = "mac", AutomationName = "mac2" };
+        AppiumOptions options = new() { PlatformName = "mac", AutomationName = "mac2" };
         options.AddAdditionalAppiumOption("bundleId", Env.Required("APP_ID"));
         return options;
     }
 
     private static AppiumOptions WindowsOptions()
     {
-        var options = new AppiumOptions { PlatformName = "Windows", AutomationName = "Wincore" };
-        options.App = Env.Required("APP_ID");
+        AppiumOptions options = new() { PlatformName = "Windows", AutomationName = "Wincore", App = Env.Required("APP_ID") };
         options.AddAdditionalAppiumOption("ms:waitForAppLaunch", 30);
         return options;
     }
@@ -145,18 +144,18 @@ public static class AppLauncher
 {
     public static Application Start(UIA3Automation automation)
     {
-        var app = Application.Launch(Env.Required("APP_ID"), Environment.GetEnvironmentVariable("APP_ARGUMENTS"));
+        Application app = Application.Launch(Env.Required("APP_ID"), Environment.GetEnvironmentVariable("APP_ARGUMENTS") ?? string.Empty);
         app.WaitWhileMainHandleIsMissing();
         return app;
     }
 }
 ```
 
-`BaseDesktopTest` owns one `UIA3Automation` and one `Application` per fixture (`[OneTimeSetUp]`) and disposes both in `[OneTimeTearDown]`: disposing the `Application` closes the app. Evidence is `Capture.Screen()` / `window.Capture()` saved from `[TearDown]`, and the element tree is not a page source, so a failure dumps the failing container's descendants' `AutomationId`, `Name` and `ControlType`. `maxInstances` does not exist: the runsettings worker count of 1 is the rule. FlaUI needs the same interactive session as Appium on Windows. API names above follow the FlaUI wiki and were not compiled here.
+`BaseDesktopTest` owns one `UIA3Automation` and one `Application` per fixture (`[OneTimeSetUp]`) and disposes both in `[OneTimeTearDown]`: disposing the `Application` closes the app. Evidence is `Capture.Screen()` / `window.Capture()` saved from `[TearDown]`, and the element tree is not a page source, so a failure dumps the failing container's descendants' `AutomationId`, `Name` and `ControlType`. `maxInstances` does not exist: the runsettings worker count of 1 is the rule. FlaUI needs the same interactive session as Appium on Windows. The API names compile against FlaUI 5.0.0; they were not run on Windows here.
 
 ## Embedded WebView2 content
 
-A WinUI, WPF or WinForms app hosting WebView2 exposes the page DOM outside the UIA tree. Launch the app with the environment variables the shared skill names (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=<port>`, a unique `WEBVIEW2_USER_DATA_FOLDER` per worker), then connect: `var browser = await playwright.Chromium.ConnectOverCDPAsync($"http://127.0.0.1:{port}"); var page = browser.Contexts[0].Pages[0];`. Locate by the page's `data-testid`. Reference `Microsoft.Playwright` 1.63.0 only when a suite covers WebView2; the Playwright browser download is not needed for CDP.
+A WinUI, WPF or WinForms app hosting WebView2 exposes the page DOM outside the UIA tree. Launch the app with the environment variables the shared skill names (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=<port>`, a unique `WEBVIEW2_USER_DATA_FOLDER` per worker), then connect: `IBrowser browser = await playwright.Chromium.ConnectOverCDPAsync($"http://127.0.0.1:{port}"); IPage page = browser.Contexts[0].Pages[0];`. Locate by the page's `data-testid`. Reference `Microsoft.Playwright` 1.63.0 only when a suite covers WebView2; the Playwright browser download is not needed for CDP.
 
 ## First smoke
 

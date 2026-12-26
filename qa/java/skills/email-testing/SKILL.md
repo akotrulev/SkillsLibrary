@@ -29,7 +29,7 @@ shared by every tool in the family.
 | What it asserts on | The **send request** the SUT builds + that SendGrid accepts it | A **received** message in a real provider inbox | A **received** message in a hosted SaaS inbox | A **received** message in a self-hosted sink |
 | Produces a received message? | **No — nothing is delivered** | Yes (real MX → inbox) | Yes (real provider → Mailosaur) | Yes (SUT's SMTP → sink) |
 | Wait primitive | **None** — single request/response | Poll IMAP search with a deadline | SDK `messages().get(...)` blocks | Poll HTTP search with a deadline |
-| Per-test isolation | None needed (no inbox) | `+tag` alias + received-date bound | Unique `{uuid}@{serverId}.mailosaur.net` | `DELETE /api/v1/messages` |
+| Per-test isolation | None needed (no inbox) | `+tag` alias + received-date bound | Unique `{uuid}@{serverId}.mailosaur.net` | Unique recipient, no wipe |
 | Secrets | `SENDGRID_API_KEY` (live check only) | Mailbox + App Password | API key + server ID | None |
 | Offline CI | ✅ for the **payload** check; ❌ for the validate round-trip | ❌ | ❌ | ✅ |
 | Catches | Template-ID typos, bad dynamic-data shape, malformed personalizations | Real deliverability, body/links/OTP, attachments | Same as gmail-imap, plus SMS | Same, fully offline |

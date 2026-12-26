@@ -53,7 +53,8 @@ body never knows which one fed it.
 ## Stack
 
 - .NET 10 (8/9 supported — match the TFM), NUnit 4.x — `[TestCaseSource]` / `[TestCase]` / `[Values]`; nullable reference types on
-- `CsvHelper` — CSV → typed records (`GetRecords<T>()`, `ClassMap` for header mapping); RFC-4180 quoting
+- `CsvHelper` 33.x — CSV → typed records (`GetRecords<T>()`, `ClassMap` for header mapping); RFC-4180 quoting. 34 is a rewrite
+  without `ClassMap`: move to it as a change of its own
 - `System.Text.Json` — JSON → typed list (`JsonSerializer.Deserialize`, source-gen optional)
 - `ClosedXML` — Excel `.xlsx` reading (`XLWorkbook`), no Office install, no COM (the modern POI-equivalent)
 - Test data files copied to output (`CopyToOutputDirectory`) so the source method can read them at run time
@@ -101,7 +102,7 @@ public class TaxCalculatorTests
     [TestCase("DE", 10_000L, 1_900L)]
     [TestCase("US-OR", 5_000L, 0L)]
     [TestCase("GB", 2_000L, 400L)]
-    public void Should_ReturnTheRegionsTax_When_AnAmountIsTaxed(string region, long amountCents, long expectedTaxCents)
+    public void Should_ChargeTheRegionsTax_When_AnAmountIsTaxed(string region, long amountCents, long expectedTaxCents)
     {
         Assert.That(_calc.TaxFor(region, amountCents), Is.EqualTo(expectedTaxCents));
     }
@@ -113,7 +114,7 @@ public class TaxCalculatorTests
     }
 
     [TestCaseSource(nameof(InlineCases))]
-    public void Should_ReturnTheRowsTax_When_TheRowComesFromASource(TaxCase tc)
+    public void Should_ChargeTheRowsTax_When_ItsAmountIsTaxed(TaxCase tc)
         => Assert.That(_calc.TaxFor(tc.Region, tc.AmountCents), Is.EqualTo(tc.ExpectedTaxCents));
 }
 ```
@@ -138,18 +139,21 @@ US-OR,5000,0
 GB,2000,400
 ```
 
-A `ClassMap` maps the snake_case headers to the record (or name headers to match and skip the map):
+A `ClassMap` maps the snake_case headers to the record (or name headers to match and skip the map). A positional record has no empty
+constructor, so its map names constructor **parameters**; `Map(m => m.Region)` compiles and then throws `Constructor 'TaxCase()' was not found`:
 
 ```csharp
 using CsvHelper.Configuration;
+
+namespace Acme.Tests.Data;
 
 public sealed class TaxCaseMap : ClassMap<TaxCase>
 {
     public TaxCaseMap()
     {
-        Map(m => m.Region).Name("region");
-        Map(m => m.AmountCents).Name("amount_cents");
-        Map(m => m.ExpectedTaxCents).Name("expected_tax");
+        Parameter(nameof(TaxCase.Region)).Name("region");
+        Parameter(nameof(TaxCase.AmountCents)).Name("amount_cents");
+        Parameter(nameof(TaxCase.ExpectedTaxCents)).Name("expected_tax");
     }
 }
 ```
@@ -162,10 +166,10 @@ public static class TaxCaseSources
 
     public static IEnumerable<TestCaseData> CsvTaxCases()
     {
-        using var reader = new StreamReader(Path.Combine(DataDir, "tax-cases.csv"));
-        using var csv = new CsvReader(reader, CultureInfo.InvariantCulture);
+        using StreamReader reader = new(Path.Combine(DataDir, "tax-cases.csv"));
+        using CsvReader csv = new(reader, CultureInfo.InvariantCulture);
         csv.Context.RegisterClassMap<TaxCaseMap>();
-        foreach (var tc in csv.GetRecords<TaxCase>())
+        foreach (TaxCase tc in csv.GetRecords<TaxCase>())
         {
             yield return new TestCaseData(tc).SetName($"CSV: {tc}");
         }
@@ -175,7 +179,7 @@ public static class TaxCaseSources
 
 ```csharp
 [TestCaseSource(typeof(TaxCaseSources), nameof(TaxCaseSources.CsvTaxCases))]
-public void Should_ReturnTheRowsTax_When_TheRowComesFromCsv(TaxCase tc)
+public void Should_ChargeTheRowsTax_When_ItsAmountIsTaxed(TaxCase tc)
     => Assert.That(_calc.TaxFor(tc.Region, tc.AmountCents), Is.EqualTo(tc.ExpectedTaxCents));
 ```
 
@@ -202,9 +206,9 @@ whole file to a `List<Row>`.
 ```csharp
 public static IEnumerable<TestCaseData> JsonCheckoutCases()
 {
-    var json = File.ReadAllText(Path.Combine(DataDir, "checkout-cases.json"));
-    var opts = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
-    foreach (var c in JsonSerializer.Deserialize<List<CheckoutCase>>(json, opts)!)
+    string json = File.ReadAllText(Path.Combine(DataDir, "checkout-cases.json"));
+    JsonSerializerOptions options = new() { PropertyNameCaseInsensitive = true };
+    foreach (CheckoutCase c in JsonSerializer.Deserialize<List<CheckoutCase>>(json, options)!)
     {
         yield return new TestCaseData(c).SetName($"JSON: {c.Name}");
     }
@@ -223,11 +227,11 @@ COM), skip the header row, bind cells to the record with a **typed cell accessor
 ```csharp
 public static IEnumerable<TestCaseData> ExcelPricingCases()
 {
-    using var workbook = new XLWorkbook(Path.Combine(DataDir, "pricing-cases.xlsx"));
-    var sheet = workbook.Worksheet(1);
-    foreach (var row in sheet.RowsUsed().Skip(1))
+    using XLWorkbook workbook = new(Path.Combine(DataDir, "pricing-cases.xlsx"));
+    IXLWorksheet sheet = workbook.Worksheet(1);
+    foreach (IXLRow row in sheet.RowsUsed().Skip(1))
     {
-        var tc = new TaxCase(
+        TaxCase tc = new(
             Region: row.Cell(1).GetString(),
             AmountCents: (long)row.Cell(2).GetDouble(),
             ExpectedTaxCents: (long)row.Cell(3).GetDouble());
@@ -277,7 +281,7 @@ public class TaxCalculatorTests
 
 ## Examples
 
-**End-to-end: same test body, three sources, one typed row, named failures.**
+**End-to-end: one test body, two sources, one typed row, named failures.** A second source is a second attribute, not a second test:
 
 ```csharp
 public class TaxCalculatorTests
@@ -285,11 +289,8 @@ public class TaxCalculatorTests
     private readonly TaxCalculator _calc = new();
 
     [TestCaseSource(typeof(TaxCaseSources), nameof(TaxCaseSources.CsvTaxCases))]
-    public void Should_ReturnTheRowsTax_When_SourcedFromCsv(TaxCase tc)
-        => Assert.That(_calc.TaxFor(tc.Region, tc.AmountCents), Is.EqualTo(tc.ExpectedTaxCents));
-
     [TestCaseSource(typeof(TaxCaseSources), nameof(TaxCaseSources.ExcelPricingCases))]
-    public void Should_ReturnTheRowsTax_When_SourcedFromExcel(TaxCase tc)
+    public void Should_ChargeTheRowsTax_When_ItsAmountIsTaxed(TaxCase tc)
         => Assert.That(_calc.TaxFor(tc.Region, tc.AmountCents), Is.EqualTo(tc.ExpectedTaxCents));
 }
 ```
@@ -304,7 +305,7 @@ straight at `CSV: DE @ 10000¢ → 1900¢`, not "(1)".
 [TestCaseSource(typeof(OrderCaseSources), nameof(OrderCaseSources.CsvOrderCases))]
 public void Should_ApplyTheRowsDiscount_When_TheOrderIsPriced(OrderCase row)
 {
-    var order = Orders.Standard()
+    Order order = Orders.Standard()
         .WithRegion(row.Region)
         .WithSubtotalCents(row.SubtotalCents)
         .Build();

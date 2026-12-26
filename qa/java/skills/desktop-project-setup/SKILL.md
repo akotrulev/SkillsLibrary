@@ -19,8 +19,8 @@ Verified 2026-11-15; the Java pins are those of `mobile-project-setup` and `tool
 | Language | Java toolchain | **21** | 17 minimum on a down-level repo |
 | Appium client | `io.appium:java-client` | **11.0.0** | Needs Appium 3. `Mac2Driver` and `Mac2Options` in `io.appium.java_client.mac`; `WindowsDriver` and `WindowsOptions` in `io.appium.java_client.windows` |
 | Selenium | `org.seleniumhq.selenium:selenium-support` | **4.51.0** | Declared explicitly: java-client 11 no longer pulls it in |
-| Test runner | `org.testng:testng` | **7.12.0** | |
-| Assertions | `org.assertj:assertj-core` | **3.27.7** | |
+| Test runner | `org.testng:testng` | **7.12.0** | The assertion library too: `Assert`, and `SoftAssert` with `assertAll()`. Stay on it: 7.13.0 deprecates `Assert` |
+| Style check | Checkstyle | **14.5.0** | The config and the Gradle block are [`lint.md`](../api-project-setup/references/lint.md) of `api-project-setup` |
 | Reporting | `io.qameta.allure:allure-testng` | **3.0.0** | Gradle plugin `io.qameta.allure` 4.3.0 |
 | Appium server | `appium` (npm) | **3.8.0** | Latest is 3.9.1; not moved here. Node 24 (22 maintenance) |
 | macOS driver | `appium-mac2-driver` | **4.6.1** | Peer `appium ^3.0.0-rc.2`: includes 3.8.0. 5.x needs Appium 4 |
@@ -73,7 +73,8 @@ appium
 ├── testng.xml                       # assets/testng.xml, renamed: parallel="classes", thread-count="1"
 ├── .gitignore
 ├── .env.example
-├── README.md
+├── config/checkstyle/checkstyle.xml # api-project-setup/references/lint.md
+├── README.md                        # assets/README.md: run, tiers, settings, report
 └── src/test/java/com/example/desktoptests/
     ├── support/
     │   ├── Env.java                 # assets/Env.java: the one required-variable reader
@@ -88,6 +89,8 @@ appium
 ```
 
 Copy `build.gradle.kts`, `settings.gradle.kts`, `Env.java` and `testng.xml` from the mobile assets, rename the package root `com.example.mobiletests` to `com.example.desktoptests` (or the project's group) and the `<package name>` entry in `testng.xml` to match. The window classes are written with `desktop-window-objects`. A repo that keeps window objects under `src/main/java` keeps them there. Add the `gradle wrapper` output.
+
+Add the style check: the config of [`lint.md`](../api-project-setup/references/lint.md) to `config/checkstyle/checkstyle.xml`, and its `checkstyle` lines to the build. The asset's `tasks.test` already picks the tier: `-Ptier` takes `smoke`, `critical` (with `smoke`) or `regression` (everything, the default), and another name fails the build.
 
 ## Options and configuration
 
@@ -157,7 +160,7 @@ public final class DesktopDriverFactory {
 
 - **`WindowsOptions` hard-sets `automationName` to `Windows`**, the legacy driver this library never uses. The factory overrides it to `Wincore` (`NovaWindows` for the fallback); `BaseOptions` with `setPlatformName("Windows")` works too. Check the session's returned capabilities in the smoke run.
 - `setBundleId` is mandatory on Mac2: the default app is Finder. Capability keys carry the `appium:` prefix except `platformName`; `amend` takes the prefixed name.
-- **Not compiled here:** the `Mac2Options` setter names (`setBundleId`, `setArguments`) and `WindowsOptions.setApp` come from the java-client package layout, not from a build. A compile error is the signal to read the class in the IDE and fix the setter, not to fall back to string keys everywhere.
+- The factory was compiled against java-client 11.0.0 and its two sessions requested from a stub server on 2026-12-26: `Mac2` with the bundle id, `Wincore` with the app. Neither ran on a real desktop.
 - A session starts a fresh app by default. Keep state only deliberately: `appium:noReset` `true` (Mac2) or `appium:shouldCloseApp` `false` (WinCore), via `amend`.
 - **`thread-count="1"` and `parallel="classes"`.** Mac2 runs one session at a time and a new session ends the old one; Windows focus is exclusive. Parallelism is more machines, never more threads.
 - `BaseDesktopTest` creates the driver in `@BeforeClass` and quits it in `@AfterClass` (instance fields, no `ThreadLocal`, no static mutable state). Evidence on failure (screenshot and page source into `build/appium-artifacts/<test>/`) comes from one `@AfterMethod` that takes `driver.getScreenshotAs` and `driver.getPageSource()`; model it on `BaseMobileTest` and drop the device-log and recording parts.
@@ -197,7 +200,7 @@ import org.testng.annotations.Test;
 
 public class SmokeTest extends BaseDesktopTest {
 
-    @Test(groups = "smoke")
+    @Test(groups = {"library", "smoke"})
     public void Should_ShowLibraryWindow_When_AppLaunches() {
         new LibraryWindow(driver).verifyWindowLoaded();
     }
@@ -212,7 +215,7 @@ PLATFORM=windows APP_ID='C:\Apps\Library\Library.exe' ./gradlew test --tests '*S
 ./gradlew allureReport
 ```
 
-The exit gate: it compiles, the driver is listed at its pinned version, `appium driver doctor mac2` is clean (macOS), and the smoke is green on one host.
+The exit gate: it compiles, Checkstyle reports nothing, the driver is listed at its pinned version, `appium driver doctor mac2` is clean (macOS), and the smoke is green on one host.
 
 ## CI
 
@@ -224,6 +227,7 @@ Desktop E2E runs on **owned hardware**: a self-hosted Windows agent in an intera
 - [ ] `build.gradle.kts` pins `java-client` 11.0.0, TestNG 7.12.0; `appium` 3.8.0 installed
 - [ ] `appium driver list --installed` shows `mac2@4.6.1` or `wincore@3.3.2`; no unpinned install
 - [ ] `DesktopDriverFactory` reads `PLATFORM` and `APP_ID` from the environment; `WindowsOptions` automation name overridden; `thread-count="1"`
+- [ ] The Checkstyle config and lines in place, no AssertJ; `README.md` in the root with the project's own values
 - [ ] `.env.example` committed, `.env` ignored
 - [ ] `SmokeTest` launches the app and verifies the landing window
-- [ ] `./gradlew compileTestJava` clean; the smoke green on the host
+- [ ] `./gradlew compileTestJava checkstyleTest` clean; the smoke green on the host

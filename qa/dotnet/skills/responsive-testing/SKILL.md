@@ -99,7 +99,7 @@ public class NavBoundaryTests(int width, NavVariant shown, NavVariant hidden) : 
 
     public override BrowserNewContextOptions ContextOptions()
     {
-        var options = base.ContextOptions();
+        BrowserNewContextOptions options = base.ContextOptions();
         options.ViewportSize = Breakpoints.Viewport(width);
         return options;
     }
@@ -140,7 +140,7 @@ public class ProductGridBoundaryTests(int width, int columns) : BaseTest
 
     public override BrowserNewContextOptions ContextOptions()
     {
-        var options = base.ContextOptions();
+        BrowserNewContextOptions options = base.ContextOptions();
         options.ViewportSize = Breakpoints.Viewport(width);
         return options;
     }
@@ -157,7 +157,8 @@ public class ProductGridBoundaryTests(int width, int columns) : BaseTest
     {
         await _productsPage.OpenAsync();
 
-        Assert.That(await _layout.ColumnCountAsync(_productsPage.Cards), Is.EqualTo(columns), $"columns at {width}px");
+        int shownColumns = await _layout.ColumnCountAsync(_productsPage.Cards);
+        Assert.That(shownColumns, Is.EqualTo(columns), $"columns at {width}px");
     }
 
     [Test]
@@ -165,7 +166,8 @@ public class ProductGridBoundaryTests(int width, int columns) : BaseTest
     {
         await _productsPage.OpenAsync();
 
-        Assert.That(await _layout.HorizontalOverflowAsync(), Is.Zero, $"horizontal overflow at {width}px");
+        int overflow = await _layout.HorizontalOverflowAsync();
+        Assert.That(overflow, Is.Zero, $"horizontal overflow at {width}px");
     }
 
     [Test]
@@ -173,16 +175,16 @@ public class ProductGridBoundaryTests(int width, int columns) : BaseTest
     {
         await _productsPage.OpenAsync();
 
-        Assert.That(await _layout.OverlapDepthAsync(_productsPage.Filters, _productsPage.Results),
-            Is.LessThanOrEqualTo(Layout.TolerancePx), $"filters overlapping results at {width}px");
+        float overlap = await _layout.OverlapDepthAsync(_productsPage.Filters, _productsPage.Results);
+        Assert.That(overlap, Is.LessThanOrEqualTo(Layout.TolerancePx), $"filters overlapping results at {width}px");
     }
 }
 ```
 
 - `_productsPage.OpenAsync()` returns once the first card is visible, and the viewport is fixed for the whole
   test, so the measurement reads a settled layout. The message carries the row into the failure.
-- Alignment is the same shape:
-  `Assert.That(await _layout.LeftEdgeSpreadAsync(form.Title, form.Email, form.Submit), Is.LessThanOrEqualTo(Layout.TolerancePx))`.
+- Alignment is the same shape: `float spread = await _layout.LeftEdgeSpreadAsync(form.Title, form.Email, form.Submit)`, asserted
+  with the same tolerance.
 
 ## Live resize — the JS-breakpoint code path (idea #4)
 
@@ -194,7 +196,7 @@ public class NavLiveResizeTests : BaseTest
 
     public override BrowserNewContextOptions ContextOptions()
     {
-        var options = base.ContextOptions();
+        BrowserNewContextOptions options = base.ContextOptions();
         options.ViewportSize = Breakpoints.Viewport(Breakpoints.Lg);
         return options;
     }

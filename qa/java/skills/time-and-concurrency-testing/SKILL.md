@@ -13,7 +13,7 @@ Automates the case forms `qa/manual/test-case-writer` writes under **Temporal** 
 1. **The case's technique and its *Environment needs*** — from the test-case document. No document: ask which job, which instant and timezone, which invariant.
 2. **The host mode**, detected from the suite, not asked: **in-process** when tests boot the app themselves (`@SpringBootTest` on `AbstractTestNGSpringContextTests`, the host `feature-flag-testing` pins flags in); **deployed** when tests only call the configured base URL through the typed clients.
 3. **The scheduler the product uses** — Spring `@Scheduled`, Quartz, a Kubernetes `CronJob` — and whether ShedLock guards it, from the build file and the job classes.
-4. **The invariant** the concurrency or duplicate case protects (`INV-…`), stated as a query the suite can run.
+4. **The invariant** the concurrency or duplicate case protects (`INV-…`), stated as a value the suite can read: from the API where it shows one, else a database query named in the project's rule file.
 
 ## Procedure
 
@@ -32,30 +32,33 @@ Never wait for the real schedule and never change the production schedule.
 Inject the bean and call it through the context, so the proxies (`@Transactional`, ShedLock) apply:
 
 ```java
+@Feature("Billing")
 public class MonthlyPostingTest extends IntegrationTestBase {
 
-    @Autowired private MonthlyPostingJob postingJob;
-    @Autowired private ShedLockProbe shedLock;
-    private LedgerProbe ledgerProbe;
+    @Autowired
+    private MonthlyPostingJob postingJob;
+    @Autowired
+    private ShedLockSeeder shedLock;
 
     @BeforeMethod(alwaysRun = true)
     public void releaseJobLock() {
         shedLock.release("monthly-posting");
     }
 
-    @Test
+    @Test(groups = {"billing", "critical"})
     public void Should_ChargeAccruedCredits_When_MonthlyPostingRuns() {
-        Member member = members.seedWithAccrual(600L);
+        MemberDto member = memberSeeder.seedWithAccrual(600L);
 
         postingJob.post();
 
-        Charge charge = DbWaits.waitForRow("charge-for-" + member.id(),
-            () -> ledgerProbe.chargeFor(member.id()), c -> c.amountMinor() == 600L,
-            POSTING_BUDGET, Duration.ofMillis(100));
-        assertThat(charge.amountMinor()).as("charge for member %s", member.id()).isEqualTo(600L);
+        ChargeDto charge = memberClient.getLastCharge(member.id(), HttpStatus.SC_OK);
+        Assert.assertEquals(charge.amountMinor(), 600L, "charge for member " + member.id());
     }
 }
 ```
+
+The call returns when the work is done, so nothing is polled. The charge is read through the API, which shows it. `memberSeeder` and
+`memberClient` are fields of `IntegrationTestBase`.
 
 - **Spring `@Scheduled`** — the method must be non-private and non-final, and is called on the injected bean, never on `new MonthlyPostingJob(...)`. A private or final scheduled method cannot be proxied: that is a hook for `be-java`.
 - **Quartz** — `scheduler.triggerJob(JobKey.jobKey("monthly-posting", "billing"))` on the injected `org.quartz.Scheduler`. It returns before the job has run, so poll the observable.
@@ -64,13 +67,26 @@ public class MonthlyPostingTest extends IntegrationTestBase {
 
 **ShedLock — the lock can make a run silently do nothing.** With `@EnableSchedulerLock` in its default `PROXY_METHOD` mode the lock is applied even when the method is called directly, and a held lock makes the call a **no-op that returns without error**. After a successful run the lock stays held until `lockAtLeastFor` elapses, and a row left by a previous test or run holds it too. So:
 
-- Release the job's lock before each run with a teardown method that performs I/O and binds the name (`DELETE FROM shedlock WHERE name = :name`, in a `ShedLockProbe` under `db-testing/connection`) — in `@BeforeMethod`, and **between the two runs of an idempotency case**.
+- Release the job's lock before each run with a teardown method that performs I/O and binds the name (`DELETE FROM shedlock WHERE name = :name`, in a `ShedLockSeeder` under `db-testing/connection`) — in `@BeforeMethod`, and **between the two runs of an idempotency case**.
 - Assert that each run **executed**. An idempotency case whose second run was skipped by the lock passes for the wrong reason. Assert a positive signal per run: a run-record row, or the job's declared "already posted" outcome — not only "no second charge".
 - `lockAtLeastFor` is measured by the lock provider's clock (JVM or DB time), not the application `Clock` bean, so moving the test clock forward does not release a lock.
 
 #### Job on demand — deployed
 
-The test is the in-process one with `postingJob.post()` replaced by `adminClient.runJob("monthly-posting", new RunJobDto("2026-03"), HttpStatus.SC_ACCEPTED)`; the poll and the assertion are unchanged.
+The trigger answers before the job has run, so the effect is polled:
+
+```java
+adminClient.runJob("monthly-posting", new RunJobDto("2026-03"), HttpStatus.SC_ACCEPTED);
+
+ChargeDto charge = await("March charge of member " + member.id())
+    .atMost(POSTING_BUDGET)
+    .until(() -> memberClient.findLastCharge(member.id()), found -> found.filter(last -> last.period().equals("2026-03")).isPresent())
+    .orElseThrow();
+Assert.assertEquals(charge.amountMinor(), 600L, "charge for member " + member.id());
+```
+
+The condition is "the charge is there", never "the amount is right": a wrong amount then fails the assertion at once. `find…`
+returns an `Optional`, empty while there is no charge.
 
 `adminClient` is a typed `{Resource}Client` over the test-only trigger (`api-client-writer`). For a Kubernetes `CronJob`, `CronJobRunner.runNow(cronJob, namespace)` in `references/clock-race-cronjob.md` runs `kubectl create job --from=cronjob/…` and waits; a failure fails loudly with the command's output and is never caught.
 
@@ -83,7 +99,7 @@ The application injects a `java.time.Clock` bean and never calls `Instant.now()`
 `IntegrationTestBase` carries `@Import(ControlledClockConfig.class)`, autowires the `MutableClock`, and resets it in `@BeforeMethod` (the cached context otherwise keeps it moved). One row per instant, one expected value each; the `Z` or offset carries the timezone:
 
 ```java
-@DataProvider(name = "cancellationInstants")
+@DataProvider
 public Object[][] cancellationInstants() {
     return new Object[][] {
         {"2026-03-15T10:00:00Z", 2},
@@ -92,14 +108,15 @@ public Object[][] cancellationInstants() {
     };
 }
 
-@Test(dataProvider = "cancellationInstants")
+@Test(dataProvider = "cancellationInstants", groups = {"booking", "critical"})
 public void Should_ReturnCredits_When_CancellingAtTheCutOff(String cancelAt, int creditsBack) {
-    Booking booking = bookings.seed(Bookings.valid().sessionStart(Instant.parse("2026-03-16T10:00:00Z")).credits(2).build());
+    BookingDto booking = bookingSeeder.seed(new BookingBuilder()
+        .withSessionStart(Instant.parse("2026-03-16T10:00:00Z")).withCredits(2).build());
     clock.set(Instant.parse(cancelAt));
 
     CancelledDto cancelled = bookingClient.cancel(booking.id(), HttpStatus.SC_OK);
 
-    assertThat(cancelled.creditsReturned()).as("credits for booking %s cancelled at %s", booking.id(), cancelAt).isEqualTo(creditsBack);
+    Assert.assertEquals(cancelled.creditsReturned(), creditsBack, "credits for booking " + booking.id() + " cancelled at " + cancelAt);
 }
 ```
 
@@ -118,32 +135,33 @@ Release N requests together behind a start gate (`Race.startTogether`, in `refer
 - `invocationCount = 20` runs the method 20 times, and `@BeforeMethod` / `@AfterMethod` run around every invocation, so seed inside the test or in `@BeforeMethod` and each repetition starts clean. Leave `successPercentage` at its default 100: lowering it hides the race.
 - **Not** `threadPoolSize`: it runs invocations in parallel on shared fixtures and does not align requests at the same instant. The latch pair does.
 - The refusal gets its own test naming the one expected refusal (`409`), never `409 or 422`.
-- The invariant is a `db-testing/verification-queries` query (`confirmed ≤ capacity`), asserted after all calls settle.
+- The invariant (`confirmed ≤ capacity`) is asserted after all calls settle, on what the API shows; a `db-testing/verification-queries` query only where it shows nothing.
 - A race with a schedule releases the job call and the request behind the same gate; release the ShedLock row first.
 - A failure on any invocation is a defect, never a flake to retry away.
 
 #### Duplicate and out-of-order delivery, idempotency
 
-The effect must happen once. Each form delivers the **same business id** a second time:
+The effect must happen once. Each form delivers the **same business id** a second time. The credits are read through the API; the count of processed deliveries is not on any API, so this sample stands on a line in the project's rule file (`qa-java-db-verification.md`): *Database: `inbox` is read to know that a delivery was processed.*
 
 ```java
-@Test
-public void Should_ReturnCreditsUsedTo6Not4_When_TheCancellationEventIsDeliveredTwice() {
-    Booking booking = bookings.seedCancelled(Bookings.valid().creditsUsed(8).credits(2).build());
-    String body = Json.write(CancellationEvents.of(booking));
+@Test(groups = {"booking", "critical"})
+public void Should_ReturnTheCreditsOnce_When_TheCancellationArrivesTwice() {
+    BookingDto booking = bookingSeeder.seedCancelled(new BookingBuilder().withCreditsUsed(8).withCredits(2).build());
 
-    creditsQueue.send(body, booking.id());
-    creditsQueue.send(body, booking.id());
+    creditsQueueSeeder.send(CancellationEvents.of(booking), booking.id());
+    creditsQueueSeeder.send(CancellationEvents.of(booking), booking.id());
 
-    DbWaits.waitForRow("processed-" + booking.id(), () -> inboxProbe.processedCount(booking.id()),
-        count -> count == 2L, CREDITS_BUDGET, Duration.ofMillis(200));
-    assertThat(memberProbe.creditsUsed(booking.memberId()))
-        .as("credits used for member %s", booking.memberId()).isEqualTo(6L);
+    await("both deliveries of booking " + booking.id() + " processed")
+        .atMost(CREDITS_BUDGET)
+        .until(() -> inboxDbProbe.countProcessed(booking.id()), processed -> processed == 2);
+    MemberDto member = memberClient.get(booking.memberId(), HttpStatus.SC_OK);
+    Assert.assertEquals(member.creditsUsed(), 6, "credits used by member " + member.id());
 }
 
 public record CreditsQueueSeeder(SqsClient sqs, String queueUrl) {
-    public void send(String body, UUID businessId) {
-        sqs.sendMessage(request -> request.queueUrl(queueUrl).messageBody(body)
+    public void send(BookingCancelled message, UUID businessId) {
+        sqs.sendMessage(request -> request.queueUrl(queueUrl)
+            .messageBody(Json.write(message))
             .messageGroupId(businessId.toString())
             .messageDeduplicationId(UUID.randomUUID().toString()));
     }
@@ -151,14 +169,14 @@ public record CreditsQueueSeeder(SqsClient sqs, String queueUrl) {
 ```
 
 - **Message** — publish through the project's `messaging-testing` reference (its producer / seeder), with a **new broker message id and the same business id**. Broker deduplication swallows an identical publish before the consumer sees it — SQS FIFO (`messageDeduplicationId`, `ContentBasedDeduplication`), Service Bus duplicate detection, Kafka's idempotent producer — and such a test proves nothing about the consumer's idempotency. Vary the dedup id (or use a standard queue) so two deliveries reach the consumer.
-- **Wait on a positive signal, never a sleep:** an inbox / processed-messages row per delivery through `DbWaits.waitForRow`, then assert the effect count. SQS queue-depth attributes are approximate, so they are not the signal.
+- **Wait on a positive signal, never a sleep:** an inbox / processed-messages row per delivery read by a probe under Awaitility, then assert the effect count. SQS queue-depth attributes are approximate, so they are not the signal.
 - **Webhook** — replay the request with the same delivery id through the typed client twice; assert one effect and, if the contract says so, the same response both times.
 - **Idempotency key** — resend the request with the same `Idempotency-Key`; assert one resource and the contracted response.
 - **Out of order** — publish the two events in reverse order, then assert the spec's declared outcome (one value).
 
 #### Invariant after a sequence
 
-A `db-testing/verification-queries` query asserting the invariant's statement (`SELECT COUNT(*) … HAVING …`), run after the sequence settles.
+Read after the sequence settles: the API's own figures where it shows them, else a `db-testing/verification-queries` query of the invariant's statement (`SELECT COUNT(*) … HAVING …`).
 
 ## Anti-patterns
 

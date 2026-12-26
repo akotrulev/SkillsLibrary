@@ -120,51 +120,41 @@ appear in the Payment Element for some locales: fill them in `payWithCard` when 
 
 ## 3. The PaymentIntent behind the page
 
+The client derives from the UI suite's `BaseApiClient` (`ui-test-author/playwright/assets/BaseApiClient.java`), which checks the status
+and deserializes strictly. `CheckoutOrder` is `record CheckoutOrder(String id, String status, String paymentIntentId)`.
+
 ```java
-package com.example.uitests.support;
+package com.example.uitests.clients;
 
-import com.google.gson.Gson;
-import com.microsoft.playwright.APIResponse;
-import com.microsoft.playwright.Page;
+import com.microsoft.playwright.APIRequestContext;
 
-public final class OrdersApi {
-    private static final Gson GSON = new Gson();
-    private final Page page;
-
-    public OrdersApi(Page page) {
-        this.page = page;
+public final class CheckoutClient extends BaseApiClient {
+    public CheckoutClient(APIRequestContext request) {
+        super(request);
     }
 
-    public OrderView order(String orderId) {
-        APIResponse response = page.request().get("/api/checkout/orders/" + orderId);
-        if (!response.ok()) {
-            throw new IllegalStateException("GET order " + orderId + " returned " + response.status() + ": " + response.text());
-        }
-        return GSON.fromJson(response.text(), OrderView.class);
-    }
-
-    public record OrderView(String id, String status, String paymentIntentId) {
+    public CheckoutOrder getOrder(String orderId) {
+        return read("/api/checkout/orders/" + orderId, CheckoutOrder.class);
     }
 }
 ```
 
 `page.request()` shares the context's base URL and cookies, so it reads the order as the signed-in shopper.
-Playwright Java already depends on Gson.
 
 ## 4. Tests
 
 ```java
 package com.example.uitests.tests;
 
+import com.example.uitests.clients.CheckoutClient;
+import com.example.uitests.clients.CheckoutOrder;
 import com.example.uitests.pages.CheckoutPage;
 import com.example.uitests.support.BaseTest;
-import com.example.uitests.support.CheckoutCopy;
-import com.example.uitests.support.OrdersApi;
-import com.example.uitests.support.OrdersApi.OrderView;
 import com.example.uitests.support.StripeSandbox;
 import com.example.uitests.support.TestCardNumbers;
 import com.stripe.exception.StripeException;
 import com.stripe.model.PaymentIntent;
+import io.qameta.allure.Feature;
 import org.testng.Assert;
 import org.testng.annotations.AfterMethod;
 import org.testng.annotations.BeforeMethod;
@@ -174,19 +164,20 @@ import org.testng.asserts.SoftAssert;
 
 import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
 
+@Feature("Checkout")
 public class CardCheckoutTest extends BaseTest {
-    private CheckoutPage checkout;
-    private OrdersApi orders;
+    private CheckoutPage checkoutPage;
+    private CheckoutClient checkoutClient;
     private StripeSandbox stripe;
-    private OrderView order;
+    private CheckoutOrder order;
 
     @BeforeMethod(alwaysRun = true)
     public void openCheckoutWithTwoMugs() {
         stripe = StripeSandbox.fromEnvironment();
-        checkout = new CheckoutPage(page);
-        orders = new OrdersApi(page);
-        checkout.openWithTwoMugs();
-        order = orders.order(checkout.orderId());
+        checkoutClient = new CheckoutClient(page.request());
+        checkoutPage = new CheckoutPage(page);
+        checkoutPage.openWithTwoMugs();
+        order = checkoutClient.getOrder(checkoutPage.orderId());
         stripe.track(order.paymentIntentId());
     }
 
@@ -195,28 +186,31 @@ public class CardCheckoutTest extends BaseTest {
         stripe.cleanUp();
     }
 
-    @Test
-    public void Should_ConfirmOrderAndCapturePayment_When_ShopperCompletesAuthentication() throws StripeException {
-        checkout.payWithCard(TestCardNumbers.AUTHENTICATION_ALWAYS);
+    @Test(groups = {"checkout", "critical"})
+    public void Should_CaptureThePayment_When_TheShopperPassesTheChallenge() throws StripeException {
+        checkoutPage.payWithCard(TestCardNumbers.AUTHENTICATION_ALWAYS);
 
-        checkout.challenge().complete();
+        checkoutPage.challenge().complete();
 
-        assertThat(checkout.confirmation()).isVisible();
-        Assert.assertEquals(stripe.paymentIntent(order.paymentIntentId()).getStatus(), "succeeded");
+        assertThat(checkoutPage.confirmation()).isVisible();
+        PaymentIntent intent = stripe.paymentIntent(order.paymentIntentId());
+        Assert.assertEquals(intent.getStatus(), "succeeded", "PaymentIntent status");
     }
 
-    @Test
-    public void Should_ShowAuthenticationErrorAndLeaveIntentUnpaid_When_ShopperFailsAuthentication() throws StripeException {
-        checkout.payWithCard(TestCardNumbers.AUTHENTICATION_ALWAYS);
+    @Test(groups = {"checkout", "critical"})
+    public void Should_LeaveTheOrderUnpaid_When_TheShopperFailsTheChallenge() throws StripeException {
+        checkoutPage.payWithCard(TestCardNumbers.AUTHENTICATION_ALWAYS);
 
-        checkout.challenge().fail();
+        checkoutPage.challenge().fail();
 
-        assertThat(checkout.paymentError()).hasText(CheckoutCopy.AUTHENTICATION_FAILED);
+        assertThat(checkoutPage.paymentError()).hasText("Your bank did not confirm the payment. Try another card.");
+        CheckoutOrder unpaidOrder = checkoutClient.getOrder(order.id());
         PaymentIntent intent = stripe.paymentIntent(order.paymentIntentId());
-        SoftAssert soft = new SoftAssert();
-        soft.assertEquals(intent.getStatus(), "requires_payment_method");
-        soft.assertEquals(intent.getLastPaymentError().getCode(), "payment_intent_authentication_failure");
-        soft.assertAll();
+        SoftAssert softly = new SoftAssert();
+        softly.assertEquals(unpaidOrder.status(), "AwaitingPayment", "order status");
+        softly.assertEquals(intent.getStatus(), "requires_payment_method", "PaymentIntent status");
+        softly.assertEquals(intent.getLastPaymentError().getCode(), "payment_intent_authentication_failure", "error at Stripe");
+        softly.assertAll();
     }
 
     @DataProvider
@@ -227,19 +221,19 @@ public class CardCheckoutTest extends BaseTest {
         };
     }
 
-    @Test(dataProvider = "declinedCards")
-    public void Should_ShowDeclineAndKeepOrderUnpaid_When_CardIsDeclined(String cardNumber, String declineCode)
-            throws StripeException {
-        checkout.payWithCard(cardNumber);
+    @Test(dataProvider = "declinedCards", groups = {"checkout", "critical"})
+    public void Should_LeaveTheOrderUnpaid_When_TheCardIsDeclined(String cardNumber, String expectedDeclineCode) throws StripeException {
+        checkoutPage.payWithCard(cardNumber);
 
-        assertThat(checkout.paymentError()).isVisible();
-        SoftAssert soft = new SoftAssert();
-        soft.assertEquals(stripe.paymentIntent(order.paymentIntentId()).getLastPaymentError().getDeclineCode(), declineCode);
-        soft.assertEquals(orders.order(order.id()).status(), "AwaitingPayment");
-        soft.assertAll();
+        assertThat(checkoutPage.paymentError()).isVisible();
+        CheckoutOrder unpaidOrder = checkoutClient.getOrder(order.id());
+        PaymentIntent intent = stripe.paymentIntent(order.paymentIntentId());
+        SoftAssert softly = new SoftAssert();
+        softly.assertEquals(unpaidOrder.status(), "AwaitingPayment", "order status");
+        softly.assertEquals(intent.getLastPaymentError().getDeclineCode(), expectedDeclineCode, "decline code at Stripe");
+        softly.assertAll();
     }
 }
-
 ```
 
 - `BaseTest`'s `@AfterMethod` closes the context; TestNG runs the subclass's `@AfterMethod` first, so cleanup
@@ -249,7 +243,7 @@ public class CardCheckoutTest extends BaseTest {
   `return_url` after a redirect).
 - `assertThat(locator)` is the wait: it retries until the confirmation or error renders. Never wait on the modal
   closing with a sleep.
-- `CheckoutCopy` holds the app's own error strings from the copy deck. Do not assert Stripe's wording.
+- The error text asserted is the app's own, from its copy deck. Do not assert Stripe's wording.
 
 ## Anti-patterns
 

@@ -63,7 +63,7 @@ comment on the locator.
 is an `OR` assertion. An overlay that may or may not appear is handled with `AddLocatorHandlerAsync` (§8).
 
 ```csharp
-var row = new OrderRow(page.GetByTestId("OrderRow").Filter(new() { HasText = orderNumber }));
+OrderRow row = new(page.GetByTestId("OrderRow").Filter(new() { HasText = orderNumber }));
 await row.CancelAsync();
 ```
 
@@ -106,8 +106,8 @@ be a selector string or an `ILocator` built elsewhere, which is how a page objec
 already holds. Both must belong to the same frame, and the result is strict for actions like any locator.
 
 ```csharp
-var form = page.GetByTestId("Login.Form").Describe("Sign-in form");
-var error = form.Locator(page.GetByRole(AriaRole.Alert)).Describe("Sign-in error");
+ILocator form = page.GetByTestId("Login.Form").Describe("Sign-in form");
+ILocator error = form.Locator(page.GetByRole(AriaRole.Alert)).Describe("Sign-in error");
 ```
 
 That is the `assets/LoginPage.cs` case: the app shell renders its own alert region, so

@@ -11,6 +11,7 @@ public sealed class OrderSeeder : IDisposable
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     private readonly HttpClient _http;
+    private readonly List<SeededOrder> _created = [];
 
     public OrderSeeder(Uri apiUrl, string token)
     {
@@ -20,20 +21,30 @@ public sealed class OrderSeeder : IDisposable
 
     public async Task<SeededOrder> CreateAsync(string title)
     {
-        using var response = await _http.PostAsJsonAsync("api/orders", new { title }, JsonOptions);
-        var body = await response.Content.ReadAsStringAsync();
+        using HttpResponseMessage response = await _http.PostAsJsonAsync("api/orders", new { title }, JsonOptions);
+        string body = await response.Content.ReadAsStringAsync();
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Created), body);
-        return JsonSerializer.Deserialize<SeededOrder>(body, JsonOptions)
+        SeededOrder order = JsonSerializer.Deserialize<SeededOrder>(body, JsonOptions)
             ?? throw new InvalidOperationException($"POST api/orders returned no {nameof(SeededOrder)}: {body}");
+        _created.Add(order);
+        return order;
     }
 
-    public async Task DeleteAsync(SeededOrder order)
+    public async Task DeleteCreatedAsync()
     {
-        using var response = await _http.DeleteAsync($"api/orders/{order.Id}");
-        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NoContent), await response.Content.ReadAsStringAsync());
+        SeededOrder[] orders = [.. _created];
+        _created.Clear();
+        foreach (SeededOrder order in orders)
+        {
+            await DeleteAsync(order);
+        }
     }
 
     public void Dispose() => _http.Dispose();
-}
 
-public sealed record SeededOrder(string Id, string Number, string Title);
+    private async Task DeleteAsync(SeededOrder order)
+    {
+        using HttpResponseMessage response = await _http.DeleteAsync($"api/orders/{order.Id}");
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NoContent), await response.Content.ReadAsStringAsync());
+    }
+}

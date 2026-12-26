@@ -78,6 +78,7 @@ Test data strategy: <builders/ObjectMother · seeding · anonymized copy — and
 ## 10. Scenarios (the case inventory)
 | ID | Scenario (behavior, not steps) | Layer | Level | Technique | Priority | Coverage | Executor | Traces to |
 <Layer is one of journey · rule · state · data · interaction · temporal · concurrency · field. Journey rows come first.>
+<A field-validation row: level `unit`, executor `be-<stack>`'s unit tests.>
 <ID = TP-###. Coverage is exactly one of **existing** (already automated — cite file:line in §7) · **extend** (seam exists, scenario missing) · **new** (seam must be built first). Executor is an exact library agent/skill name. Traces to an acceptance criterion of the spec in **Covers** (`AC3`; `US6 AC3` from a backlog), a basis line or a risk id.>
 
 ## 11. Definition of Ready and Definition of Done
@@ -89,7 +90,7 @@ Test data strategy: <builders/ObjectMother · seeding · anonymized copy — and
 
 **Done — testing is finished when**
 - [ ] <every P1 scenario executed and passing on every platform in §2>
-- [ ] <every in-scope acceptance criterion (of the spec, or of every in-scope story) has at least one passing case>
+- [ ] <every in-scope acceptance criterion (of the spec, or of every in-scope story) has at least one passing case; one that is only a field's own rule, its passing unit test, named>
 - [ ] <0 open blocker or major defects; each minor accepted by name>
 - [ ] <the `extend` and `new` P1 scenarios are automated and green in CI>
 - [ ] <results reported (§9) and every open question in §12 answered or accepted by the decision-maker>
@@ -107,6 +108,7 @@ Test data strategy: <builders/ObjectMother · seeding · anonymized copy — and
 - **The inventory is business first.** Every actor goal in the basis has a journey row, end to end, to the business outcome; every rule and every calculated figure has a row; rows are listed journeys, then rules and calculations, then states and connections, then fields, which are at most a third of the inventory. An inventory of field checks around one happy path plans the wrong work.
 - **Cases are scenario-level.** One row per behavior — title, level, technique, priority, coverage status, executor, trace. **No steps, no test data values**; that is `test-case-writer` / the stack agents' work, and duplicating it here guarantees drift.
 - **Executors are picked, not invented.** Every case row and artifact row names an exact agent/skill (`qa-api-<stack>`, `qa-ui-<stack>`, `qa-test-case-designer`, `qa-security`, …). A name that doesn't resolve to the library is a defect.
+- **Only rules and access are automated end to end.** A row goes to an automation agent when it proves a business rule, a journey, or who may do what. A **field-validation** row (a field's own check, an unknown id) names the backend agent's unit tests as its executor (`be-<stack>`, level `unit`), and a form's messages the frontend agent's. Paging, sorting and one screen's rendering are manual cases for `qa-test-case-designer`. Who may call each route is **one row per API**, the route walk, for `qa-api-<stack>`.
 - **Every scenario traces** — to an acceptance criterion (`AC3` of the spec in **Covers**; `US6 AC3` from a backlog), a basis line, a risk ID, or an `#observed`/`#assumption` tag. An untraceable scenario is a guess wearing an ID. Every acceptance criterion has at least one scenario, or a row in out of scope saying why not.
 - **Ready and Done are checklists of facts.** Each line is something a person can tick by looking: "every P1 scenario executed and passing, 0 open blockers, contract suite green in CI" — never "sufficient confidence". Ready is what must be true before the first test runs; Done is what must be true before testing is called finished. A line nobody can check is deleted or given its number.
 - **Unknowns are first-class.** `[TBD — reason]` in place, and a row in §12 with an owner. A silent gap is worse than a named one.

@@ -10,26 +10,27 @@ credentials via **env vars read lazily** (`System.getenv`), never in the committ
 
 ## Reporting the gate — ZAP report into Allure + CI artifact
 
-`passive-scan.py` writes `report.json`/`.html`/`.xml` to the mounted work dir. Attach to Allure so a
+`zap-baseline.py` writes `report.json`/`.html`/`.xml` to the mounted work dir. Attach to Allure so a
 failing run names the alerts without re-scanning (cross-link `qa-java:test-reports`):
 
 ```java
 // support/ZapReportAttachment.java
 import io.qameta.allure.Allure;
 import io.qameta.allure.AttachmentOptions;
-import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.util.stream.Collectors;
 
 public final class ZapReportAttachment {
     private ZapReportAttachment() {}
 
-    public static void attach(ZapBaseline.ZapResult result) throws Exception {
-        Allure.attachment("zap-report.html", "text/html",
-            new ByteArrayInputStream(Files.readAllBytes(result.reportHtmlPath())),
-            AttachmentOptions.withFileExtension("html"));
+    public static void attach(ZapResult result) throws IOException {
+        try (InputStream html = Files.newInputStream(result.reportHtml())) {
+            Allure.attachment("zap-report.html", "text/html", html, AttachmentOptions.withFileExtension("html"));
+        }
         String summary = result.alerts().stream()
-            .map(a -> "[" + a.riskDesc() + "] " + a.alert() + " (rule " + a.pluginId() + ") x" + a.count())
+            .map(alert -> "[" + alert.riskdesc() + "] " + alert.alert() + " (rule " + alert.pluginid() + ") x" + alert.count())
             .collect(Collectors.joining("\n"));
         Allure.attachment("zap-alerts.txt", summary.isEmpty() ? "no alerts" : summary);
     }

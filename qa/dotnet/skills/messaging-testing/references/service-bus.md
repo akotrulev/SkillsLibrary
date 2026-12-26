@@ -58,7 +58,8 @@ IntegrationTests/
 ├── Fixtures/
 │   └── ServiceBusFixture.cs        ← boots the emulator (+SQL Edge), exposes the connection string
 ├── Messaging/
-│   ├── ServiceBusProbe.cs          ← test-side receive/peek probe (read messages + DLQ)
+│   ├── ServiceBusSeeder.cs         ← sends the input message of a consumer test
+│   ├── ServiceBusProbe.cs          ← test-side reader: bounded receive, typed messages, DLQ
 │   └── WaitFor.cs                  ← bounded condition-wait for consumer side-effects
 ├── Config.json                     ← declares the namespace + queues/topics the tests use
 └── OrderPublishingTests.cs
@@ -91,8 +92,10 @@ declares the namespace, queues, topics and subscriptions up front (limits: **1 n
 queues/topics**). The connection string carries `UseDevelopmentEmulator=true`.
 
 The cleanest path in .NET is the **`Testcontainers.ServiceBus`** module — it wires the emulator + SQL Edge
-sidecar together, waits for readiness, and hands you a connection string. Reuse the fixture-base discipline (boot once per fixture; **never `Task.Delay` for readiness** — the
-module owns the wait strategy).
+sidecar together, waits for readiness, and hands you a connection string. Reuse the fixture-base discipline: boot once
+per fixture, pin the image tag (never `latest`), and **never `Task.Delay` for readiness**, because the
+module owns the wait strategy. `WithAcceptLicenseAgreement(true)` sets `ACCEPT_EULA=Y`, which the emulator requires.
+The connection string is surfaced to the tests, never logged.
 
 ```csharp
 using NUnit.Framework;
@@ -104,16 +107,13 @@ public abstract class ServiceBusFixture
 {
     private ServiceBusContainer _broker = null!;
 
-    // Intent, not the container handle. Secrets (the emulator string) are surfaced, never logged.
     protected string ConnectionString { get; private set; } = null!;
 
     [OneTimeSetUp]
     public async Task StartBrokerAsync()
     {
-        // The module declares its own readiness wait strategy and pulls the SQL Edge dependency.
-        // Entities come from Config.json (mounted by the module); pin the image tag, never `latest`.
         _broker = new ServiceBusBuilder("mcr.microsoft.com/azure-messaging/servicebus-emulator:1.1.2")
-            .WithAcceptLicenseAgreement(true)   // ACCEPT_EULA=Y — required by the emulator
+            .WithAcceptLicenseAgreement(true)
             .Build();
 
         await _broker.StartAsync();
@@ -133,7 +133,8 @@ public abstract class ServiceBusFixture
     "Namespaces": [{
       "Name": "sbemulatorns",
       "Queues": [
-        { "Name": "orders", "Properties": { "MaxDeliveryCount": 5, "DeadLetteringOnMessageExpiration": true } }
+        { "Name": "orders", "Properties": { "MaxDeliveryCount": 5, "DeadLetteringOnMessageExpiration": true } },
+        { "Name": "shipments", "Properties": { "MaxDeliveryCount": 5 } }
       ],
       "Topics": [{
         "Name": "order-events",
@@ -156,62 +157,129 @@ public abstract class ServiceBusFixture
 
 ## Core pattern 1 — producer-assert (the SUT produced message X)
 
-The SUT publishes; the test **drains the queue with a bounded receive** and asserts the message body and
+The SUT publishes; the test **reads the queue with a bounded receive** and asserts the message body and
 properties. `ReceiveMessageAsync(maxWaitTime)` long-polls — it *is* the condition-wait; a `null` return
-means "nothing arrived within the window" and fails the assertion deterministically.
+means "nothing arrived within the window", a failed produce.
+
+The test-side reader wraps that call:
+
+- **Receive-and-delete.** The test only wants to see what was produced, so there is nothing to settle.
+- **It returns typed messages.** Deserializing lives here, and a payload that does not fit names the entity, the field
+  and the body. A test never sees a `ServiceBusReceivedMessage`.
+- **`Receive` fails by itself when nothing arrives**, naming the entity and the window. `Count` returns what arrived,
+  for "exactly N" and "none".
+
+```csharp
+using System.Text.Json;
+using Azure.Messaging.ServiceBus;
+
+namespace IntegrationTests.Messaging;
+
+public sealed record ReceivedMessage<T>(T Body, string? Subject, string? CorrelationId);
+
+public sealed class ServiceBusProbe(ServiceBusClient client)
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    private static readonly ServiceBusReceiverOptions ReadAndDelete = new()
+    {
+        ReceiveMode = ServiceBusReceiveMode.ReceiveAndDelete,
+    };
+
+    private static readonly ServiceBusReceiverOptions ReadAndDeleteDeadLetters = new()
+    {
+        ReceiveMode = ServiceBusReceiveMode.ReceiveAndDelete,
+        SubQueue = SubQueue.DeadLetter,
+    };
+
+    public async Task<ReceivedMessage<T>> ReceiveAsync<T>(string queue, TimeSpan timeout)
+    {
+        await using ServiceBusReceiver receiver = client.CreateReceiver(queue, ReadAndDelete);
+        return await ReadAsync<T>(receiver, timeout);
+    }
+
+    public async Task<ReceivedMessage<T>> ReceiveAsync<T>(string topic, string subscription, TimeSpan timeout)
+    {
+        await using ServiceBusReceiver receiver = client.CreateReceiver(topic, subscription, ReadAndDelete);
+        return await ReadAsync<T>(receiver, timeout);
+    }
+
+    public async Task<string> ReceiveDeadLetterReasonAsync(string queue, TimeSpan timeout)
+    {
+        await using ServiceBusReceiver receiver = client.CreateReceiver(queue, ReadAndDeleteDeadLetters);
+        return (await ReadOneAsync(receiver, timeout)).DeadLetterReason;
+    }
+
+    public async Task<int> CountAsync(string queue, TimeSpan quietFor)
+    {
+        await using ServiceBusReceiver receiver = client.CreateReceiver(queue, ReadAndDelete);
+        int count = 0;
+        while (await receiver.ReceiveMessageAsync(quietFor) is not null) count++;
+        return count;
+    }
+
+    public Task DrainAsync(string queue) => CountAsync(queue, TimeSpan.FromMilliseconds(500));
+
+    private static async Task<ReceivedMessage<T>> ReadAsync<T>(ServiceBusReceiver receiver, TimeSpan timeout)
+    {
+        ServiceBusReceivedMessage message = await ReadOneAsync(receiver, timeout);
+        return new ReceivedMessage<T>(Deserialize<T>(receiver.EntityPath, message), message.Subject, message.CorrelationId);
+    }
+
+    private static async Task<ServiceBusReceivedMessage> ReadOneAsync(ServiceBusReceiver receiver, TimeSpan timeout) =>
+        await receiver.ReceiveMessageAsync(timeout)
+        ?? throw new TimeoutException($"No message reached '{receiver.EntityPath}' within {timeout}.");
+
+    private static T Deserialize<T>(string entity, ServiceBusReceivedMessage message)
+    {
+        string body = message.Body.ToString();
+        try
+        {
+            return JsonSerializer.Deserialize<T>(body, Json) ?? throw new JsonException("the body is null");
+        }
+        catch (JsonException e)
+        {
+            throw new InvalidOperationException($"'{entity}': {e.Path} does not fit {typeof(T).Name}. Body: {body}", e);
+        }
+    }
+}
+```
+
+`OrderPublisher` is production code, constructor-injected with the client, and the order comes from the builder of
+`qa-dotnet:test-data-builder`:
 
 ```csharp
 public class OrderPublishingTests : ServiceBusFixture
 {
     private ServiceBusClient _client = null!;
-    private OrderPublisher _sut = null!;   // production code, constructor-injected with the client
+    private ServiceBusProbe _probe = null!;
+    private OrderPublisher _sut = null!;
 
     [SetUp]
-    public void SetUp()
+    public async Task SetUp()
     {
         _client = new ServiceBusClient(ConnectionString);
-        _sut = new OrderPublisher(_client);   // constructor injection — no static client
+        _probe = new ServiceBusProbe(_client);
+        _sut = new OrderPublisher(_client);
+        await _probe.DrainAsync("orders");
     }
 
     [TearDown]
     public async Task TearDown() => await _client.DisposeAsync();
 
     [Test]
-    public async Task Should_publish_OrderPlaced_When_an_order_is_submitted()
+    public async Task Should_PublishOrderPlaced_When_AnOrderIsSubmitted()
     {
-        var order = Orders.Pending().WithTotal(1999).Build();   // builder (qa/dotnet/skills/test-data-builder)
-
-        await _sut.SubmitAsync(order);                          // SUT produces the message
-
-        // Read-and-delete on the TEST side: we only want to see what was produced, no settlement needed.
-        await using var receiver = _client.CreateReceiver(
-            "orders", new ServiceBusReceiverOptions { ReceiveMode = ServiceBusReceiveMode.ReceiveAndDelete });
-
-        // Bounded long-poll = the condition-wait. Never a fixed Task.Delay before receiving.
-        var message = await receiver.ReceiveMessageAsync(maxWaitTime: TimeSpan.FromSeconds(10));
-
-        Assert.That(message, Is.Not.Null, "no message was published to 'orders' within the wait window");
-        var placed = message!.Body.ToObjectFromJson<OrderPlaced>();
-        Assert.That(placed.OrderId, Is.EqualTo(order.Id));      // one logical assertion: the published fact
-    }
-
-    [Test]
-    public async Task Should_stamp_correlation_metadata_When_publishing()
-    {
-        var order = Orders.Pending().Build();
+        Order order = Orders.Pending().WithTotal(1999).Build();
 
         await _sut.SubmitAsync(order);
 
-        await using var receiver = _client.CreateReceiver(
-            "orders", new ServiceBusReceiverOptions { ReceiveMode = ServiceBusReceiveMode.ReceiveAndDelete });
-        var message = await receiver.ReceiveMessageAsync(TimeSpan.FromSeconds(10));
-
-        Assert.That(message, Is.Not.Null);
-        Assert.Multiple(() =>                                   // one behaviour: the message envelope
+        ReceivedMessage<OrderPlaced> placed = await _probe.ReceiveAsync<OrderPlaced>("orders", TimeSpan.FromSeconds(10));
+        Assert.Multiple(() =>
         {
-            Assert.That(message!.Subject, Is.EqualTo("OrderPlaced"));
-            Assert.That(message.CorrelationId, Is.EqualTo(order.Id.ToString()));
-            Assert.That(message.ContentType, Is.EqualTo("application/json"));
+            Assert.That(placed.Subject, Is.EqualTo("OrderPlaced"), "subject");
+            Assert.That(placed.CorrelationId, Is.EqualTo(order.Id.ToString()), "correlation id");
+            Assert.That(placed.Body.TotalMinor, Is.EqualTo(1999), "total of the placed order");
         });
     }
 }
@@ -219,37 +287,58 @@ public class OrderPublishingTests : ServiceBusFixture
 
 ## Core pattern 2 — consumer-assert (the SUT consumed → side-effect Y)
 
-Here the SUT is a **consumer**. The test **seeds a message**, lets the consumer run, and waits for the
-observable side-effect (a DB row, another message) — the side-effect is eventually consistent, so poll a
-**probe** on a condition. This reuses `qa-dotnet:db-connection`'s `WaitForAsync` verbatim.
+Here the SUT is a **consumer** (built on `ServiceBusProcessor`), already running when the test starts. The test **seeds
+a message** onto the queue the consumer listens to and waits for the observable side-effect — eventually consistent, so
+poll on a condition, never on a clock. The seeder sends the input:
+
+```csharp
+using System.Text.Json;
+using Azure.Messaging.ServiceBus;
+
+namespace IntegrationTests.Messaging;
+
+public sealed class ServiceBusSeeder(ServiceBusClient client)
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    public Task SendAsync<T>(string queue, T message, string correlationId) =>
+        SendRawAsync(queue, typeof(T).Name, JsonSerializer.Serialize(message, Json), correlationId);
+
+    public async Task SendRawAsync(string queue, string subject, string body, string correlationId)
+    {
+        await using ServiceBusSender sender = client.CreateSender(queue);
+        await sender.SendMessageAsync(new ServiceBusMessage(body)
+        {
+            Subject = subject,
+            ContentType = "application/json",
+            CorrelationId = correlationId,
+        });
+    }
+}
+```
+
+Read the effect through the API that shows it (`_shipments` is a `ShipmentClient`); a database probe goes in its place
+only for a fact no API shows, when the project's rule file names the case.
 
 ```csharp
 [Test]
-public async Task Should_write_a_shipment_row_When_an_OrderPaid_message_is_consumed()
+public async Task Should_PrepareTheShipment_When_TheOrderIsPaid()
 {
-    var orderId = Guid.NewGuid();
+    Guid orderId = Guid.NewGuid();
 
-    // 1. Seed the input message onto the queue the consumer listens to.
-    await using var sender = _client.CreateSender("orders");
-    await sender.SendMessageAsync(new ServiceBusMessage(BinaryData.FromObjectAsJson(new OrderPaid(orderId)))
-    {
-        Subject = "OrderPaid",
-        ContentType = "application/json",
-        CorrelationId = orderId.ToString(),
-    });
+    await _seeder.SendAsync("orders", new OrderPaid(orderId), correlationId: orderId.ToString());
 
-    // 2. The SUT (a ServiceBusProcessor-based consumer) is already running and picks it up.
-
-    // 3. Wait on the SIDE-EFFECT, not on a clock. Poll the DB probe until the row appears (or time out).
-    var shipment = await WaitFor.Async(
-        probe:     ct => _shipmentsProbe.GetByOrderId(orderId, ct),
-        predicate: s  => s.Status == "Ready",
+    ShipmentDto shipment = await WaitFor.Async(
+        probe:     ct => _shipments.FindByOrderIdAsync(orderId, ct),
+        predicate: s  => s.Status != "Pending",
         timeout:   TimeSpan.FromSeconds(10),
         interval:  TimeSpan.FromMilliseconds(200));
-
-    Assert.That(shipment.OrderId, Is.EqualTo(orderId));        // one logical assertion: the side-effect
+    Assert.That(shipment.Status, Is.EqualTo("Ready"), $"shipment of order {orderId}");
 }
 ```
+
+The condition is "no longer pending", not "ready": a shipment that ends as `Failed` then fails the assertion at once,
+with its status, in place of a timeout.
 
 The `WaitFor.Async` wait condition is the same bounded poll as `qa-dotnet:db-connection` — included here so the
 node is self-contained:
@@ -264,15 +353,15 @@ public static class WaitFor
         TimeSpan                          interval,
         CancellationToken                 ct = default) where T : class
     {
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(timeout);
-        while (!cts.IsCancellationRequested)
+        T? last = null;
+        DateTime deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
         {
-            var value = await probe(cts.Token);
-            if (value is not null && predicate(value)) return value;
-            await Task.Delay(interval, cts.Token);   // poll cadence INSIDE the wait condition, not an assertion sleep
+            last = await probe(ct);
+            if (last is not null && predicate(last)) return last;
+            await Task.Delay(interval, ct);
         }
-        throw new TimeoutException($"Side-effect did not satisfy the predicate within {timeout}.");
+        throw new TimeoutException($"No {typeof(T).Name} met the condition within {timeout}. Last seen: {last}");
     }
 }
 ```
@@ -292,94 +381,75 @@ what's there, **receive-and-delete** is simpler (no lock to manage). Pick by rol
 | Test asserting *what was produced* (drain + read) | `ReceiveAndDelete` | No settlement bookkeeping; you only want to see the message |
 | Test exercising the *consumer's* settlement logic | `PeekLock` | Lets you assert Complete vs Abandon vs DeadLetter and redelivery |
 
-```csharp
-// Consumer settlement — peek-lock, explicit settle:
-await using var receiver = _client.CreateReceiver("orders");   // PeekLock is the default
-var msg = await receiver.ReceiveMessageAsync(TimeSpan.FromSeconds(10));
+A consumer's explicit settlement. A receiver with no options is in peek-lock; completing removes the message, and
+dead-lettering moves it to the DLQ with a reason:
 
-if (CanProcess(msg))
-    await receiver.CompleteMessageAsync(msg);                  // remove it — processed
+```csharp
+await using ServiceBusReceiver receiver = client.CreateReceiver("orders");
+ServiceBusReceivedMessage message = await receiver.ReceiveMessageAsync(TimeSpan.FromSeconds(10));
+
+if (CanProcess(message))
+    await receiver.CompleteMessageAsync(message);
 else
-    await receiver.DeadLetterMessageAsync(msg,
+    await receiver.DeadLetterMessageAsync(message,
         deadLetterReason: "ValidationFailed",
-        deadLetterErrorDescription: "missing customerId");     // move to DLQ with a reason
+        deadLetterErrorDescription: "missing customerId");
 ```
 
 ## Dead-letter-queue assertions
 
 A common, high-value assertion: **a message that failed processing landed in the DLQ** (either the consumer
-explicitly dead-lettered it, or it exceeded `MaxDeliveryCount`). Receive from the **DLQ sub-queue**:
+explicitly dead-lettered it, or it exceeded `MaxDeliveryCount`). The probe receives from the **DLQ sub-queue**
+(`SubQueue.DeadLetter`) with the same bounded long-poll. The reason the consumer documented is the expected value:
 
 ```csharp
 [Test]
-public async Task Should_dead_letter_the_message_When_the_order_payload_is_invalid()
+public async Task Should_ParkTheMessageAsInvalid_When_ThePayloadIsNotAnOrder()
 {
-    var bad = new ServiceBusMessage(BinaryData.FromString("{ not valid order json }"))
-    {
-        Subject = "OrderPaid", ContentType = "application/json",
-    };
-    await using var sender = _client.CreateSender("orders");
-    await sender.SendMessageAsync(bad);
+    await _seeder.SendRawAsync("orders", "OrderPaid", "{ not valid order json }", correlationId: Guid.NewGuid().ToString());
 
-    // The consumer (SUT) rejects it and dead-letters it. Assert on the DLQ.
-    await using var dlqReceiver = _client.CreateReceiver(
-        "orders", new ServiceBusReceiverOptions { SubQueue = SubQueue.DeadLetter });
-
-    // Bounded long-poll the DLQ — wait on the condition (a message lands), not a sleep.
-    var dead = await dlqReceiver.ReceiveMessageAsync(maxWaitTime: TimeSpan.FromSeconds(10));
-
-    Assert.That(dead, Is.Not.Null, "expected the poison message in the dead-letter queue");
-    Assert.That(dead!.DeadLetterReason, Is.EqualTo("ValidationFailed"));   // the documented reason
+    string reason = await _probe.ReceiveDeadLetterReasonAsync("orders", TimeSpan.FromSeconds(10));
+    Assert.That(reason, Is.EqualTo("ValidationFailed"), "dead-letter reason");
 }
 ```
 
 For a **topic subscription's** DLQ, the sub-queue hangs off the subscription:
-`_client.CreateReceiver("order-events", "fulfilment", new ServiceBusReceiverOptions { SubQueue = SubQueue.DeadLetter })`.
+`client.CreateReceiver("order-events", "fulfilment", new ServiceBusReceiverOptions { SubQueue = SubQueue.DeadLetter })`.
 
 ## Topics, subscriptions & filters
 
-Publish to a **topic**; assert each **subscription** received the copy it should. Subscription **filters**
+Publish to a **topic**; assert each **subscription** received its own copy. Subscription **filters**
 (SQL filters on properties, or correlation filters) mean not every subscription gets every message — assert
-the routing, not just the publish.
+the routing, not just the publish. A SQL filter such as `region = 'EU'` matches `ApplicationProperties["region"]`, which
+the publisher stamps. `_events` is production code that publishes to `order-events`.
 
 ```csharp
 [Test]
-public async Task Should_fan_out_to_fulfilment_and_audit_When_an_order_event_is_published()
+public async Task Should_ReachEverySubscriber_When_AnOrderIsPlaced()
 {
-    await using var sender = _client.CreateSender("order-events");
-    await sender.SendMessageAsync(new ServiceBusMessage(BinaryData.FromObjectAsJson(new OrderPlaced(Guid.NewGuid())))
+    Order order = Orders.Pending().Build();
+
+    await _events.PublishPlacedAsync(order);
+
+    ReceivedMessage<OrderPlaced> toFulfilment = await _probe.ReceiveAsync<OrderPlaced>("order-events", "fulfilment", TimeSpan.FromSeconds(10));
+    ReceivedMessage<OrderPlaced> toAudit = await _probe.ReceiveAsync<OrderPlaced>("order-events", "audit", TimeSpan.FromSeconds(10));
+    Assert.Multiple(() =>
     {
-        Subject = "OrderPlaced",
-        ApplicationProperties = { ["region"] = "EU" },   // a SQL filter on the subscription can match this
-    });
-
-    // Each subscription gets its own copy — read from both.
-    await using var fulfilment = _client.CreateReceiver("order-events", "fulfilment",
-        new ServiceBusReceiverOptions { ReceiveMode = ServiceBusReceiveMode.ReceiveAndDelete });
-    await using var audit = _client.CreateReceiver("order-events", "audit",
-        new ServiceBusReceiverOptions { ReceiveMode = ServiceBusReceiveMode.ReceiveAndDelete });
-
-    var toFulfilment = await fulfilment.ReceiveMessageAsync(TimeSpan.FromSeconds(10));
-    var toAudit      = await audit.ReceiveMessageAsync(TimeSpan.FromSeconds(10));
-
-    Assert.Multiple(() =>                                  // one behaviour: the fan-out routed to both
-    {
-        Assert.That(toFulfilment, Is.Not.Null, "fulfilment subscription got no copy");
-        Assert.That(toAudit,      Is.Not.Null, "audit subscription got no copy");
+        Assert.That(toFulfilment.Body.OrderId, Is.EqualTo(order.Id), "order sent to fulfilment");
+        Assert.That(toAudit.Body.OrderId, Is.EqualTo(order.Id), "order sent to audit");
     });
 }
 ```
 
 ## Receiving a batch / draining
 
-To assert "exactly N messages were produced", drain with `ReceiveMessagesAsync(maxMessages, maxWaitTime)`
-and count — the bounded wait stops it hanging when fewer than N arrive:
+To assert "exactly N messages were produced", read until the queue has been quiet for a bounded time, then compare the
+count. Do not count one `ReceiveMessagesAsync(maxMessages, maxWaitTime)` call: it may return fewer messages than the
+queue holds.
 
 ```csharp
-await using var receiver = _client.CreateReceiver(
-    "orders", new ServiceBusReceiverOptions { ReceiveMode = ServiceBusReceiveMode.ReceiveAndDelete });
-var batch = await receiver.ReceiveMessagesAsync(maxMessages: 10, maxWaitTime: TimeSpan.FromSeconds(5));
-Assert.That(batch, Has.Count.EqualTo(3));                  // SUT produced exactly 3
+int produced = await _probe.CountAsync("orders", quietFor: TimeSpan.FromSeconds(2));
+Assert.That(produced, Is.EqualTo(3), "messages on 'orders'");
 ```
 
 ## Anti-patterns
@@ -400,27 +470,30 @@ Assert.That(batch, Has.Count.EqualTo(3));                  // SUT produced exact
 - **Reading the connection string inside a `[Test]` / hard-coding it.** *Fix:* surface it from the fixture
   (emulator) or env (cloud test namespace), inject it; never log it.
 - **Treating `ReceiveMessageAsync` returning `null` as success.** `null` means nothing arrived in the
-  window — that's a failed produce, not a pass. *Fix:* `Assert.That(message, Is.Not.Null, ...)` first.
+  window — that's a failed produce, not a pass. *Fix:* the probe's `Receive` throws, naming the entity and the
+  window; use `CountAsync` only where a number is the expectation.
 - **Using `ReceiveAndDelete` to test the consumer's settlement logic.** You can't assert Complete vs
   Abandon vs DeadLetter if the broker already deleted it. *Fix:* peek-lock when settlement is under test.
 
 ## Examples
 
-**End-to-end: a consume → process → republish flow, asserted on both the side-message and the DLQ for the
-poison case.**
+**End-to-end: a consume → process → republish flow, asserted on the side-message.** The poison case of the same
+consumer is the DLQ test above.
 
 ```csharp
 public class FulfilmentConsumerTests : ServiceBusFixture
 {
     private ServiceBusClient _client = null!;
+    private ServiceBusSeeder _seeder = null!;
     private ServiceBusProbe _probe = null!;
 
     [SetUp]
     public async Task SetUp()
     {
         _client = new ServiceBusClient(ConnectionString);
+        _seeder = new ServiceBusSeeder(_client);
         _probe = new ServiceBusProbe(_client);
-        await _probe.DrainAsync("orders");          // independent tests — start from empty
+        await _probe.DrainAsync("orders");
         await _probe.DrainAsync("shipments");
     }
 
@@ -428,35 +501,18 @@ public class FulfilmentConsumerTests : ServiceBusFixture
     public async Task TearDown() => await _client.DisposeAsync();
 
     [Test]
-    public async Task Should_publish_ShipmentReady_When_a_valid_OrderPaid_is_consumed()
+    public async Task Should_AnnounceTheShipment_When_TheOrderIsPaid()
     {
-        var orderId = Guid.NewGuid();
-        await using var sender = _client.CreateSender("orders");
-        await sender.SendMessageAsync(new ServiceBusMessage(BinaryData.FromObjectAsJson(new OrderPaid(orderId)))
+        Guid orderId = Guid.NewGuid();
+
+        await _seeder.SendAsync("orders", new OrderPaid(orderId), correlationId: orderId.ToString());
+
+        ReceivedMessage<ShipmentReady> ready = await _probe.ReceiveAsync<ShipmentReady>("shipments", TimeSpan.FromSeconds(10));
+        Assert.Multiple(() =>
         {
-            Subject = "OrderPaid", ContentType = "application/json", CorrelationId = orderId.ToString(),
+            Assert.That(ready.Body.OrderId, Is.EqualTo(orderId), "order the shipment belongs to");
+            Assert.That(ready.CorrelationId, Is.EqualTo(orderId.ToString()), "correlation id");
         });
-
-        // The SUT consumer processes "orders" and republishes onto "shipments".
-        await using var shipments = _client.CreateReceiver(
-            "shipments", new ServiceBusReceiverOptions { ReceiveMode = ServiceBusReceiveMode.ReceiveAndDelete });
-        var ready = await shipments.ReceiveMessageAsync(maxWaitTime: TimeSpan.FromSeconds(10));
-
-        Assert.That(ready, Is.Not.Null, "consumer did not republish a ShipmentReady message");
-        Assert.That(ready!.CorrelationId, Is.EqualTo(orderId.ToString()));   // correlation preserved
-    }
-
-}
-```
-
-```csharp
-public sealed class ServiceBusProbe(ServiceBusClient client)
-{
-    public async Task DrainAsync(string queue)
-    {
-        await using var receiver = client.CreateReceiver(
-            queue, new ServiceBusReceiverOptions { ReceiveMode = ServiceBusReceiveMode.ReceiveAndDelete });
-        while (await receiver.ReceiveMessageAsync(maxWaitTime: TimeSpan.FromMilliseconds(500)) is not null) { }
     }
 }
 ```
@@ -465,18 +521,18 @@ Lifecycle for this test:
 1. `[OneTimeSetUp]` (in `ServiceBusFixture`) boots the emulator + SQL Edge once; the connection string is
    surfaced. Entities come from `Config.json`.
 2. `[SetUp]` drains the queues so the test starts from empty — tests stay independent and order-free.
-3. The test seeds an input message; the running SUT consumer republishes; the test **long-polls** the
-   output queue (the condition-wait) and asserts correlation was preserved.
+3. The test seeds an input message; the running SUT consumer processes `orders` and republishes onto `shipments`; the
+   probe **long-polls** the output queue (the condition-wait) and the test asserts correlation was preserved.
 4. `[TearDown]` disposes the client; `[OneTimeTearDown]` disposes the broker.
 
-**Test-data builder for message payloads (4+ fields → builder, per the global rules).**
+**Test-data builder for message payloads (4+ fields → builder, per the global rules).** `OrderBuilder` carries
+`WithTotal(...)`, `WithCustomer(...)` and `Build()`: see `qa-dotnet:test-data-builder`.
 
 ```csharp
 public static class Orders
 {
     public static OrderBuilder Pending() => new OrderBuilder().WithStatus("Pending");
 }
-// OrderBuilder.WithTotal(...).WithCurrency(...).WithCustomer(...).Build() — see qa/dotnet/skills/test-data-builder
 ```
 
 ## Rules (hard constraints)
@@ -490,13 +546,13 @@ public static class Orders
   when the test only reads. Never leave a lock to expire and redeliver into the next test.
 - **Independent tests:** unique queue/subscription per fixture **or** drain-to-empty in `[SetUp]`; integration
   fixtures `[Parallelizable(ParallelScope.None)]` unless verified isolated.
-- Assert the **fact**, not the absence: `ReceiveMessageAsync` returning `null` is a *failed* produce — assert
-  `Is.Not.Null` before reading the body.
+- Assert the **fact**, not the absence: `ReceiveMessageAsync` returning `null` is a *failed* produce, and the
+  probe's `Receive` throws on it.
 - **Async all the way** — `await` every Service Bus call; `await using` clients/senders/receivers; never
   `.Result` / `.Wait()`.
 - Local broker = the **emulator via Testcontainers** (pinned image + SQL Edge sidecar + `Config.json`); a
   cloud test namespace's connection string/token comes from **env, read lazily, never logged**.
-- Test names `Should_X_When_Y`; one logical assertion per test; builders for 4+-field payloads; structured
+- Test names `Should_<Outcome>_When_<Condition>`; one logical assertion per test; builders for 4+-field payloads; structured
   logging; no secrets in code.
 
 ## Cross-references

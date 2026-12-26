@@ -15,10 +15,10 @@ public class AuthSetup
     [OneTimeSetUp]
     public async Task SaveSignedInState()
     {
-        using var playwright = await Playwright.CreateAsync();
-        await using var browser = await playwright[PlaywrightSettingsProvider.BrowserName].LaunchAsync(PlaywrightSettingsProvider.LaunchOptions);
-        var context = await browser.NewContextAsync(new() { BaseURL = BaseTest.RequiredEnv("BASE_URL") });
-        var page = await context.NewPageAsync();
+        using IPlaywright playwright = await Playwright.CreateAsync();
+        await using IBrowser browser = await playwright[PlaywrightSettingsProvider.BrowserName].LaunchAsync(PlaywrightSettingsProvider.LaunchOptions);
+        IBrowserContext context = await browser.NewContextAsync(new() { BaseURL = BaseTest.RequiredEnv("BASE_URL") });
+        IPage page = await context.NewPageAsync();
 
         await new LoginPage(page).SignInAsync(new LoginPage.Credentials(BaseTest.RequiredEnv("E2E_USER"), BaseTest.RequiredEnv("E2E_PASSWORD")));
         await Expect(new HomePage(page).Greeting, "greeting before saving the signed-in state").ToBeVisibleAsync();

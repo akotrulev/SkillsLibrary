@@ -131,8 +131,8 @@ Known issues, open or regressed on 2026-10-10:
 
 - **The video is lost if the page closes before `stop()`** (issue #41608). Stop first, always.
 - `BaseTest`'s own video and trace already run a screencast on every page. When one is running, its
-  configuration wins over the size passed to `start()`; whether the receipt's path is still written beside
-  the running video has not been run in this library.
+  configuration wins over the size passed to `start()`. The receipt's own file is still written beside the running
+  video (run with 1.63 on 2026-12-26: 800×450, playable).
 - Tracing clamps the capture size and pads with grey (#42274).
 - There is no `saveAs`; the path is local to the client process even against a remote browser (#42392).
 

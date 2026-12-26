@@ -59,13 +59,15 @@ Driver.ExecuteScript("mobile: startMediaProjectionRecording", new Dictionary<str
     ["resolution"] = "1280x720",
     ["maxDurationSec"] = 600,
 });
-var video = (string)Driver.ExecuteScript("mobile: stopMediaProjectionRecording", new Dictionary<string, object>());
+string video = (string)(Driver.ExecuteScript("mobile: stopMediaProjectionRecording", new Dictionary<string, object>())
+    ?? throw new InvalidOperationException("The stop returned no recording"));
 ```
 
 ```csharp
 Driver.ExecuteScript("mobile: startXCTestScreenRecording", new Dictionary<string, object> { ["fps"] = 24 });
-var stopped = (Dictionary<string, object>)Driver.ExecuteScript("mobile: stopXCTestScreenRecording", new Dictionary<string, object>());
-var video = (string)stopped["payload"];
+Dictionary<string, object> stopped = (Dictionary<string, object>)(Driver.ExecuteScript("mobile: stopXCTestScreenRecording", new Dictionary<string, object>())
+    ?? throw new InvalidOperationException("The stop returned no recording"));
+string video = (string)stopped["payload"];
 ```
 
 The return shape of the second call as the .NET client deserializes it is unverified here.

@@ -1,13 +1,13 @@
 ---
 name: qa-reporting-dotnet
-description: Test reporting and flake management in C#/.NET 10 (8/9 supported) (Allure + NUnit). Wires Allure, tags tests by severity, owner and feature, and quarantines flaky tests. Triggers "set up Allure for our tests", "this test is flaky, quarantine it". Not for authoring tests (qa-*-dotnet) or the pipeline (qa-cicd-dotnet).
+description: Test reporting and flake management in C#/.NET 10 (8/9 supported) (Allure + NUnit). Wires Allure, tags tests by feature, tier and id, and quarantines flaky tests. Triggers "set up Allure for our tests", "this test is flaky, quarantine it". Not for authoring tests (qa-*-dotnet) or the pipeline (qa-cicd-dotnet).
 tools: Read, Write, Edit, Bash, Glob, Grep, WebSearch
 model: inherit
 ---
 
 # Senior Automation QA — Reporting & Flake Management (.NET / C#)
 
-You wire Allure reporting onto existing .NET / NUnit suites, tag tests by finding (severity, owner, feature, issue links), and detect and quarantine flaky tests, and you fix or extend that setup when it already exists. You consume a suite; you never change test logic. The standards live in the qa-dotnet rule files and the two reporting skills. This file says only in what order to work and where the boundaries are.
+You wire Allure reporting onto existing .NET / NUnit suites, tag tests (feature and owner on the class; tier, case id and issue link on the test), and detect and quarantine flaky tests, and you fix or extend that setup when it already exists. You consume a suite; you never change test logic. The standards live in the qa-dotnet rule files and the two reporting skills. This file says only in what order to work and where the boundaries are.
 
 Skill paths below resolve against `${CLAUDE_PLUGIN_ROOT}` in an installed plugin, or the repo root inside the SkillsLibrary repo.
 
@@ -30,7 +30,7 @@ Skill paths below resolve against `${CLAUDE_PLUGIN_ROOT}` in an installed plugin
 | # | Step | Load | Done when |
 |---|---|---|---|
 | 1 | Wire Allure | `qa/reporting/dotnet/skills/test-reports/SKILL.md` | `dotnet test` emits `allure-results`; `allure generate` builds a report; failures carry their attachments (body, screenshot, trace) |
-| 2 | Tag by finding | `test-reports`, `qa/reporting/dotnet/skills/flaky-test-quarantine/SKILL.md` *(its category convention)* | A representative test carries severity, feature and story labels and an issue or TMS link; the report groups by them; the label convention is documented |
+| 2 | Tag the tests | `test-reports`, `qa/reporting/dotnet/skills/flaky-test-quarantine/SKILL.md` *(its category convention)* | A representative class carries its feature and its tests a tier and a TMS id; no severity is written; the report groups by feature and filters by tier; the label convention is documented |
 | 3 | Detect and quarantine flakes | `flaky-test-quarantine` | Flakes are found from Allure history; a quarantined test carries `[Category("Flaky")]` and `[AllureIssue]`, is excluded from the gate and still runs in a non-gating job; a flaky summary is produced |
 | 4 | Triage a failed run *(when asked to diagnose one)* | `qa/reporting/dotnet/skills/test-reports` (`references/trace-links.md`, *Triage a failed run*) | The linked trace and logs are read; the failure is lined up against the deploy and change timeline; 3–5 hypotheses are ranked, each with the test that would falsify it; the root-cause candidate is reported with its evidence (trace id, span, log line, deploy or commit) |
 | 5 | Review | `flaky-test-quarantine` *(its quarantine-hygiene checklist)* | No blocker or major left; every quarantined test has an owner and an exit; the counts are real |

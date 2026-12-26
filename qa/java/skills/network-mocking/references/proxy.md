@@ -26,8 +26,8 @@ the same in-process, with no CA and no extra port.
 
 > **The library is archived.** `com.browserup:browserup-proxy-core` (the BrowserMob successor) had its last
 > release, **2.1.2**, in December 2020 (Maven Central, checked 2026-10-11), and its GitHub repository is
-> archived. It still runs the moves below, but it gets no fixes and was not exercised on Java 21 by this
-> skill. Keep it where a suite already uses it; for a new suite, weigh a maintained external proxy
+> archived. It still runs the moves below (last run on Java 21 with Chrome 159 on 2026-12-26, over plain HTTP), but it gets
+> no fixes. Keep it where a suite already uses it; for a new suite, weigh a maintained external proxy
 > (mitmproxy, or WireMock 3 in proxy mode) — neither is taught here.
 
 ## Stack
@@ -35,8 +35,10 @@ the same in-process, with no CA and no extra port.
 | Artifact | Version | Note |
 |---|---|---|
 | `com.browserup:browserup-proxy-core` | 2.1.2 | Exact; the last release |
+| `io.netty:netty-codec-http` | 4.1.50.Final | The proxy brings Netty at run time only, and `failPostWith` compiles against it; its own version |
+| `com.google.code.gson:gson` | 2.15.0 | Reads the captured bodies |
 | `org.seleniumhq.selenium:selenium-java` | 4.51.0 | The client under test (Maven Central, 2026-10-11) |
-| `org.testng:testng` / `org.assertj:assertj-core` | 7.12.0 / 3.27.7 | As in the Playwright lane |
+| `org.testng:testng` | 7.12.0 | As in the Playwright lane |
 
 The fixture lives in `src/test/java/<pkg>/support/proxy/`. A recorded HAR lands in
 `build/playwright-artifacts/<Class>.<method>.har` — the folder the Java CI references already upload on
@@ -72,7 +74,7 @@ failure, so a proxy run's evidence travels with the rest.
 | Read the recording | `getHar().getLog().getEntries()` | `entry.getRequest().getMethod()` is a `HttpMethod` **enum**; `getUrl()`, `getPostData().getText()`, `getHeaders()` |
 | Short-circuit a request | `addRequestFilter((request, contents, messageInfo) -> response)` | A non-null `HttpResponse` answers without reaching the network |
 | Add latency | `setLatency(ms, TimeUnit.MILLISECONDS)` | A real delay on every request, inside the proxy — not a test sleep |
-| Wait for the network to settle | `waitForQuiescence(quietMs, timeoutMs, TimeUnit.MILLISECONDS)` | Returns `false` on timeout |
+| Wait for the network to settle | `waitForQuiescence(quietMs, timeoutMs, TimeUnit.MILLISECONDS)` | Returns `false` on timeout. Counts every request of the client, the browser's own included (§1) |
 | Stop | `stop()` | In `@AfterMethod(alwaysRun = true)` |
 
 ## 1. The fixture — `support/proxy/ProxyControls.java`
@@ -85,6 +87,8 @@ import com.browserup.bup.BrowserUpProxyServer;
 import com.browserup.bup.proxy.CaptureType;
 import com.browserup.harreader.model.Har;
 import com.browserup.harreader.model.HarEntry;
+import com.browserup.harreader.model.HttpMethod;
+import com.google.gson.Gson;
 import io.netty.handler.codec.http.DefaultFullHttpResponse;
 import io.netty.handler.codec.http.HttpResponseStatus;
 import io.netty.handler.codec.http.HttpVersion;
@@ -97,7 +101,7 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 public final class ProxyControls {
-    private static final long QUIET_PERIOD_MS = 500;
+    private static final Gson GSON = new Gson();
     private static final Path ARTIFACTS = Path.of("build", "playwright-artifacts");
 
     private final BrowserUpProxy proxy;
@@ -134,11 +138,19 @@ public final class ProxyControls {
         proxy.setLatency(millis, TimeUnit.MILLISECONDS);
     }
 
-    public List<HarEntry> settledEntries(long timeoutMs) {
-        if (!proxy.waitForQuiescence(QUIET_PERIOD_MS, timeoutMs, TimeUnit.MILLISECONDS)) {
-            throw new IllegalStateException("Network traffic did not settle within " + timeoutMs + " ms");
-        }
-        return proxy.getHar().getLog().getEntries();
+    public <T> List<T> bodiesPostedTo(String path, Class<T> type) {
+        return recordedEntries().stream()
+                .map(HarEntry::getRequest)
+                .filter(request -> request.getMethod() == HttpMethod.POST && request.getUrl().endsWith(path))
+                .map(request -> GSON.fromJson(request.getPostData().getText(), type))
+                .toList();
+    }
+
+    public List<String> requestedUrlsWith(String urlPart) {
+        return recordedEntries().stream()
+                .map(entry -> entry.getRequest().getUrl())
+                .filter(url -> url.contains(urlPart))
+                .toList();
     }
 
     public void keepScrubbedHar(String evidenceName) throws IOException {
@@ -147,6 +159,10 @@ public final class ProxyControls {
                 header.getName().equalsIgnoreCase("Authorization") || header.getName().equalsIgnoreCase("Cookie")));
         Files.createDirectories(ARTIFACTS);
         har.writeTo(ARTIFACTS.resolve(evidenceName + ".har").toFile());
+    }
+
+    private List<HarEntry> recordedEntries() {
+        return proxy.getHar().getLog().getEntries();
     }
 
     public void stop() {
@@ -159,8 +175,11 @@ public final class ProxyControls {
   compiled against Selenium 3.
 - `setTrustAllServers(true)` makes the **proxy** trust upstream servers. It does **not** make the browser
   trust the proxy — that is the CA step (§2).
-- `settledEntries` waits on `waitForQuiescence` — the network quiet for 500 ms, within a deadline — and fails
-  loudly when the deadline passes, instead of returning a half-recorded HAR.
+- **The HAR is read after a signal from the page**, here the message `placeOrder()` waits for: a request is in the HAR as soon as the
+  browser has sent it. `waitForQuiescence` is no such signal with Chrome, whose own calls (updates, autofill) pass through the
+  proxy and are counted: a run on Chrome 159 never settled.
+- **A test reads named values:** `bodiesPostedTo` deserializes the POST bodies, `requestedUrlsWith` filters the URLs.
+- `getMethod()` is BrowserUp's `HttpMethod` enum. A comparison with a `String` is always false.
 - The HAR is scrubbed of `Authorization` and `Cookie` request headers before it is written.
 
 ## 2. The lifecycle and the client
@@ -221,73 +240,69 @@ public abstract class ProxyTest {
 ```java
 package com.example.uitests.tests;
 
-import com.browserup.harreader.model.HarEntry;
-import com.browserup.harreader.model.HttpMethod;
 import com.example.uitests.pages.CartPage;
+import com.example.uitests.support.CheckoutRequest;
 import com.example.uitests.support.proxy.ProxyTest;
+import io.qameta.allure.Feature;
+import org.testng.Assert;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
+import org.testng.asserts.SoftAssert;
 
-import java.util.regex.Pattern;
+import java.net.HttpURLConnection;
+import java.util.List;
 
-import static org.assertj.core.api.Assertions.assertThat;
-
+@Feature("Checkout")
 public class CheckoutProxyTest extends ProxyTest {
     private CartPage cartPage;
 
     @BeforeMethod(alwaysRun = true)
-    public void createPages() {
-        cartPage = new CartPage(driver);
-    }
-
-    @Test
-    public void Should_PostCartTotal_When_OrderIsPlaced() {
+    public void recordAndOpenTheCart() {
         proxy.recordPage("Checkout");
+        cartPage = new CartPage(driver);
         cartPage.open();
-
-        cartPage.placeOrder();
-
-        assertThat(proxy.settledEntries(10_000))
-                .filteredOn(entry -> entry.getRequest().getMethod() == HttpMethod.POST
-                        && entry.getRequest().getUrl().endsWith("/api/checkout"))
-                .extracting(entry -> entry.getRequest().getPostData().getText())
-                .as("checkout POST bodies")
-                .containsExactly("{\"totalMinor\":15000,\"currency\":\"EUR\"}");
     }
 
-    @Test
-    public void Should_NotCallLegacyPricing_When_CartIsRecalculated() {
-        proxy.recordPage("Recalculate");
-        cartPage.open();
-
-        cartPage.recalculate();
-
-        assertThat(proxy.settledEntries(10_000))
-                .extracting(entry -> entry.getRequest().getUrl())
-                .as("legacy pricing calls")
-                .noneMatch(url -> Pattern.compile("/api/legacy-pricing").matcher(url).find());
-    }
-
-    @Test
-    public void Should_ShowErrorBanner_When_CheckoutReturns500() {
-        proxy.failPostWith("/api/checkout", 500);
-        cartPage.open();
-
+    @Test(groups = {"checkout", "critical"})
+    public void Should_ChargeTheCartTotalOnce_When_TheOrderIsPlaced() {
         cartPage.placeOrder();
 
-        assertThat(cartPage.errorBannerText()).as("error banner").isEqualTo("We couldn't place your order");
+        List<CheckoutRequest> checkouts = proxy.bodiesPostedTo("/api/checkout", CheckoutRequest.class);
+        Assert.assertEquals(checkouts, List.of(new CheckoutRequest(15_000, "EUR")), "checkout POSTs seen by the proxy: " + checkouts);
+    }
+
+    @Test(groups = {"checkout", "critical"})
+    public void Should_ChargeNothing_When_TheCartIsAboveTheOrderLimit() {
+        cartPage.setQuantity(100);
+
+        String message = cartPage.placeOrder();
+
+        List<String> checkouts = proxy.requestedUrlsWith("/api/checkout");
+        SoftAssert softly = new SoftAssert();
+        softly.assertEquals(message, "Orders above €10,000 need approval.", "message above the order limit");
+        softly.assertEquals(checkouts, List.of(), "checkout calls seen by the proxy: " + checkouts);
+        softly.assertAll();
+    }
+
+    @Test(groups = {"checkout", "critical"})
+    public void Should_KeepTheCart_When_TheCheckoutFails() {
+        proxy.failPostWith("/api/checkout", HttpURLConnection.HTTP_INTERNAL_ERROR);
+
+        String message = cartPage.placeOrder();
+
+        SoftAssert softly = new SoftAssert();
+        softly.assertEquals(message, "We couldn't place your order. Nothing was charged.", "message after the failed checkout");
+        softly.assertEquals(cartPage.total(), "€150.00", "cart total after the failed checkout");
+        softly.assertAll();
     }
 }
 ```
 
 - `recordPage` (and any filter) goes **before** the action; registered afterwards, it misses the request.
-- `getMethod()` is BrowserUp's `HttpMethod` enum — a `String` comparison is always false and would make the
-  first test impossible to pass.
-- `containsExactly` on the bodies is one expected value: exactly one checkout POST, with this body. The body
-  string is compared as sent; a client that reorders fields needs a parsed comparison instead.
-- `CartPage` is a Selenium page object over `data-testid` locators (`Cart.PlaceOrder`, `Cart.Recalculate`,
-  `Cart.Total`, `Cart.ErrorBanner`). `placeOrder()` and `recalculate()` return once the client shows the result,
-  with a `WebDriverWait` on the element — so "not called" is read after a real completion signal.
+- One expected list on the bodies says two things: exactly one checkout POST, with this body. A second charge fails it.
+- `CartPage` is a Selenium page object over `data-testid` locators (`Cart.Quantity`, `Cart.PlaceOrder`, `Cart.Total`,
+  `Cart.Message`). `placeOrder()` clicks, waits for the message with a `WebDriverWait` and returns its text — so "not called" is
+  read after a real completion signal.
 - To add latency instead of a fault, `proxy.addLatency(2_000)` before the action: a real delay inside the proxy,
   never a `Thread.sleep` in the test.
 
@@ -295,9 +310,8 @@ public class CheckoutProxyTest extends ProxyTest {
 
 - One proxy and one client per test, created in `@BeforeMethod(alwaysRun = true)` and stopped in
   `@AfterMethod(alwaysRun = true)`; no `try`/`finally` in a test.
-- `recordPage` and filters before the action; read the HAR through `settledEntries`, which fails when the
-  network does not settle.
-- Compare `getMethod()` to `HttpMethod` constants, never to a `String`.
+- `recordPage` and filters before the action; read the HAR through a named method of `ProxyControls`, after the
+  page has shown its answer.
 - HTTPS interception needs the client to trust the proxy CA; `setTrustAllServers` is about the upstream side
   only.
 - Locators are `data-testid`, PascalCase dot-separated, inside page objects.
@@ -308,7 +322,7 @@ public class CheckoutProxyTest extends ProxyTest {
 
 - No proxy that the client is not pointed at — it intercepts nothing.
 - No HTTPS interception without the CA step.
-- No `Thread.sleep` to "wait for the request" — `settledEntries` or a client signal.
+- No `Thread.sleep` to "wait for the request" — a client signal, such as the message `placeOrder()` waits for.
 - No raw `addRequestFilter(...)` in a test — a `ProxyControls` method with an intent name.
 - No proxy where a Playwright `page.route` would do.
 
@@ -316,7 +330,7 @@ public class CheckoutProxyTest extends ProxyTest {
 
 1. Confirm the client, the intent and whether the target is HTTPS.
 2. Add an intent method to `ProxyControls`; extend `ProxyTest` (or add its two lines to the Selenium base).
-3. Register recording or filters before the action; assert on `settledEntries` or a client-visible state.
+3. Register recording or filters before the action; assert on `bodiesPostedTo`, `requestedUrlsWith` or a client-visible state.
 4. Run `./gradlew test`. In CI, trust the CA before the browser starts; a failed run's HAR is uploaded with
    `build/playwright-artifacts/`.
 

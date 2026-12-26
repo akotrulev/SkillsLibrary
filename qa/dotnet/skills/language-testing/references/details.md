@@ -10,9 +10,7 @@
 - Examples
 
 Sections moved out of SKILL.md for on-demand loading. Read what the task needs. Every browser fixture here
-derives from `BaseTest` (`qa/dotnet/skills/ui-test-author/playwright/assets/BaseTest.cs`) and takes its culture
-as a fixture parameter, exactly as SKILL.md §1 shows; the `ContextOptions()` override is the same four lines in
-each.
+derives from `LocalizedTest` (SKILL.md §1), which takes the culture as a fixture parameter.
 
 ## 0. Page objects
 
@@ -35,14 +33,12 @@ public sealed class LandingPage(IPage page)
 {
     public ILocator Heading { get; } = page.GetByRole(AriaRole.Heading, new() { Level = 1 }).Describe("Landing heading");
 
-    public ILocator Greeting { get; } = page.GetByTestId("Home.Greeting").Describe("Home greeting");
-
     public async Task OpenAsync() => await page.GotoAsync("/");
 }
 
 public sealed class CartPage(IPage page)
 {
-    public ILocator Total { get; } = page.GetByTestId("Cart.Total").Describe("Cart total");
+    public ILocator DeliveryNote { get; } = page.GetByTestId("Cart.DeliveryNote").Describe("Cart delivery note");
 
     public async Task OpenAsync() => await page.GotoAsync("/cart");
 }
@@ -65,9 +61,9 @@ public sealed class AppShellPage(IPage page)
     public async Task<ScreenSide> NavigationSideAsync()
     {
         await Navigation.WaitForAsync();
-        var box = await Navigation.BoundingBoxAsync()
+        LocatorBoundingBoxResult box = await Navigation.BoundingBoxAsync()
             ?? throw new InvalidOperationException("The main navigation has no bounding box");
-        var viewportWidth = page.ViewportSize?.Width
+        int viewportWidth = page.ViewportSize?.Width
             ?? throw new InvalidOperationException("The context has no fixed viewport");
         return box.X + box.Width / 2 > viewportWidth / 2f ? ScreenSide.Right : ScreenSide.Left;
     }
@@ -98,12 +94,12 @@ public sealed class CheckoutPage(IPage page)
 - `NavigationSideAsync()` measures **after** a wait for the navigation, and reads the context's viewport
   (`BaseTest` contexts have the runsettings default; a fixture that sets `ViewportSize` changes it).
 - `VisibleTextsAsync()` and `PayLabelOverflowsAsync()` are reads, called after `OpenAsync()` has waited for the
-  page; the pseudo-loc tests below decide what the result means.
+  page.
 
 ## 3. Pseudo-localization — surface hardcoded strings and truncation (idea #3)
 
 Transform every source value: accent the letters, expand ~40%, wrap in sentinel brackets. Load it as a real
-culture (`en-XA`). Then **every visible string must be wrapped** — an unwrapped string is hardcoded and bypassed
+culture (`qps-ploc`). Then **every visible string must be wrapped** — an unwrapped string is hardcoded and bypassed
 i18n.
 
 ```csharp
@@ -124,64 +120,62 @@ public static class Pseudo
 
     public static string Localize(string text)
     {
-        var accented = new StringBuilder();
-        var insidePlaceholder = false;
-        foreach (var character in text)
+        StringBuilder accented = new();
+        bool insidePlaceholder = false;
+        foreach (char character in text)
         {
             insidePlaceholder = character == '{' || (insidePlaceholder && character != '}');
             accented.Append(insidePlaceholder ? character.ToString() : Accents.GetValueOrDefault(char.ToLowerInvariant(character), character.ToString()));
         }
-        var padding = new string('~', (int)Math.Ceiling(accented.ToString().Count(char.IsLetter) * 0.4));
+        string padding = new('~', (int)Math.Ceiling(accented.ToString().Count(char.IsLetter) * 0.4));
         return $"{Open}{accented}{padding}{Close}";
     }
+
+    public static IReadOnlyList<string> Unmarked(IEnumerable<string> texts) =>
+        [.. texts.Select(text => text.Trim()).Where(text => text.Length > 1 && !text.Contains(Open.Trim()) && !text.Contains(Close.Trim()))];
 }
 ```
 
-`Localize` is the build-side transform that produces the `en-XA` resources; it leaves `{0}` placeholders
-untouched. Its own unit tests are plain NUnit, no browser.
+Use `qps-ploc`, the pseudo culture the .NET SDK knows: it builds and copies `Common.qps-ploc.resx` like any other
+language. A `Common.en-XA.resx` compiles into the main assembly instead, and the app silently serves the fallback language.
+Add `qps-ploc` to the app's supported cultures in the test environments.
+
+`Localize` is the build-side transform that produces the `qps-ploc` resources; it leaves `{0}` placeholders
+untouched. `Unmarked` returns the texts that did not come from it, hardcoded and bypassing i18n.
 
 ```csharp
 using Example.UiTests.Pages;
 using Example.UiTests.Support;
-using Microsoft.Playwright;
 using NUnit.Framework;
 
 namespace Example.UiTests.Tests;
 
-[TestFixture("en-XA", "UTC")]
-public class PseudoI18nTests(string locale, string timezoneId) : BaseTest
+[TestFixture("qps-ploc", "UTC")]
+public sealed class PseudoI18nTests(string locale, string timezoneId) : LocalizedTest(locale, timezoneId)
 {
     private CheckoutPage _checkout = null!;
 
-    public override BrowserNewContextOptions ContextOptions()
-    {
-        var options = base.ContextOptions();
-        options.Locale = locale;
-        options.TimezoneId = timezoneId;
-        return options;
-    }
-
     [SetUp]
-    public void CreatePages() => _checkout = new CheckoutPage(Page);
+    public async Task OpenCheckout()
+    {
+        _checkout = new CheckoutPage(Page);
+        await _checkout.OpenAsync();
+    }
 
     [Test]
     public async Task Should_WrapEveryVisibleString_When_RenderedInThePseudoLocale()
     {
-        await _checkout.OpenAsync();
+        IReadOnlyList<string> hardcoded = Pseudo.Unmarked(await _checkout.VisibleTextsAsync());
 
-        var leaks = (await _checkout.VisibleTextsAsync())
-            .Select(text => text.Trim())
-            .Where(text => text.Length > 1 && !text.Contains(Pseudo.Open) && !text.Contains(Pseudo.Close))
-            .ToList();
-        Assert.That(leaks, Is.Empty, $"hardcoded strings bypassing i18n: {string.Join(" | ", leaks)}");
+        Assert.That(hardcoded, Is.Empty, "strings bypassing i18n");
     }
 
     [Test]
     public async Task Should_FitThePayLabel_When_TheTextExpands()
     {
-        await _checkout.OpenAsync();
+        bool overflows = await _checkout.PayLabelOverflowsAsync();
 
-        Assert.That(await _checkout.PayLabelOverflowsAsync(), Is.False, "the pay button truncates its pseudo-localized label");
+        Assert.That(overflows, Is.False, "the pay button cuts off its pseudo-localized label");
     }
 }
 ```
@@ -196,75 +190,72 @@ tryParents: false)` returns **only** that culture's keys, so a missing key shows
 invariant set. Gate the build on it.
 
 ```csharp
-using System.Collections;
-using System.Globalization;
-using System.Resources;
-using System.Text.RegularExpressions;
+using Example.UiTests.Support;
 using NUnit.Framework;
 
 namespace Example.UiTests.Tests;
 
-public class CoverageI18nTests
+[TestFixture("de")]
+[TestFixture("ar")]
+public sealed class CoverageI18nTests(string culture)
 {
-    private static IEnumerable<string> Targets() => ["de", "ar"];
+    [Test]
+    public void Should_HaveNoMissingKeys_When_ComparedToTheSource() =>
+        Assert.That(ResxCatalog.MissingKeys(culture), Is.Empty, $"keys missing in {culture}");
 
-    [TestCaseSource(nameof(Targets))]
-    public void Should_HaveNoMissingKeys_When_ComparedToTheSource(string culture)
-    {
-        var target = ResxCatalog.Keys(culture);
+    [Test]
+    public void Should_HaveNoEmptyValues_When_Translated() =>
+        Assert.That(ResxCatalog.EmptyKeys(culture), Is.Empty, $"empty entries in {culture}");
 
-        var missing = ResxCatalog.Keys("en").Keys.Where(key => !target.ContainsKey(key)).Order().ToList();
+    [Test]
+    public void Should_HaveNoOrphanKeys_When_ComparedToTheSource() =>
+        Assert.That(ResxCatalog.OrphanKeys(culture), Is.Empty, $"keys only {culture} has");
 
-        Assert.That(missing, Is.Empty, $"{culture} is missing: {string.Join(", ", missing)}");
-    }
-
-    [TestCaseSource(nameof(Targets))]
-    public void Should_HaveNoEmptyValues_When_Translated(string culture)
-    {
-        var empty = ResxCatalog.Keys(culture).Where(entry => string.IsNullOrWhiteSpace(entry.Value)).Select(entry => entry.Key).Order().ToList();
-
-        Assert.That(empty, Is.Empty, $"{culture} has empty entries: {string.Join(", ", empty)}");
-    }
-
-    [TestCaseSource(nameof(Targets))]
-    public void Should_HaveNoOrphanKeys_When_ComparedToTheSource(string culture)
-    {
-        var source = ResxCatalog.Keys("en");
-
-        var orphans = ResxCatalog.Keys(culture).Keys.Where(key => !source.ContainsKey(key)).Order().ToList();
-
-        Assert.That(orphans, Is.Empty, $"{culture} has orphan keys: {string.Join(", ", orphans)}");
-    }
-
-    [TestCaseSource(nameof(Targets))]
-    public void Should_KeepPlaceholdersIdentical_When_Translated(string culture)
-    {
-        var source = ResxCatalog.Keys("en");
-        var target = ResxCatalog.Keys(culture);
-
-        var drifted = source.Keys
-            .Where(key => target.ContainsKey(key) && !ResxCatalog.Placeholders(source[key]).SequenceEqual(ResxCatalog.Placeholders(target[key])))
-            .Order()
-            .ToList();
-
-        Assert.That(drifted, Is.Empty, $"{culture} placeholder mismatch: {string.Join(", ", drifted)}");
-    }
+    [Test]
+    public void Should_KeepPlaceholdersIdentical_When_Translated() =>
+        Assert.That(ResxCatalog.KeysWithDriftedPlaceholders(culture), Is.Empty, $"placeholders changed in {culture}");
 }
+```
+
+```csharp
+using System.Collections;
+using System.Globalization;
+using System.Resources;
+using System.Text.RegularExpressions;
+
+namespace Example.UiTests.Support;
 
 public static class ResxCatalog
 {
+    private const string SourceCulture = "en";
     private static readonly ResourceManager Resources = new("MyApp.Resources.Common", typeof(MyApp.Marker).Assembly);
     private static readonly Regex Placeholder = new(@"\{\d+}");
 
-    public static Dictionary<string, string> Keys(string culture)
+    public static IReadOnlyList<string> MissingKeys(string culture) => [.. Entries(SourceCulture).Keys.Except(Entries(culture).Keys).Order()];
+
+    public static IReadOnlyList<string> OrphanKeys(string culture) => [.. Entries(culture).Keys.Except(Entries(SourceCulture).Keys).Order()];
+
+    public static IReadOnlyList<string> EmptyKeys(string culture) =>
+        [.. Entries(culture).Where(entry => string.IsNullOrWhiteSpace(entry.Value)).Select(entry => entry.Key).Order()];
+
+    public static IReadOnlyList<string> KeysWithDriftedPlaceholders(string culture)
     {
-        var info = culture == "en" ? CultureInfo.InvariantCulture : CultureInfo.GetCultureInfo(culture);
-        var set = Resources.GetResourceSet(info, createIfNotExists: true, tryParents: false)
+        Dictionary<string, string> source = Entries(SourceCulture);
+        return [.. Entries(culture)
+            .Where(entry => source.ContainsKey(entry.Key) && !Placeholders(entry.Value).SequenceEqual(Placeholders(source[entry.Key])))
+            .Select(entry => entry.Key)
+            .Order()];
+    }
+
+    private static Dictionary<string, string> Entries(string culture)
+    {
+        CultureInfo info = culture == SourceCulture ? CultureInfo.InvariantCulture : CultureInfo.GetCultureInfo(culture);
+        ResourceSet set = Resources.GetResourceSet(info, createIfNotExists: true, tryParents: false)
             ?? throw new InvalidOperationException($"No resource set for '{culture}'");
         return set.Cast<DictionaryEntry>().ToDictionary(entry => (string)entry.Key, entry => (string?)entry.Value ?? string.Empty);
     }
 
-    public static List<string> Placeholders(string text) => Placeholder.Matches(text).Select(match => match.Value).Order().ToList();
+    private static IEnumerable<string> Placeholders(string text) => Placeholder.Matches(text).Select(match => match.Value).Order();
 }
 ```
 
@@ -273,40 +264,69 @@ The placeholder check catches what a presence check misses: a translator who ren
 
 ## ICU plurals & gender — assert the category, per language
 
-The BCL has no CLDR plural rules; use **ICU4N** (the .NET port of ICU4J). English has two categories
-(one/other), Polish four, Arabic six. Exercise the **boundary counts** the language has, not just 1 and 2.
+The BCL has no CLDR plural rules. English has two categories (one/other), Polish four, Arabic six. Load the message from the
+**app's catalog** — a message written in the test proves the library, not the translation — and exercise the **boundary
+counts** the language has, not just 1 and 2.
+
+- Format with the library the application formats with; below that is the `MessageFormat` package, which carries the CLDR
+  plural rules. ICU4N (the .NET port of ICU4J) keeps its own `MessageFormat` class internal.
+- **ICU4N**'s `PluralRules` names the categories of a language. NuGet has prereleases of it only, so pin the exact version.
 
 ```csharp
-using ICU4N.Globalization;
-using ICU4N.Text;
+using System.Globalization;
+using Example.UiTests.Support;
 using NUnit.Framework;
 
 namespace Example.UiTests.Tests;
 
-public class PluralI18nTests
+public sealed class PluralI18nTests
 {
-    private readonly MessageFormat _english = new("{count, plural, =0 {no items} one {# item} other {# items}}", new UCultureInfo("en"));
-
-    [TestCase(0, "no items")]
-    [TestCase(1, "1 item")]
-    [TestCase(2, "2 items")]
-    [TestCase(5, "5 items")]
-    public void Should_RenderThePluralCategory_When_TheCountIsGivenInEnglish(int count, string expected)
+    [TestCase(1, "1 produkt")]
+    [TestCase(2, "2 produkty")]
+    [TestCase(5, "5 produktów")]
+    [TestCase(22, "22 produkty")]
+    public void Should_UseThePolishPluralForm_When_TheCountIsGiven(int count, string expected)
     {
-        Assert.That(_english.Format(new Dictionary<string, object> { ["count"] = count }), Is.EqualTo(expected));
+        string text = PluralCatalog.Format("cart.items", CultureInfo.GetCultureInfo("pl"), count);
+
+        Assert.That(text, Is.EqualTo(expected), $"cart.items for {count}");
     }
 
-    [Test]
-    public void Should_ReachAllSixCategories_When_ArabicBoundaryCountsAreSelected()
+    [TestCase("en")]
+    [TestCase("pl")]
+    [TestCase("ar")]
+    public void Should_CoverEveryPluralForm_When_TheMessageIsTranslated(string culture)
     {
-        var arabic = PluralRules.ForLocale(new UCultureInfo("ar"));
+        IReadOnlyList<string> missingForms = PluralCatalog.MissingForms("cart.items", CultureInfo.GetCultureInfo(culture));
 
-        var categories = new[] { 0, 1, 2, 3, 11, 100 }.Select(count => arabic.Select(count)).Distinct().ToList();
-
-        Assert.That(categories, Has.Count.EqualTo(6), string.Join(", ", categories));
+        Assert.That(missingForms, Is.Empty, $"plural forms cart.items lacks in {culture}");
     }
 }
 ```
+
+```csharp
+using System.Globalization;
+using ICU4N.Text;
+using Jeffijoe.MessageFormat;
+
+namespace Example.UiTests.Support;
+
+public static class PluralCatalog
+{
+    public static string Format(string key, CultureInfo culture, int count) =>
+        new MessageFormatter(useCache: false)
+            .FormatMessage(Catalog.T(key, culture), new Dictionary<string, object?> { ["count"] = count }, culture);
+
+    public static IReadOnlyList<string> MissingForms(string key, CultureInfo culture)
+    {
+        string message = Catalog.T(key, culture);
+        return [.. PluralRules.GetInstance(culture).Keywords.Where(form => !message.Contains($"{form} {{"))];
+    }
+}
+```
+
+The Polish expectations are literals from the translator's worked example, the one place this skill copies text into a test:
+the count changes the words, so there is no key to compare with.
 
 ## Locale matrix — one journey across every supported culture
 
@@ -315,30 +335,17 @@ its own context with its own `Locale` and `TimezoneId`, and the rows run as para
 
 ```csharp
 [TestFixtureSource(typeof(SupportedLocales), nameof(SupportedLocales.All))]
-public class CheckoutI18nTests(string locale, string timezoneId) : BaseTest
+public sealed class CheckoutI18nTests(string locale, string timezoneId) : LocalizedTest(locale, timezoneId)
 {
-    private readonly CultureInfo _culture = CultureInfo.GetCultureInfo(locale);
-    private CheckoutPage _checkout = null!;
-
-    public override BrowserNewContextOptions ContextOptions()
-    {
-        var options = base.ContextOptions();
-        options.Locale = locale;
-        options.TimezoneId = timezoneId;
-        return options;
-    }
-
-    [SetUp]
-    public void CreatePages() => _checkout = new CheckoutPage(Page);
-
     [Test]
     public async Task Should_ConfirmTheOrder_When_CheckingOutInTheCulture()
     {
-        await _checkout.OpenAsync();
+        CheckoutPage checkout = new(Page);
+        await checkout.OpenAsync();
 
-        await _checkout.PayAsync();
+        await checkout.PayAsync();
 
-        await Expect(_checkout.Confirmation).ToHaveTextAsync(Catalog.T("checkout.success", _culture));
+        await Expect(checkout.Confirmation, "order confirmation").ToHaveTextAsync(Catalog.T("checkout.success", Culture));
     }
 }
 ```

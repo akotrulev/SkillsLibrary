@@ -11,7 +11,7 @@
 - Generation steps
 - Cross-references
 
-Scaffolds a thin, intent-revealing wrapper over the official `SendGrid` NuGet SDK plus NUnit fixtures that **validate the SUT's send request without delivering any email**. With `MailSettings.SandboxMode.Enable = true`, SendGrid runs its real validator over the form, type, and shape of the request — template IDs, personalizations, dynamic template data, `from` / `reply-to`, categories — accepts a valid one with **`HttpStatusCode.OK` (200)** (note: not the `Accepted` (202) a real send returns), and **delivers nothing**. A malformed request surfaces as a **`4xx` with an error body**.
+Scaffolds NUnit fixtures over the SUT's own sender, built on the official `SendGrid` NuGet SDK, that **validate the SUT's send request without delivering any email**. With `MailSettings.SandboxMode.Enable = true`, SendGrid runs its real validator over the form, type, and shape of the request — template IDs, personalizations, dynamic template data, `from` / `reply-to`, categories — accepts a valid one with **`HttpStatusCode.OK` (200)** (note: not the `Accepted` (202) a real send returns), and **delivers nothing**. A malformed request surfaces as a **`4xx` with an error body**.
 
 This is the **"no inbox at all"** sibling. The other three email skills all assert on a *captured / delivered* message; **this one never produces a received message** — there is no SMTP sink, no IMAP poll, no `Messages.GetAsync`. Two consequences shape the whole skill:
 
@@ -59,43 +59,27 @@ Ask at most 2 questions; infer the rest from the test project and existing fixtu
 
 ## Templates
 
-### Config — `IntegrationTests/Email/SendGridOptions.cs`
+`SendGridOptions`, `Messages` and `Notifier` are the **system under test**: production code, shown for the seams the tests
+need. Test the project's own classes, whatever their names. Never write a copy of them in the test project: a test on a
+copy proves the copy. Where production has no such seam, say so in the report.
 
-Template IDs + `From` are non-secret defaults (so the payload check needs no secret). The API key is read lazily and **only** when a live send actually happens.
+### System under test: pure message builders — `src/{App}/Email/Messages.cs`
 
-```csharp
-namespace IntegrationTests.Email;
-
-public sealed record SendGridOptions(
-    string From, string ReplyTo, string WelcomeTemplateId, string PasswordResetTemplateId)
-{
-    public static SendGridOptions Defaults() => new(
-        Environment.GetEnvironmentVariable("SENDGRID_FROM") ?? "no-reply@flexinvest.test",
-        Environment.GetEnvironmentVariable("SENDGRID_REPLY_TO") ?? "support@flexinvest.test",
-        Environment.GetEnvironmentVariable("SENDGRID_TEMPLATE_WELCOME") ?? "d-welcome00000000000000000000000",
-        Environment.GetEnvironmentVariable("SENDGRID_TEMPLATE_RESET") ?? "d-reset000000000000000000000000");
-
-    /// <summary>The ONE secret, read lazily — only the live sandbox round-trip needs it.</summary>
-    public static string ApiKey() =>
-        Environment.GetEnvironmentVariable("SENDGRID_API_KEY")
-            ?? throw new InvalidOperationException("Missing required env var SENDGRID_API_KEY (SendGrid secret).");
-}
-```
-
-### Pure message builders — `IntegrationTests/Email/Messages.cs`
-
-No client, no key, no sandbox flag — just the `SendGridMessage` the SUT would send. This is what the deterministic, offline, no-secret test asserts on. Dynamic data is a `Dictionary<string, object>` so the test can index it back cleanly.
+No client, no key, no sandbox flag — just the `SendGridMessage` that is sent. This is what the deterministic, offline, no-secret test asserts on. Dynamic data is a `Dictionary<string, object>` so the test can index it back cleanly.
 
 ```csharp
 using SendGrid.Helpers.Mail;
 
-namespace IntegrationTests.Email;
+namespace FlexInvest.Email;
+
+public sealed record SendGridOptions(
+    string From, string ReplyTo, string WelcomeTemplateId, string PasswordResetTemplateId);
 
 public static class Messages
 {
     public static SendGridMessage Welcome(SendGridOptions opts, string to, string firstName, string activationUrl)
     {
-        var msg = new SendGridMessage();
+        SendGridMessage msg = new();
         msg.SetFrom(new EmailAddress(opts.From));
         msg.SetReplyTo(new EmailAddress(opts.ReplyTo));
         msg.AddTo(new EmailAddress(to));
@@ -112,7 +96,7 @@ public static class Messages
 
     public static SendGridMessage PasswordReset(SendGridOptions opts, string to, string otp)
     {
-        var msg = new SendGridMessage();
+        SendGridMessage msg = new();
         msg.SetFrom(new EmailAddress(opts.From));
         msg.SetReplyTo(new EmailAddress(opts.ReplyTo));
         msg.AddTo(new EmailAddress(to));
@@ -125,15 +109,15 @@ public static class Messages
 }
 ```
 
-### Intent-revealing wrapper — `IntegrationTests/Email/Notifier.cs`
+### System under test: the sender — `src/{App}/Email/Notifier.cs`
 
-Tests call `SendWelcomeAsync` / `SendPasswordResetAsync`, never `SendEmailAsync` or `MailSettings`. The `Notifier` injects `ISendGridClient` (constructor injection — pass a fake in unit tests) and owns the sandbox decision. `BuildWelcome` is exposed so a test can assert the final, sandbox-applied message without sending.
+Tests call `SendWelcomeAsync` / `SendPasswordResetAsync`, never `SendEmailAsync` or `MailSettings`. The `Notifier` injects `ISendGridClient` (constructor injection — pass a fake in unit tests) and owns the sandbox decision, applied at send time so the pure builders stay usable without it.
 
 ```csharp
 using SendGrid;
 using SendGrid.Helpers.Mail;
 
-namespace IntegrationTests.Email;
+namespace FlexInvest.Email;
 
 public sealed class Notifier
 {
@@ -148,40 +132,57 @@ public sealed class Notifier
         _sandbox = sandbox;
     }
 
-    /// <summary>Apply sandbox mode at send time so the pure builders stay production-usable.</summary>
-    private SendGridMessage Prepare(SendGridMessage msg)
-    {
-        if (_sandbox)
-        {
-            msg.MailSettings = new MailSettings { SandboxMode = new SandboxMode { Enable = true } };
-        }
-        return msg;
-    }
-
-    public SendGridMessage BuildWelcome(string to, string firstName, string activationUrl) =>
-        Prepare(Messages.Welcome(_options, to, firstName, activationUrl));
-
     public Task<Response> SendWelcomeAsync(
         string to, string firstName, string activationUrl, CancellationToken ct = default) =>
-        _client.SendEmailAsync(BuildWelcome(to, firstName, activationUrl), ct);
+        _client.SendEmailAsync(Prepare(Messages.Welcome(_options, to, firstName, activationUrl)), ct);
 
     public Task<Response> SendPasswordResetAsync(string to, string otp, CancellationToken ct = default) =>
         _client.SendEmailAsync(Prepare(Messages.PasswordReset(_options, to, otp)), ct);
+
+    private SendGridMessage Prepare(SendGridMessage message)
+    {
+        if (_sandbox)
+        {
+            message.MailSettings = new MailSettings { SandboxMode = new SandboxMode { Enable = true } };
+        }
+        return message;
+    }
 }
+```
+
+### Test entry point — `IntegrationTests/Email/SandboxNotifierFactory.cs`
+
+A real client in sandbox mode, for the live check only. The API key is the one secret, read when a live send happens and not before. The template IDs are required too: the live check exists to catch a wrong one, so it has to read the deployed values.
+
+```csharp
+using FlexInvest.Email;
+using SendGrid;
+
+namespace IntegrationTests.Email;
 
 public static class SandboxNotifierFactory
 {
-    /// <summary>Canonical live test entry-point: a real client in sandbox mode. Reads the key lazily.</summary>
-    public static Notifier Create() =>
-        new(new SendGridClient(SendGridOptions.ApiKey()), SendGridOptions.Defaults(), sandbox: true);
+    public static Notifier Create() => new(
+        new SendGridClient(Required("SENDGRID_API_KEY")),
+        new SendGridOptions(
+            Required("SENDGRID_FROM"),
+            Required("SENDGRID_REPLY_TO"),
+            Required("SENDGRID_TEMPLATE_WELCOME"),
+            Required("SENDGRID_TEMPLATE_RESET")),
+        sandbox: true);
+
+    private static string Required(string name) =>
+        Environment.GetEnvironmentVariable(name)
+            ?? throw new InvalidOperationException($"Missing required env var {name} (SendGrid live check).");
 }
 ```
 
 ### Test — deterministic payload check (offline, no secret)
 
-The strongest assertion runs without the network or the API key: the builder produced the right shape. Multiple `Assert` calls, one behavior — "the welcome message is well-formed".
+The strongest assertion runs without the network or the API key: the builder produced the right shape. Multiple `Assert` calls, one behavior — "the welcome message is well-formed". The options are staged, so every expected value is a literal.
 
 ```csharp
+using FlexInvest.Email;
 using NUnit.Framework;
 using SendGrid.Helpers.Mail;
 
@@ -191,21 +192,22 @@ namespace IntegrationTests.Email;
 public class WelcomeMessageTests
 {
     [Test]
-    public void Should_AddressTemplatedWelcomeWithActivationData_When_Built()
+    public void Should_SendTheActivationLinkToTheNewUser_When_TheyAreWelcomed()
     {
-        SendGridOptions opts = SendGridOptions.Defaults();
+        SendGridOptions options = new("no-reply@flexinvest.test", "support@flexinvest.test", "d-welcome", "d-reset");
 
-        SendGridMessage msg = Messages.Welcome(opts, "jane@acme.test", "Jane",
+        SendGridMessage message = Messages.Welcome(options, "jane@acme.test", "Jane",
             "https://app.flexinvest.test/activate?token=abc123");
 
-        var data = (IDictionary<string, object>)msg.Personalizations[0].TemplateData!;
+        Personalization personalization = message.Personalizations[0];
+        Dictionary<string, object> data = (Dictionary<string, object>)personalization.TemplateData;
         Assert.Multiple(() =>
         {
-            Assert.That(msg.Personalizations[0].Tos[0].Email, Is.EqualTo("jane@acme.test"));
-            Assert.That(msg.From.Email, Is.EqualTo(opts.From));
-            Assert.That(msg.TemplateId, Is.EqualTo(opts.WelcomeTemplateId));
-            Assert.That(data["activation_url"], Does.Contain("token="));
-            Assert.That(msg.Categories, Does.Contain("welcome"));
+            Assert.That(personalization.Tos[0].Email, Is.EqualTo("jane@acme.test"), "recipient");
+            Assert.That(message.From.Email, Is.EqualTo("no-reply@flexinvest.test"), "sender");
+            Assert.That(message.TemplateId, Is.EqualTo("d-welcome"), "template");
+            Assert.That(data["activation_url"], Is.EqualTo("https://app.flexinvest.test/activate?token=abc123"), "activation link");
+            Assert.That(message.Categories, Does.Contain("welcome"), "categories");
         });
     }
 }
@@ -213,10 +215,11 @@ public class WelcomeMessageTests
 
 ### Test — Notifier applies sandbox, sends valid payload (offline, fake client)
 
-Constructor injection lets us capture the exact `SendGridMessage` handed to `SendEmailAsync` — sandbox flag included — with zero network and no secret. (NSubstitute; Moq is equivalent.)
+Constructor injection lets us capture the exact `SendGridMessage` handed to `SendEmailAsync` — sandbox flag included — with zero network and no secret. The rule: a test environment never mails a customer. (NSubstitute; Moq is equivalent.)
 
 ```csharp
 using System.Net;
+using FlexInvest.Email;
 using NSubstitute;
 using NUnit.Framework;
 using SendGrid;
@@ -228,27 +231,32 @@ namespace IntegrationTests.Email;
 public class NotifierSandboxTests
 {
     [Test]
-    public async Task Should_EnableSandboxOnTheSentMessage_When_SandboxNotifier()
+    public async Task Should_MarkTheMessageAsSandbox_When_SandboxModeIsOn()
     {
         SendGridMessage? captured = null;
         ISendGridClient client = Substitute.For<ISendGridClient>();
         client.SendEmailAsync(Arg.Do<SendGridMessage>(m => captured = m), Arg.Any<CancellationToken>())
             .Returns(new Response(HttpStatusCode.OK, null, null));
-        var notifier = new Notifier(client, SendGridOptions.Defaults(), sandbox: true);
+        SendGridOptions options = new("no-reply@flexinvest.test", "support@flexinvest.test", "d-welcome", "d-reset");
+        Notifier notifier = new(client, options, sandbox: true);
 
         await notifier.SendPasswordResetAsync("jane@acme.test", "123456");
 
-        Assert.That(captured!.MailSettings.SandboxMode.Enable, Is.True);
+        Assert.That(captured?.MailSettings.SandboxMode.Enable, Is.True, "sandbox flag of the sent message");
     }
 }
 ```
 
 ### Test — live sandbox round-trip (SendGrid's real validator accepts it)
 
-The only test that touches the network and needs the key. No wait, no inbox — just assert the status code. `OK` (200) means the payload is valid and **nothing was delivered**.
+The only tests that touch the network and need the key: one per email the SUT sends, with the template IDs that are deployed. No wait, no inbox — just assert the status code.
+
+- `OK` (200) means the payload is valid and **nothing was delivered**. A real, accepted send returns `Accepted` (202).
+- A payload that SendGrid refuses comes back as a `4xx`, and the SDK returns it rather than throwing. Its body says which field is wrong, so it is the assertion's message.
 
 ```csharp
 using System.Net;
+using FlexInvest.Email;
 using NUnit.Framework;
 using SendGrid;
 
@@ -258,34 +266,26 @@ namespace IntegrationTests.Email;
 public class SendGridSandboxTests
 {
     [Test]
-    public async Task Should_Return200AndDeliverNothing_When_SentInSandboxMode()
+    public async Task Should_PassSendGridValidation_When_AUserIsWelcomed()
     {
         Notifier notifier = SandboxNotifierFactory.Create();
 
         Response response = await notifier.SendWelcomeAsync("jane@acme.test", "Jane",
             "https://app.flexinvest.test/activate?token=abc123");
 
-        // 200 OK under sandbox (a real, accepted send returns 202 Accepted); the email is never delivered.
-        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        string answer = await response.Body.ReadAsStringAsync();
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), $"SendGrid's answer: {answer}");
     }
 
     [Test]
-    public async Task Should_Reject_When_TemplateIdIsMalformed()
+    public async Task Should_PassSendGridValidation_When_APasswordIsReset()
     {
-        var client = new SendGridClient(SendGridOptions.ApiKey());
-        var msg = new SendGridMessage();
-        msg.SetFrom(new SendGrid.Helpers.Mail.EmailAddress("no-reply@flexinvest.test"));
-        msg.AddTo(new SendGrid.Helpers.Mail.EmailAddress("jane@acme.test"));
-        msg.SetTemplateId("not-a-template"); // not a valid dynamic-template ID
-        msg.MailSettings = new SendGrid.Helpers.Mail.MailSettings
-        {
-            SandboxMode = new SendGrid.Helpers.Mail.SandboxMode { Enable = true },
-        };
+        Notifier notifier = SandboxNotifierFactory.Create();
 
-        Response response = await client.SendEmailAsync(msg);
+        Response response = await notifier.SendPasswordResetAsync("jane@acme.test", "123456");
 
-        // SendGrid validates and rejects with a 4xx (the SDK returns the status; it does not throw).
-        Assert.That((int)response.StatusCode, Is.GreaterThanOrEqualTo(400));
+        string answer = await response.Body.ReadAsStringAsync();
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), $"SendGrid's answer: {answer}");
     }
 }
 ```
@@ -313,7 +313,7 @@ public class SendGridSandboxTests
 - `Should_X_When_Y` test names; one logical assertion per test.
 
 ### Secrets
-- `SENDGRID_API_KEY` is the **only** secret and is needed **only** for the live sandbox round-trip. Read it lazily (`SendGridOptions.ApiKey()`), never at field-initializer / fixture-setup time, so the payload check stays key-free. Never commit it; in CI pull it per `qa/cicd/dotnet/skills/ci-pipelines`.
+- `SENDGRID_API_KEY` is the **only** secret and is needed **only** for the live sandbox round-trip. Read it lazily (`SandboxNotifierFactory.Create()`), never at field-initializer / fixture-setup time, so the payload check stays key-free. Never commit it; in CI pull it per `qa/cicd/dotnet/skills/ci-pipelines`.
 
 ### What NOT to do
 - No hardcoded API key.
@@ -326,11 +326,9 @@ public class SendGridSandboxTests
 ## Generation steps
 
 1. Read existing `IntegrationTests/` for the SUT bootstrap and house style.
-2. Confirm the `SendGrid` NuGet package is referenced (and `NSubstitute` for the fake-client test) and that `SENDGRID_API_KEY` (+ optional `SENDGRID_TEMPLATE_*`, `SENDGRID_FROM`) are wired into the test env for the live check (not committed).
+2. Confirm the `SendGrid` NuGet package is referenced (and `NSubstitute` for the fake-client test) and that `SENDGRID_API_KEY`, `SENDGRID_TEMPLATE_*`, `SENDGRID_FROM` and `SENDGRID_REPLY_TO` are wired into the test env for the live check (not committed).
 3. Generate:
-   - `IntegrationTests/Email/SendGridOptions.cs`
-   - `IntegrationTests/Email/Messages.cs`
-   - `IntegrationTests/Email/Notifier.cs`
+   - `IntegrationTests/Email/SandboxNotifierFactory.cs`, over the SUT's own sender and options
    - Concrete `IntegrationTests/Email/{Flow}MessageTests.cs` + `{Flow}SandboxTests.cs` — at minimum the offline payload check + the live sandbox round-trip.
 4. Run the offline checks anywhere; run the live sandbox tests with `dotnet test --filter "FullyQualifiedName~Sandbox"` and `SENDGRID_API_KEY` present.
 

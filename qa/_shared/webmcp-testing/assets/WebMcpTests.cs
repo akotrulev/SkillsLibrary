@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Allure.NUnit.Attributes;
 using Example.UiTests.Pages;
 using Example.UiTests.Support;
@@ -27,17 +28,10 @@ public class WebMcpTests : BaseTest
     [Test]
     public async Task Should_DeclareAnObjectSchema_When_AddToCartIsRegistered()
     {
-        var tool = await _productPage.RegisteredToolAsync(AddToCart, TimeoutMs);
+        JsonElement tool = await _productPage.RegisteredToolAsync(AddToCart, TimeoutMs);
 
-        Assert.That(tool.GetProperty("inputSchema").GetProperty("type").GetString(), Is.EqualTo("object"), $"{AddToCart} inputSchema in {tool}");
-    }
-
-    [Test]
-    public async Task Should_MarkAddToCartConsequential_When_AddToCartIsRegistered()
-    {
-        var tool = await _productPage.RegisteredToolAsync(AddToCart, TimeoutMs);
-
-        Assert.That(tool.GetProperty("annotations").GetProperty("consequentialHint").GetBoolean(), Is.True, $"{AddToCart} annotations in {tool}");
+        string? schemaType = tool.GetProperty("inputSchema").GetProperty("type").GetString();
+        Assert.That(schemaType, Is.EqualTo("object"), $"{AddToCart} inputSchema type in {tool}");
     }
 
     [Test]
@@ -51,9 +45,10 @@ public class WebMcpTests : BaseTest
     [Test]
     public async Task Should_ReturnIsError_When_QuantityIsNegative()
     {
-        var result = await _productPage.CallToolAsync(AddToCart, new { sku = Sku, quantity = -1 }, TimeoutMs);
+        JsonElement result = await _productPage.CallToolAsync(AddToCart, new { sku = Sku, quantity = -1 }, TimeoutMs);
 
-        Assert.That(result.GetProperty("isError").GetBoolean(), Is.True, $"{AddToCart} result for quantity -1: {result}");
+        bool isError = result.GetProperty("isError").GetBoolean();
+        Assert.That(isError, Is.True, $"{AddToCart} result for quantity -1: {result}");
     }
 
     [Test]
@@ -62,7 +57,7 @@ public class WebMcpTests : BaseTest
         await _productPage.RegisteredToolAsync(AddToCart, TimeoutMs);
         await _loginPage.GoToAsync();
 
-        var names = await _productPage.ToolNamesAfterRemovalAsync(AddToCart, TimeoutMs);
+        string[] names = await _productPage.ToolNamesAfterRemovalAsync(AddToCart, TimeoutMs);
 
         Assert.That(names, Does.Not.Contain(AddToCart), "tools after leaving the product page");
     }

@@ -7,8 +7,7 @@ disable-model-invocation: true
 # QA — Allure Reporting (.NET / NUnit & xUnit)
 
 Wires Allure into a .NET test project (NUnit primary, xUnit secondary) — the `Allure.NUnit` adapter,
-`allureConfig.json`, failure-path attachments, the behavior-first hierarchy (`AllureFeature` / `AllureStory` /
-`AllureSeverity`), history, triage categories and the report CLI.
+`allureConfig.json`, failure-path attachments, the labels (`AllureFeature` on the class, tier and id on the test), history, triage categories and the report CLI.
 
 ## Versions
 
@@ -66,40 +65,39 @@ UI project, `qa/dotnet/skills/ui-test-author/playwright/assets/` already carries
 **`[AllureNUnit]` is required** on every fixture, or on the base class they share — without it NUnit runs
 the tests and Allure writes nothing for them. The UI lane's `BaseTest` carries it.
 
-## Hierarchy: Feature → Story → Test
+## Labels: on the class, and on the test
 
 Behavior view (stakeholders): **Epic → Feature → Story**. Suite view (engineers): **Suite → Class → Method**.
 
-| Attribute | Use |
-|---|---|
-| `[AllureEpic("Orders")]` | Cross-feature theme (rare) |
-| `[AllureFeature("Refunds")]` | User-facing feature under test |
-| `[AllureStory("Issue partial refund")]` | User-story slice |
-| `[AllureSeverity(SeverityLevel.blocker / critical / normal / minor / trivial)]` | Triage signal |
-| `[AllureDescription("…")]` | Long description / link to spec |
-| `[AllureIssue("JIRA-1234")]` / `[AllureTms("TC-456")]` | Bidirectional links |
-| `[AllureTag("smoke")]` / `[AllureTag("regression")]` | Filters for selective runs |
+| Attribute | Where | Use |
+|---|---|---|
+| `[AllureFeature("Refunds")]` | the class, always | The user-facing feature under test |
+| `[AllureEpic("Orders")]`, `[AllureStory("Partial refunds")]`, `[AllureOwner("payments")]` | the class, when the team reads the report by them | A wider theme; one story per class; who answers for it |
+| `[Category("critical")]` | the test | The one tier (`qa/manual/suite-tiers`). `Allure.NUnit` writes each NUnit category as a tag, so the report filters by it: no `[AllureTag]` beside it |
+| `[AllureTms("TC-456")]` | the test | The one id; the link comes from `allureConfig.json` |
+| `[AllureIssue("ORDERS-512")]` | a quarantined test | The ticket behind `[Category("Flaky")]` |
+
+A test carries at most three attributes beside its data rows: `[Test]`, the tier and the id (`automation.md`).
 
 ```csharp
-[AllureNUnit]
 [AllureFeature("Refunds")]
-public class RefundTests
+public sealed class RefundTests : BaseApiTest
 {
     [Test]
-    [AllureStory("Issue partial refund")]
-    [AllureSeverity(SeverityLevel.critical)]
-    [AllureIssue("ORDERS-512")]
-    public async Task Should_IssuePartialRefund_When_OrderPaid()
+    [Category("critical")]
+    [AllureTms("TC-REF-001")]
+    public async Task Should_ReturnTheShippingFee_When_TheWholeOrderIsRefunded()
     {
-        var refund = await _refunds.IssueAsync(RefundRequests.Partial().Build());
+        RefundDto refund = await _refundClient.RefundAsync(_paidOrder.Id, HttpStatusCode.Created);
 
-        Assert.That(refund.Status, Is.EqualTo(RefundStatus.Issued));
+        Assert.That(refund.ShippingFee, Is.EqualTo(4.90m), $"shipping fee of refund {refund.Id}");
     }
 }
 ```
 
-Severity = **test** severity, not bug severity. `blocker` = "if this fails, ship is blocked"; `normal` =
-"regression on a non-critical flow".
+**Severity is not written.** The tier already says how much a failure matters. Allure files a result without a severity as
+`normal`, so its severity chart says nothing: read the tier tags. A project that reports by story or severity per test says so in its
+own rule file, and that file wins.
 
 ## Attachments (the failure path is non-negotiable)
 
@@ -160,7 +158,7 @@ HAR, a screenshot at a point) uses `BaseTest`'s `Attach` method — `qa/dotnet/s
 public void AttachScreenshotOnFailure()
 {
     if (TestContext.CurrentContext.Result.Outcome.Status != TestStatus.Failed) return;
-    var png = ((ITakesScreenshot)Driver).GetScreenshot().AsByteArray;
+    byte[] png = ((ITakesScreenshot)Driver).GetScreenshot().AsByteArray;
     AllureApi.AddAttachment("screenshot", "image/png", png, ".png");
 }
 ```
@@ -250,7 +248,7 @@ known-flaky is `qa/reporting/dotnet/skills/flaky-test-quarantine`'s.
 
 - `Allure.NUnit` (or `Allure.XUnit`) installed per test project; `allureConfig.json` copied to output;
   `[AllureNUnit]` on every fixture or its base class.
-- Every test has `[AllureFeature]` + `[AllureStory]` + `[AllureSeverity]`.
+- `[AllureFeature]` on every test class; on a test, its tier and one id. No severity, and no story on a method.
 - API tests call `AttachBody(response)` **before** assertions on the failure path, with bytes and `".json"`.
 - UI tests on Playwright get their trace, screenshot and video from `BaseTest` — no second attacher.
 - A byte-array attachment always passes its file extension.
@@ -278,13 +276,13 @@ known-flaky is `qa/reporting/dotnet/skills/flaky-test-quarantine`'s.
 
 ## Generation steps
 
-1. Confirm runner (NUnit vs xUnit), CI (GitHub / Azure / GitLab), publishing target, feature/severity taxonomy.
+1. Confirm runner (NUnit vs xUnit), CI (GitHub / Azure / GitLab), publishing target, feature names.
 2. Add `Allure.NUnit` `2.15.0` to `Directory.Packages.props` and a versionless reference to the test project
    (or `Allure.XUnit`).
 3. Create `allureConfig.json` and `categories.json` in the test project; mark `allureConfig.json`
    `CopyToOutputDirectory=PreserveNewest`.
-4. Put `[AllureNUnit]` on each fixture or its base class; add `[AllureFeature]` + `[AllureStory]` +
-   `[AllureSeverity]` to existing tests.
+4. Put `[AllureNUnit]` on each fixture or its base class; add `[AllureFeature]` to each test class and the tier to
+   each test that lacks one. Severity and story attributes an existing suite already has are left, and named in the report.
 5. Implement `AttachBody(...)` on `BaseApiTest` (API). UI on Playwright: derive from `BaseTest`; UI on
    Selenium: the `[TearDown]` above.
 6. Wire CI per `qa/cicd/dotnet/skills/ci-pipelines` for the team's CI platform; configure history retention.

@@ -34,8 +34,8 @@ Appium tests for the **OS-level capabilities** a mobile app touches but a page-o
 
 ## Stack
 
-- Java 21, Gradle (Kotlin DSL); the pins (`io.appium:java-client` 11.0.0, `selenium-support` ≥ 4.50, TestNG, AssertJ, `allure-testng` 3.0.0) are the **Versions** table of `qa/java/skills/ui-test-author/appium/SKILL.md`. This skill adds no dependency; java-client 10.x is the supported lane and every call below exists there
-- **AssertJ** for every assertion outside Appium; failure evidence is `BaseMobileTest`, and this skill adds no second hook
+- Java 21, Gradle (Kotlin DSL); the pins (`io.appium:java-client` 11.0.0, `selenium-support` ≥ 4.50, TestNG, `allure-testng` 3.0.0) are the **Versions** table of `qa/java/skills/ui-test-author/appium/SKILL.md`. This skill adds no dependency; java-client 10.x is the supported lane and every call below exists there
+- TestNG `Assert` for every assertion outside a page object; failure evidence is `BaseMobileTest`, and this skill adds no second hook
 - `WebDriverWait` and `ExpectedConditions` need `selenium-support`, which java-client 11 no longer pulls in
 - The fixture lives in `src/test/java/.../support/nativefeatures/` (the package is `support.nativefeatures`; `native` is a reserved word, so `support/native/` cannot be a package)
 
@@ -163,13 +163,13 @@ The clipboard travels as **base64** in both directions: a raw string is not a va
 `mobile: deepLink` builds the intent on Android and opens the URL on iOS. The test never taps.
 
 ```java
-@Test
+@Test(groups = {"orders", "regression"})
 public void Should_OpenOrderDetails_When_OrderLinkIsOpened() {
     new NativeFeatures(driver).openDeepLink("myapp://orders/A-1001", "com.example.shop");
 
     OrderDetailsPage details = new OrderDetailsPage(driver);
     details.verifyPageLoaded();
-    assertThat(details.orderNumber()).as("order shown by the deep link").isEqualTo("A-1001");
+    Assert.assertEquals(details.orderNumber(), "A-1001", "order shown by the deep link");
 }
 ```
 
@@ -185,14 +185,14 @@ public void Should_OpenOrderDetails_When_OrderLinkIsOpened() {
 **The dialog is the test.** Drive the real OS dialog through `NativeFeatures`, then assert the degraded path your app renders:
 
 ```java
-@Test
+@Test(groups = {"map", "regression"})
 public void Should_ShowManualLocationPrompt_When_LocationIsDenied() {
     MapPage map = new MapPage(driver);
     map.tapUseMyLocation();
 
     new NativeFeatures(driver).dismissIosAlert();
 
-    assertThat(map.isManualLocationPromptShown()).as("manual location prompt after a denied permission").isTrue();
+    Assert.assertTrue(map.isManualLocationPromptShown(), "manual location prompt after a denied permission");
 }
 ```
 
@@ -203,24 +203,24 @@ On Android the dialog belongs to the `com.android.permissioncontroller` package,
 There is no sensor in CI. Enroll on the device, trigger the prompt from your screen, inject, assert. Test both paths.
 
 ```java
-@Test
+@Test(groups = {"login", "critical"})
 public void Should_ReachDashboard_When_FingerprintIsApproved() {
     LoginPage login = new LoginPage(driver);
     login.tapBiometricSignIn();
 
     new NativeFeatures(driver).approveFingerprint(1);
 
-    assertThat(login.awaitDashboard().isLoaded()).as("dashboard after an approved fingerprint").isTrue();
+    Assert.assertTrue(login.awaitDashboard().isLoaded(), "dashboard after an approved fingerprint");
 }
 
-@Test
+@Test(groups = {"login", "critical"})
 public void Should_ShowPinFallback_When_FingerprintIsRejected() {
     LoginPage login = new LoginPage(driver);
     login.tapBiometricSignIn();
 
     new NativeFeatures(driver).rejectFingerprint();
 
-    assertThat(login.isPinFallbackShown()).as("PIN fallback after a rejected fingerprint").isTrue();
+    Assert.assertTrue(login.isPinFallbackShown(), "PIN fallback after a rejected fingerprint");
 }
 ```
 
@@ -236,13 +236,13 @@ A real device cannot take an injected read locally; BrowserStack and Sauce instr
 ## Clipboard, pickers, orientation
 
 ```java
-@Test
+@Test(groups = {"checkout", "regression"})
 public void Should_FillPromoField_When_CodeIsPasted() {
     new NativeFeatures(driver).setClipboard("PROMO2026");
 
     sharePage.tapPasteCode();
 
-    assertThat(checkoutPage.promoCode()).as("promo field after a paste").isEqualTo("PROMO2026");
+    Assert.assertEquals(checkoutPage.promoCode(), "PROMO2026", "promo field after a paste");
 }
 ```
 
@@ -266,4 +266,4 @@ A camera, photo or file picker is an OS surface you cannot drive in CI. Seed the
 - **Biometrics are injected on emulator or simulator only**; both approve and reject are tested, each with its own intent method (`approveFingerprint`, `rejectFingerprint`). Real-device injection belongs to `device-cloud`.
 - **Lifecycle events assert restored state on a bounded wait.** No `Thread.sleep` anywhere.
 - **Clipboard content is base64** in both directions.
-- Tests are `Should_X_When_Y`, assert with AssertJ and a subject (`.as(...)`), and never use `try`/`catch`. App ids and device settings come from env through `Env`; no secrets in code.
+- Tests are `Should_X_When_Y`, assert with TestNG `Assert` and a message that names the subject, and never use `try`/`catch`. App ids and device settings come from env through `Env`; no secrets in code.

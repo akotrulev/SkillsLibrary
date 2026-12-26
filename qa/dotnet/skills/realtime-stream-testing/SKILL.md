@@ -23,7 +23,7 @@ next line.
 >    triggers the first frames, or you race the server and lose them.
 > 3. **Assert the whole lifecycle, not just a payload.** The open handshake (HTTP **101** for WS), the frames,
 >    **and** the clean close (`WebSocketCloseStatus.NormalClosure` = **1000**, or the contract's code). "Emits
->    N then closes" = await `count == N`, *then* assert the close.
+>    N then closes" = read until the **server** closes, *then* assert the count and the close.
 > 4. **Two transports × two surfaces — choose deliberately.** WebSocket vs SSE; **protocol-client** (connect
 >    from test code — backend/contract verification) vs **browser** (the app's UI opens the stream —
 >    Playwright OBSERVE or MOCK). Pick the narrowest surface that proves the behaviour.
@@ -74,7 +74,7 @@ pass. Two primitives, and nothing else:
 
 | Surface | Primitive | Fails with |
 |---|---|---|
-| Protocol client | Frames drained into a `Channel<T>`; `AwaitFrame.NextAsync(reader, timeout)` / `TakeAsync(reader, n, timeout)` read under a `CancellationTokenSource` deadline | `TimeoutException` listing the frames that did arrive |
+| Protocol client | Frames drained into a `Channel<T>`; `AwaitFrame.NextAsync` / `ReadToEndAsync` read under a `CancellationTokenSource` deadline | `TimeoutException` listing the frames that did arrive |
 | Browser (Playwright) and SignalR | A `TaskCompletionSource` completed from the frame event or `On<T>` handler, awaited with `.WaitAsync(timeout)` | `TimeoutException` at the await |
 
 ## Deep-dive reference
@@ -103,7 +103,7 @@ public sealed class SocketWatch(IPage page)
 {
     public Task<IWebSocketFrame> FrameAsync(Regex url, Func<string, bool> matches)
     {
-        var frame = new TaskCompletionSource<IWebSocketFrame>(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<IWebSocketFrame> frame = new(TaskCreationOptions.RunContinuationsAsynchronously);
         page.WebSocket += (_, socket) =>
         {
             if (url.IsMatch(socket.Url))
@@ -122,7 +122,7 @@ public sealed class SocketWatch(IPage page)
 
     public Task<IWebSocket> ClosedAsync(Regex url)
     {
-        var closed = new TaskCompletionSource<IWebSocket>(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<IWebSocket> closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
         page.WebSocket += (_, socket) =>
         {
             if (url.IsMatch(socket.Url))
@@ -137,12 +137,16 @@ public sealed class SocketWatch(IPage page)
 
 ```csharp
 using System.Text.RegularExpressions;
+using Allure.NUnit.Attributes;
+using Example.UiTests.Clients;
 using Example.UiTests.Pages;
 using Example.UiTests.Support;
+using Microsoft.Playwright;
 using NUnit.Framework;
 
 namespace Example.UiTests.Tests;
 
+[AllureFeature("Live prices")]
 public class LiveFeedBrowserTests : BaseTest
 {
     private static readonly Regex PricesSocket = new("/ws/prices$");
@@ -150,46 +154,51 @@ public class LiveFeedBrowserTests : BaseTest
 
     private SocketWatch _sockets = null!;
     private MockStreams _streams = null!;
-    private DashboardPage _dashboard = null!;
-    private StatusPage _status = null!;
-    private NotificationsPage _notifications = null!;
+    private PricesClient _pricesClient = null!;
+    private TradingPage _tradingPage = null!;
+    private AlertsPage _alertsPage = null!;
 
     [SetUp]
     public void CreateProbesAndPages()
     {
         _sockets = new SocketWatch(Page);
         _streams = new MockStreams(Page);
-        _dashboard = new DashboardPage(Page);
-        _status = new StatusPage(Page);
-        _notifications = new NotificationsPage(Page);
+        _pricesClient = new PricesClient(Page.APIRequest);
+        _tradingPage = new TradingPage(Page);
+        _alertsPage = new AlertsPage(Page);
     }
 
     [Test]
-    public async Task Should_ShowTheAcmePrice_When_ThePriceSocketPushesAnAcmeFrame()
+    [Category("critical")]
+    public async Task Should_ShowTheNewPrice_When_ItChangesOnAnOpenPage()
     {
-        var acmeFrame = _sockets.FrameAsync(PricesSocket, text => text.Contains("\"symbol\":\"ACME\""));
+        Task<IWebSocketFrame> newPrice = _sockets.FrameAsync(PricesSocket, text => text.Contains("101.50"));
+        await _tradingPage.OpenAsync();
 
-        await _dashboard.OpenAsync();
+        await _pricesClient.SetPriceAsync("ACME", 101.50m);
 
-        var frame = await acmeFrame.WaitAsync(FrameTimeout);
-        await Expect(_dashboard.AcmePrice, $"ACME price after frame {frame.Text}").Not.ToBeEmptyAsync();
+        IWebSocketFrame frame = await newPrice.WaitAsync(FrameTimeout);
+        await Expect(_tradingPage.AcmePrice, $"ACME price after frame {frame.Text}").ToHaveTextAsync("101.50");
     }
 
     [Test]
-    public async Task Should_CloseThePriceSocket_When_TheUserSignsOut()
+    [Category("critical")]
+    public async Task Should_StopThePriceFeed_When_TheUserSignsOut()
     {
-        var closed = _sockets.ClosedAsync(PricesSocket);
-        await _dashboard.OpenAsync();
+        Task<IWebSocket> closed = _sockets.ClosedAsync(PricesSocket);
+        await _tradingPage.OpenAsync();
 
-        await _dashboard.SignOutAsync();
+        await _tradingPage.SignOutAsync();
 
-        var socket = await closed.WaitAsync(FrameTimeout);
+        IWebSocket socket = await closed.WaitAsync(FrameTimeout);
         Assert.That(socket.IsClosed, Is.True, $"{socket.Url} after sign-out");
     }
 }
 ```
 
-- `FrameAsync` and `ClosedAsync` are called **before** the action; the returned task is awaited after it.
+- `FrameAsync` and `ClosedAsync` are called **before** the page opens the socket; the returned task is awaited after the action.
+- `TradingPage.OpenAsync()` returns once the ticker says `Live`. A price set earlier is pushed to nobody.
+- The price is staged through `PricesClient`, so the screen is compared with a literal. `ACME` is a symbol only this class changes.
 - The frame's payload is `IWebSocketFrame.Text` (or `.Binary`), never the frame itself as a string;
   `IsClosed` is a property, not a method.
 - A missed frame fails at the `WaitAsync` line; `BaseTest` keeps the trace.
@@ -201,31 +210,34 @@ the routed socket does **not** connect to the server — you script both directi
 page opens the socket.
 
 ```csharp
+using System.Net;
 using System.Text.Json;
 using Microsoft.Playwright;
 
 namespace Example.UiTests.Support;
 
+public sealed record AlertEvent(string Id, string Text);
+
 public sealed class MockStreams(IPage page)
 {
-    public Task PushOutageOnSubscribeAsync(string region) =>
-        page.RouteWebSocketAsync("**/ws/alerts", socket =>
+    public Task HaltTradingOnSubscribeAsync(string symbol) =>
+        page.RouteWebSocketAsync("**/ws/market-status", socket =>
             socket.OnMessage(frame =>
             {
                 if (frame.Text == "subscribe")
                 {
-                    socket.Send(JsonSerializer.Serialize(new { type = "outage", region }));
+                    socket.Send(JsonSerializer.Serialize(new { type = "halt", symbol }));
                 }
             }));
 
-    public async Task ServeNotificationsAsync(params string[] messages)
+    public async Task ServeAlertsAsync(params AlertEvent[] alerts)
     {
-        await page.RouteAsync("**/api/notifications/stream", route => route.FulfillAsync(new() { Status = 204 }));
-        await page.RouteAsync("**/api/notifications/stream", route => route.FulfillAsync(new()
+        await page.RouteAsync("**/api/alerts/stream", route => route.FulfillAsync(new() { Status = (int)HttpStatusCode.NoContent }));
+        await page.RouteAsync("**/api/alerts/stream", route => route.FulfillAsync(new()
         {
-            Status = 200,
+            Status = (int)HttpStatusCode.OK,
             ContentType = "text/event-stream",
-            Body = string.Concat(messages.Select((message, index) => $"id: {index + 1}\ndata: {message}\n\n")),
+            Body = string.Concat(alerts.Select(alert => $"id: {alert.Id}\ndata: {alert.Text}\n\n")),
         }), new() { Times = 1 });
     }
 }
@@ -233,13 +245,14 @@ public sealed class MockStreams(IPage page)
 
 ```csharp
 [Test]
-public async Task Should_ShowTheOutageBanner_When_TheAlertSocketPushesAnOutage()
+[Category("critical")]
+public async Task Should_BlockNewOrders_When_TradingIsHalted()
 {
-    await _streams.PushOutageOnSubscribeAsync("EU");
+    await _streams.HaltTradingOnSubscribeAsync("ACME");
 
-    await _status.OpenAsync();
+    await _tradingPage.OpenAsync();
 
-    await Expect(_status.AlertBanner).ToContainTextAsync("EU outage");
+    await Expect(_tradingPage.BuyButton, "buy button of a halted symbol").ToBeDisabledAsync();
 }
 ```
 
@@ -252,27 +265,30 @@ public async Task Should_ShowTheOutageBanner_When_TheAlertSocketPushesAnOutage()
 
 `EventSource` is a plain HTTP `GET`. A route **cannot stream**: `FulfillAsync` sends one body and ends the
 response, so the page reads every event at once — and then `EventSource` **reconnects and fetches them again**.
-A "chunked `text/event-stream`" route body is that defect. `MockStreams.ServeNotificationsAsync` serves the
+A "chunked `text/event-stream`" route body is that defect. `MockStreams.ServeAlertsAsync` serves the
 events once (`Times = 1`) over a route answering `204`, which the SSE spec defines as "stop reconnecting";
 routes match newest first, so the `Times = 1` route answers the first request and the `204` every one after.
 
 ```csharp
 [Test]
-public async Task Should_ListEveryPushedNotification_When_TheFeedDeliversThem()
+[Category("regression")]
+public async Task Should_WarnOnce_When_TheSameAlertIsPushedTwice()
 {
-    await _streams.ServeNotificationsAsync("Build 42 passed", "Deploy started");
+    await _streams.ServeAlertsAsync(
+        new AlertEvent("42", "Margin call on ACME"),
+        new AlertEvent("42", "Margin call on ACME"),
+        new AlertEvent("43", "Trading resumes at 14:00"));
 
-    await _notifications.OpenAsync();
+    await _alertsPage.OpenAsync();
 
-    await Expect(_notifications.Items).ToHaveTextAsync(["Build 42 passed", "Deploy started"]);
+    await Expect(_alertsPage.Items, "alerts listed").ToHaveTextAsync(["Margin call on ACME", "Trading resumes at 14:00"]);
 }
 ```
 
-- This proves **rendering** only. Timing between events, the reconnect after a drop, `retry:` and the
+- Routed events prove what the page does with them, here that a repeated id is one alert. Timing between events, the reconnect after a drop, `retry:` and the
   `Last-Event-ID` resume need a **real SSE test server** — or the protocol-client `SseProbe`
   (`references/details.md` §3) for the server's own sequence.
-- That every browser stops on a routed `204` is the SSE spec's rule, not yet run here; if a browser keeps
-  reconnecting, the duplicated list shows it at once.
+- Chromium and WebKit stop on the routed `204`; Firefox has not been run.
 
 ## Anti-patterns
 
@@ -294,7 +310,7 @@ public async Task Should_ListEveryPushedNotification_When_TheFeedDeliversThem()
 - **Drain before you act** — start the pump / subscribe `Page.WebSocket` / register `On<T>` / route the socket
   **before** the trigger.
 - **Assert the whole lifecycle** — the 101 upgrade (`ConnectAsync` throwing is the negative assertion), the
-  frames, **and** the clean close. "N then close" = take N, *then* assert the close.
+  frames, **and** the clean close, made by the server and not by the test's own dispose.
 - **Browser SSE is a fixed event set + `204`**; timing, reconnect and `Last-Event-ID` go to a real server.
 - **Browser fixtures derive from `BaseTest`** and reach the page through page objects, probes and stubs built in
   `[SetUp]`; no `Playwright.CreateAsync()`, no `try`/`catch`/`finally` in a test.

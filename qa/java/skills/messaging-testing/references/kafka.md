@@ -76,20 +76,22 @@ assumption SQS and Service Bus baked in:
 
 ## Stack
 
-- Java 21 + TestNG + AssertJ (`org.testng:testng`, `org.assertj:assertj-core`) + Awaitility
-  (`org.awaitility:awaitility`)
+- Java 21 + TestNG (`org.testng:testng`, its own `Assert` and `SoftAssert`) + Awaitility
+  (`org.awaitility:awaitility`) + Jackson (`com.fasterxml.jackson.core:jackson-databind`)
 - `org.apache.kafka:kafka-clients` (`KafkaProducer` / `KafkaConsumer` / `ProducerRecord` / `ConsumerRecords`).
   **Spring Kafka** (`org.springframework.kafka:spring-kafka`) is noted **only** for the DLT/retry convention
   (`DeadLetterPublishingRecoverer` / `@RetryableTopic`) — the assertion code stays on plain `kafka-clients`.
-- `org.testcontainers:kafka` (`ConfluentKafkaContainer`) **or** `org.testcontainers:redpanda`
-  (`RedpandaContainer`) — boots a **local broker** and surfaces `getBootstrapServers()`
+- `org.testcontainers:testcontainers-kafka` (`ConfluentKafkaContainer`) **or** `:testcontainers-redpanda`
+  (`RedpandaContainer`) — boots a **local broker** and surfaces `getBootstrapServers()`. On Testcontainers 1.x the
+  artifacts are `org.testcontainers:kafka` and `:redpanda`, with the same classes
 - The SUT's typed producer/consumer is **constructor-injected** with the bootstrap servers (or an injected
   `KafkaProducer`/`KafkaConsumer`) — never a static client or a bootstrap string read inside an `@Test`
 
 ```
 src/test/java/.../messaging/
-├── KafkaTestBase.java     ← boots the Kafka/Redpanda container, exposes bootstrap servers + a producer factory
-├── KafkaProbe.java        ← test-side reader: fresh consumer group at `earliest`, bounded poll-until-N (the "drain" analogue)
+├── KafkaTestBase.java     ← boots the Kafka/Redpanda container, creates topics, exposes bootstrap servers, seeder and probe
+├── KafkaSeeder.java       ← puts input records on a topic, confirmed by the broker
+├── KafkaProbe.java        ← test-side reader: fresh consumer group at `earliest`, bounded read by key, typed results (the "drain" analogue)
 └── OrderPublishingTest.java
 ```
 
@@ -98,48 +100,54 @@ src/test/java/.../messaging/
 There is no in-memory Kafka. For deterministic local + CI tests, run a **real broker in a container** and
 point the clients at `getBootstrapServers()`. Two good options:
 
-- **`org.testcontainers:kafka` `ConfluentKafkaContainer`** (`confluentinc/cp-kafka`) — the mainstream choice,
+- **`ConfluentKafkaContainer`** (`confluentinc/cp-kafka`) — the mainstream choice,
   a real Kafka broker. (The older `KafkaContainer` class is deprecated in favour of `ConfluentKafkaContainer`
   / the Apache KRaft-native image.)
-- **`org.testcontainers:redpanda` `RedpandaContainer`** — a **Kafka-API-compatible** single binary that
+- **`RedpandaContainer`** — a **Kafka-API-compatible** single binary that
   **starts ~2× faster**; ideal when you boot a fresh broker per suite for isolation. Same `getBootstrapServers()`.
 
-Reuse the standard Testcontainers fixture discipline (boot once per class; **never `Thread.sleep` for
-readiness** — the container owns the wait strategy). **Create topics up front** (auto-create is off in a real
-broker config) via an `AdminClient`, or let the test produce to a topic and rely on the broker default — but
-explicit creation with a known partition count makes partition assertions deterministic.
+Reuse the standard Testcontainers fixture discipline: boot once per class, pin the image tag (never `latest`), and
+**never `Thread.sleep` for readiness**, because the container owns the wait strategy. **Create topics up front**
+(auto-create is off in a real broker config) via an `Admin` client, with a known partition count, so partition and
+ordering assertions are deterministic. For Redpanda, the field is a
+`new RedpandaContainer(DockerImageName.parse("redpandadata/redpanda:v24.1.7"))` and nothing else changes.
 
 ```java
-import org.apache.kafka.clients.admin.*;
-import org.apache.kafka.clients.producer.*;
-import org.apache.kafka.common.serialization.StringSerializer;
+import org.apache.kafka.clients.admin.Admin;
+import org.apache.kafka.clients.admin.AdminClientConfig;
+import org.apache.kafka.clients.admin.NewTopic;
 import org.testcontainers.kafka.ConfluentKafkaContainer;
 import org.testcontainers.utility.DockerImageName;
-import org.testng.annotations.*;
+import org.testng.annotations.AfterClass;
+import org.testng.annotations.BeforeClass;
 
-import java.util.*;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutionException;
 
 public abstract class KafkaTestBase {
-
-    // Pin the image tag, never `latest`. The container declares its own readiness wait strategy.
     private final ConfluentKafkaContainer broker =
             new ConfluentKafkaContainer(DockerImageName.parse("confluentinc/cp-kafka:7.6.1"));
-    // Lighter alternative — Redpanda (Kafka-API-compatible, ~2× faster start):
-    //   new RedpandaContainer(DockerImageName.parse("redpandadata/redpanda:v24.1.7"));
 
     protected String bootstrapServers;
+    protected KafkaSeeder seeder;
     protected KafkaProbe probe;
-    protected KafkaProducer<String, String> producer;
 
     @BeforeClass(alwaysRun = true)
-    public void startBroker() throws ExecutionException, InterruptedException {
+    public void startBroker() throws Exception {
         broker.start();
         bootstrapServers = broker.getBootstrapServers();
+        seeder = new KafkaSeeder(bootstrapServers);
         probe = new KafkaProbe(bootstrapServers);
-        producer = newProducer();
+        createTopics();
+    }
 
-        // Create the topics with a known partition count so partition/ordering assertions are deterministic.
+    @AfterClass(alwaysRun = true)
+    public void stopBroker() {
+        broker.stop();
+    }
+
+    private void createTopics() throws ExecutionException, InterruptedException {
         try (Admin admin = Admin.create(Map.of(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers))) {
             admin.createTopics(List.of(
                     new NewTopic("orders", 3, (short) 1),
@@ -147,22 +155,45 @@ public abstract class KafkaTestBase {
                     new NewTopic("shipments", 1, (short) 1))).all().get();
         }
     }
+}
+```
 
-    @AfterClass(alwaysRun = true)
-    public void stopBroker() {
-        if (producer != null) producer.close();
-        broker.stop();
+The seeder puts input records on a topic. With `acks=all` it blocks on the send future, so the broker has the record before
+the test moves on, and a refused send fails the test: that is a confirm, not a sleep.
+
+```java
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.kafka.clients.producer.KafkaProducer;
+import org.apache.kafka.clients.producer.ProducerConfig;
+import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.serialization.StringSerializer;
+
+import java.util.Map;
+import java.util.concurrent.ExecutionException;
+
+public final class KafkaSeeder {
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private final Map<String, Object> config;
+
+    public KafkaSeeder(String bootstrapServers) {
+        this.config = Map.of(
+                ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers,
+                ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class,
+                ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class,
+                ProducerConfig.ACKS_CONFIG, "all");
     }
 
-    // One producer per class for seeding input records. A test blocks on the send future so the record is
-    // flushed before it moves on — that's a confirm, not a sleep.
-    private KafkaProducer<String, String> newProducer() {
-        Properties props = new Properties();
-        props.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
-        props.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
-        props.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
-        props.put(ProducerConfig.ACKS_CONFIG, "all");   // wait for the broker to persist
-        return new KafkaProducer<>(props);
+    public void send(String topic, String key, Object message)
+            throws JsonProcessingException, ExecutionException, InterruptedException {
+        sendRaw(topic, key, MAPPER.writeValueAsString(message));
+    }
+
+    public void sendRaw(String topic, String key, String value) throws ExecutionException, InterruptedException {
+        try (KafkaProducer<String, String> producer = new KafkaProducer<>(config)) {
+            producer.send(new ProducerRecord<>(topic, key, value)).get();
+        }
     }
 }
 ```
@@ -179,151 +210,202 @@ Because consuming doesn't remove records, the test-side reader subscribes a **fr
 `earliest` and **polls until it has the records it expects or a deadline passes**. The bounded poll loop is the
 condition-wait — `consumer.poll(Duration)` long-polls each iteration; no `Thread.sleep` anywhere.
 
+- **It reads by key.** The log keeps every earlier test's records, so a test asks for the key it created, never for
+  "the first record on the topic".
+- **It returns typed values.** Deserializing and header decoding live here, and a payload that does not fit names the
+  topic, the field and the body. A test never sees a `ConsumerRecord`.
+- **`receive` fails by itself when nothing arrives**, naming the topic, the key and the window. `count` returns what
+  arrived, for "exactly N" and "none".
+- **It leaves no trace:** `enable.auto.commit=false`, and closing the consumer makes it leave its group.
+
 ```java
-import org.apache.kafka.clients.consumer.*;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.kafka.clients.consumer.ConsumerConfig;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.common.header.Header;
 import org.apache.kafka.common.serialization.StringDeserializer;
 
-import java.time.*;
-import java.util.*;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
 public final class KafkaProbe {
+    private static final Duration POLL = Duration.ofMillis(500);
+    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final String bootstrapServers;
 
-    public KafkaProbe(String bootstrapServers) { this.bootstrapServers = bootstrapServers; }
+    public KafkaProbe(String bootstrapServers) {
+        this.bootstrapServers = bootstrapServers;
+    }
 
-    /** Read up to `count` records from `topic`, from the start, within `timeout`. Fresh group → reads the
-     *  whole log; the bounded poll loop IS the condition-wait. Returns what arrived (possibly fewer). */
-    public List<ConsumerRecord<String, String>> records(String topic, int count, Duration timeout) {
-        Properties props = new Properties();
-        props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
-        props.put(ConsumerConfig.GROUP_ID_CONFIG, "probe-" + UUID.randomUUID());   // fresh group → from the start
-        props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
-        props.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);                // a probe commits nothing
-        props.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
-        props.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
+    public <T> ReceivedRecord<T> receive(String topic, String key, Class<T> type, Duration timeout) {
+        ConsumerRecord<String, String> record = readOne(topic, key, timeout);
+        return new ReceivedRecord<>(eventTypeOf(record), deserialize(record, type));
+    }
 
-        List<ConsumerRecord<String, String>> collected = new ArrayList<>();
-        try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(props)) {
+    public String receiveRaw(String topic, String key, Duration timeout) {
+        return readOne(topic, key, timeout).value();
+    }
+
+    public int count(String topic, String key, int max, Duration timeout) {
+        return read(topic, key, max, timeout).size();
+    }
+
+    public KeyHistory history(String topic, String key, int count, Duration timeout) {
+        List<ConsumerRecord<String, String>> records = read(topic, key, count, timeout);
+        return new KeyHistory(
+                records.stream().map(KafkaProbe::eventTypeOf).toList(),
+                records.stream().map(ConsumerRecord::partition).distinct().count());
+    }
+
+    private ConsumerRecord<String, String> readOne(String topic, String key, Duration timeout) {
+        return read(topic, key, 1, timeout).stream().findFirst().orElseThrow(() -> new AssertionError(
+                "No record with key '" + key + "' reached '" + topic + "' within " + timeout));
+    }
+
+    private List<ConsumerRecord<String, String>> read(String topic, String key, int count, Duration timeout) {
+        Map<String, Object> config = Map.of(
+                ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers,
+                ConsumerConfig.GROUP_ID_CONFIG, "probe-" + UUID.randomUUID(),
+                ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest",
+                ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false,
+                ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class,
+                ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
+
+        List<ConsumerRecord<String, String>> found = new ArrayList<>();
+        try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(config)) {
             consumer.subscribe(List.of(topic));
             Instant deadline = Instant.now().plus(timeout);
-            while (Instant.now().isBefore(deadline) && collected.size() < count) {
-                consumer.poll(Duration.ofMillis(500)).forEach(collected::add);   // long-poll = the wait
+            while (Instant.now().isBefore(deadline) && found.size() < count) {
+                for (ConsumerRecord<String, String> record : consumer.poll(POLL)) {
+                    if (key.equals(record.key())) {
+                        found.add(record);
+                    }
+                }
             }
         }
-        return collected;
+        return found;
+    }
+
+    private static String eventTypeOf(ConsumerRecord<String, String> record) {
+        Header header = record.headers().lastHeader("eventType");
+        return header == null ? null : new String(header.value(), StandardCharsets.UTF_8);
+    }
+
+    private static <T> T deserialize(ConsumerRecord<String, String> record, Class<T> type) {
+        try {
+            return MAPPER.readValue(record.value(), type);
+        } catch (JsonProcessingException e) {
+            throw new AssertionError("Record on '" + record.topic() + "' does not match " + type.getSimpleName() + ": "
+                    + e.getMessage() + "\nBody: " + record.value(), e);
+        }
     }
 }
 ```
 
+```java
+public record ReceivedRecord<T>(String eventType, T value) {
+}
+```
+
+```java
+public record KeyHistory(List<String> eventTypes, long partitionCount) {
+}
+```
+
 > `poll(Duration)` blocks up to that window for records and returns the instant they arrive — it does **not**
-> sleep the full duration when records are present. The loop ends as soon as `count` records are in, or fails
-> the test (via the assertion below) if the deadline passes empty. That is the condition-wait; a bare
-> `Thread.sleep(5000)` "until the record probably arrived" races the broker and is banned.
+> sleep the full duration when records are present. The loop ends as soon as `count` records are in, or when the
+> deadline passes. That is the condition-wait; a bare `Thread.sleep(5000)` "until the record probably arrived"
+> races the broker and is banned.
 
 ## Core pattern 1 — producer-assert (the SUT produced record X)
 
-The SUT produces; the test reads with the probe and asserts the record's key, value and headers. An **empty**
-result means "nothing arrived within the window" — a failed produce, asserted deterministically.
+The SUT produces; the test reads with the probe and asserts the record's value and headers. The key is what the probe
+looks for: it drives partition routing, so a record under another key is a failed produce, as is no record at all.
+`OrderPublisher` is production code, constructor-injected with the bootstrap servers, and the order comes from the
+builder of `qa-java:test-data-builder`.
 
 ```java
-import static org.assertj.core.api.Assertions.assertThat;
-
 public class OrderPublishingTest extends KafkaTestBase {
-
-    private OrderPublisher sut;     // production code, constructor-injected with the bootstrap servers
+    private OrderPublisher sut;
 
     @BeforeMethod(alwaysRun = true)
-    public void setUp() {
-        sut = new OrderPublisher(bootstrapServers, "orders");   // constructor injection — no static client
+    public void createPublisher() {
+        sut = new OrderPublisher(bootstrapServers, "orders");
     }
 
     @Test
-    public void Should_produce_OrderPlaced_When_an_order_is_submitted() {
-        Order order = Orders.pending().withTotal(1999).build();   // builder (qa/java/skills/test-data-builder)
-
-        sut.submit(order);                                        // SUT produces the record
-
-        // Fresh-group read from the start, bounded poll = the condition-wait. Never a Thread.sleep.
-        List<ConsumerRecord<String, String>> records = probe.records("orders", 1, Duration.ofSeconds(10));
-
-        assertThat(records).as("a record produced to 'orders' within the poll window").isNotEmpty();
-        OrderPlaced placed = Json.parse(records.get(0).value(), OrderPlaced.class);
-        assertThat(placed.orderId()).isEqualTo(order.id());       // one logical assertion: the produced fact
-    }
-
-    @Test
-    public void Should_stamp_the_key_and_eventType_header_When_producing() {
-        Order order = Orders.pending().build();
+    public void Should_PublishOrderPlaced_When_AnOrderIsSubmitted() {
+        Order order = Orders.pending().withTotal(1999).build();
 
         sut.submit(order);
 
-        List<ConsumerRecord<String, String>> records = probe.records("orders", 1, Duration.ofSeconds(10));
-
-        assertThat(records).isNotEmpty();
-        ConsumerRecord<String, String> record = records.get(0);
-        assertThat(record).satisfies(r -> {                        // one behaviour: the record envelope
-            assertThat(r.key()).isEqualTo(order.id().toString());  // key drives partition routing
-            assertThat(new String(r.headers().lastHeader("eventType").value(), UTF_8)).isEqualTo("OrderPlaced");
-        });
+        ReceivedRecord<OrderPlaced> placed =
+                probe.receive("orders", order.id().toString(), OrderPlaced.class, Duration.ofSeconds(10));
+        SoftAssert softly = new SoftAssert();
+        softly.assertEquals(placed.eventType(), "OrderPlaced", "eventType header");
+        softly.assertEquals(placed.value().totalMinor(), 1999, "total of the placed order");
+        softly.assertAll();
     }
 }
 ```
 
 ## Core pattern 2 — consumer-assert (the SUT consumed → side-effect Y)
 
-Here the SUT is a **consumer** (a `@KafkaListener` or a poll loop). The test **produces an input record**, lets
-the consumer run, and waits for the observable side-effect — eventually consistent, so use **Awaitility** to
-poll a probe on a condition. This reuses `qa-java:db-connection`'s discipline verbatim.
+Here the SUT is a **consumer** (a `@KafkaListener` or a poll loop), already running when the test starts. The test
+**produces an input record** and waits for the observable side-effect — eventually consistent, so use **Awaitility** to
+poll on a condition, never on a clock. Read the effect through the API that shows it (`shipmentClient` is a
+`ShipmentClient`); a database probe goes in its place only for a fact no API shows, when the project's rule file names the
+case.
 
 ```java
-import static org.awaitility.Awaitility.await;
-
 @Test
-public void Should_write_a_shipment_row_When_an_OrderPaid_record_is_consumed() throws Exception {
+public void Should_PrepareTheShipment_When_TheOrderIsPaid() throws Exception {
     UUID orderId = UUID.randomUUID();
 
-    // 1. Produce the input record onto the topic the consumer subscribes to. Block on the send → flushed.
-    producer.send(new ProducerRecord<>("orders", orderId.toString(),
-            Json.write(new OrderPaid(orderId)))).get();
+    seeder.send("orders", orderId.toString(), new OrderPaid(orderId));
 
-    // 2. The SUT consumer is already running and picks it up.
-
-    // 3. Wait on the SIDE-EFFECT, not on a clock. Poll the DB probe until the row appears (or time out).
-    await().atMost(Duration.ofSeconds(10)).pollInterval(Duration.ofMillis(200))
-            .untilAsserted(() -> {
-                Shipment shipment = shipmentsProbe.getByOrderId(orderId);
-                assertThat(shipment).isNotNull();
-                assertThat(shipment.status()).isEqualTo("Ready");   // one logical assertion: the side-effect
-            });
+    await().atMost(Duration.ofSeconds(10)).pollInterval(Duration.ofMillis(200)).untilAsserted(() ->
+            Assert.assertEquals(shipmentClient.statusOf(orderId), "Ready", "shipment of order " + orderId));
 }
 ```
 
-> Awaitility polls the probe and returns the instant the condition holds, failing if it never does. That is
-> the condition-wait — **never** a bare `Thread.sleep(5000)` standing in for "the record probably arrived by
-> now", which races the broker.
+> `await()` is `org.awaitility.Awaitility.await`. It returns the instant the assertion holds and fails with the last
+> status it saw if it never does, so a shipment that ended as `Failed` says so. A bare `Thread.sleep(5000)` standing in
+> for "the record probably arrived by now" races the broker.
 
 ## Offsets, consumer groups & commit semantics
 
 The defining Kafka behaviour: **consuming doesn't remove the record; committing an offset only marks your
-group's position.** A *different* group, or the same group reset to `earliest`, re-reads the whole log. Tests
-exploit this — the probe always uses a **fresh group**, so it sees every record regardless of what the SUT's
-group has committed.
+group's position.** Two things follow for a test:
+
+- A *different* group, or the same group reset to `earliest`, re-reads the whole log. The probe always uses a
+  **fresh group**, so it sees every record regardless of what the SUT's group has committed.
+- A consumer that stops after its work but before its commit gets the same record again. Delivery is **at least
+  once**, and the rule worth a test is that the business effect still happens once.
 
 ```java
 @Test
-public void Should_let_a_fresh_group_reread_the_whole_log_When_a_prior_group_already_consumed() throws Exception {
-    producer.send(new ProducerRecord<>("orders", "k1", "{\"orderId\":\"a\"}")).get();
+public void Should_PrepareOneShipment_When_OrderPaidArrivesTwice() throws Exception {
+    UUID orderId = UUID.randomUUID();
 
-    // Group A reads and commits its offset — the record is NOT deleted.
-    List<ConsumerRecord<String, String>> groupA = probe.records("orders", 1, Duration.ofSeconds(10));
-    assertThat(groupA).hasSize(1);
+    seeder.send("orders", orderId.toString(), new OrderPaid(orderId));
+    seeder.send("orders", orderId.toString(), new OrderPaid(orderId));
 
-    // A brand-new group at `earliest` still sees the same record — the log was never drained.
-    List<ConsumerRecord<String, String>> groupB = probe.records("orders", 1, Duration.ofSeconds(10));
-    assertThat(groupB).hasSize(1);   // proof: Kafka is a re-readable log, not a consume-and-destroy queue
+    int shipments = probe.count("shipments", orderId.toString(), 2, Duration.ofSeconds(5));
+    Assert.assertEquals(shipments, 1, "shipments of order " + orderId);
 }
 ```
+
+"No second record" can only be seen by waiting the whole window out, so a passing run takes the full timeout: keep it
+as short as the consumer's normal delay allows.
 
 When the **SUT consumer** commits manually (`enable.auto.commit=false` + `commitSync()` after processing), the
 behaviour you assert is the *side-effect* (pattern 2), not the offset — offsets are the consumer's
@@ -331,27 +413,29 @@ bookkeeping, the row/record is the contract.
 
 ## Keys → partition routing & per-key ordering
 
-A record's **key** is hashed to a partition, so same-key records share a partition and keep their order. This
-is the ordering primitive — assert it directly.
+A record's **key** is hashed to a partition, so same-key records share a partition and keep their order. The rule it
+serves: whoever reads the events of one order sees them in the order they happened.
 
 ```java
-record Seq(int seq) {}
-
 @Test
-public void Should_keep_per_key_ordering_When_records_share_a_key() throws Exception {
-    producer.send(new ProducerRecord<>("orders", "cust-42", "{\"seq\":1}")).get();
-    producer.send(new ProducerRecord<>("orders", "cust-42", "{\"seq\":2}")).get();
-    producer.send(new ProducerRecord<>("orders", "cust-42", "{\"seq\":3}")).get();
+public void Should_KeepTheSequence_When_OneOrderChangesStatus() {
+    Order order = Orders.pending().build();
 
-    List<ConsumerRecord<String, String>> records = probe.records("orders", 3, Duration.ofSeconds(10));
+    sut.submit(order);
+    sut.pay(order);
+    sut.cancel(order);
 
-    assertThat(records).hasSize(3);
-    assertThat(records).extracting(ConsumerRecord::partition)
-            .containsOnly(records.get(0).partition());          // same key → same partition
-    assertThat(records).extracting(r -> Json.parse(r.value(), Seq.class).seq())
-            .containsExactly(1, 2, 3);                           // order preserved within the partition
+    KeyHistory history = probe.history("orders", order.id().toString(), 3, Duration.ofSeconds(10));
+    SoftAssert softly = new SoftAssert();
+    softly.assertEquals(history.eventTypes(), List.of("OrderPlaced", "OrderPaid", "OrderCancelled"),
+            "events of the order: " + history.eventTypes());
+    softly.assertEquals(history.partitionCount(), 1, "partitions holding the order's events");
+    softly.assertAll();
 }
 ```
+
+The partition count is asserted beside the sequence because events spread over several partitions can still arrive in
+the right order by luck.
 
 > Records with **different** keys may land on different partitions and arrive **interleaved** — never assert a
 > total order across a multi-partition topic. Order is a *per-partition* (per-key) guarantee only.
@@ -359,40 +443,39 @@ public void Should_keep_per_key_ordering_When_records_share_a_key() throws Excep
 ## App-level dead-letter topic (DLT) — a convention, not a broker feature
 
 Kafka has **no broker DLQ**. When the SUT consumer can't process a record, its **error handler produces the
-record to a separate `<topic>.DLT` topic**. The test seeds a poison record and asserts it lands on the DLT —
+record to a separate `<topic>.DLT` topic**: Spring Kafka's `DeadLetterPublishingRecoverer` / `@RetryableTopic`, or a manual
+`catch` → `producer.send`. The test seeds a poison record and asserts that its original payload lands on the DLT —
 exactly the same shape as `service-bus`/`sqs`'s DLQ assertion, but the dead-lettering is **app code**, not the broker.
+The payload is not JSON, so the probe's raw read is used.
 
 ```java
 @Test
-public void Should_route_the_poison_record_to_the_DLT_When_processing_fails() throws Exception {
-    producer.send(new ProducerRecord<>("orders", "bad", "{ not valid order json }")).get();
+public void Should_ParkTheRecord_When_ThePayloadIsInvalid() throws Exception {
+    String key = UUID.randomUUID().toString();
 
-    // The SUT consumer fails to deserialize/process; its error handler (Spring Kafka
-    // DeadLetterPublishingRecoverer / @RetryableTopic, or a manual catch → producer.send) republishes
-    // onto the DLT topic. Read the DLT with the probe — the bounded poll is the condition-wait.
-    List<ConsumerRecord<String, String>> dead = probe.records("orders.DLT", 1, Duration.ofSeconds(10));
+    seeder.sendRaw("orders", key, "{ not valid order json }");
 
-    assertThat(dead).as("the poison record on the DLT topic").isNotEmpty();
-    assertThat(dead.get(0).value()).contains("not valid order json");   // the original payload
+    String parked = probe.receiveRaw("orders.DLT", key, Duration.ofSeconds(10));
+    Assert.assertEquals(parked, "{ not valid order json }", "payload on the DLT");
 }
 ```
 
-> **DLT naming.** Spring Kafka's `DeadLetterPublishingRecoverer` defaults to **`<topic>.DLT`** (uppercase);
-> `@RetryableTopic` creates retry topics `<topic>-retry-0/1/...` and a final **`<topic>-dlt`** (lowercase).
+> **DLT naming.** Since Spring Kafka 3.3 the default is **`<topic>-dlt`** for `DeadLetterPublishingRecoverer` and
+> `@RetryableTopic` alike, with retry topics `<topic>-retry-0/1/...`; before 3.3 the recoverer used `<topic>.DLT`.
 > Assert on whichever name your app's convention produces — the topic is just another topic you read.
 
 ## Receiving a batch / draining
 
-To assert "exactly N records were produced", read with a count and bounded timeout — the probe's poll loop
-stops as soon as N arrive (or the deadline passes):
+To assert "exactly N records were produced", ask the probe for **one more than you expect**. A read that stops at N
+cannot see the N+1th:
 
 ```java
-List<ConsumerRecord<String, String>> drained = probe.records("orders", 3, Duration.ofSeconds(5));
-assertThat(drained).hasSize(3);                  // SUT produced exactly 3
+int produced = probe.count("orders", customerId, 4, Duration.ofSeconds(5));
+Assert.assertEquals(produced, 3, "records of customer " + customerId);
 ```
 
-(There's no delete step — the records stay in the log; a fresh group re-reads them. Isolation comes from a
-**unique topic per fixture**, not from draining.)
+(There's no delete step — the records stay in the log; a fresh group re-reads them. Isolation comes from a key the test
+created and a **unique topic per fixture**, not from draining.)
 
 ## Anti-patterns
 
@@ -403,7 +486,10 @@ assertThat(drained).hasSize(3);                  // SUT produced exactly 3
   records the SUT already produced and reads **nothing**, so the assert flakes or fails for the wrong reason.
   *Fix:* a **fresh group id** + **`earliest`** for every probe read (the `KafkaProbe` does this).
 - **Treating an empty poll result as success.** Empty means nothing arrived in the window — a failed produce,
-  not a pass. *Fix:* `assertThat(records).isNotEmpty()` (or `.hasSize(n)`) before reading values.
+  not a pass. *Fix:* the probe's `receive` fails, naming the topic, the key and the window; use `count` only where a
+  number is the expectation.
+- **Reading "the first record on the topic".** An earlier test's record is still in the log and answers for yours.
+  *Fix:* read by the key the test created.
 - **Asserting a total order across a multi-partition topic.** Different keys → different partitions → records
   interleave. *Fix:* assert order **within a key/partition** only; pin records to one partition with a shared
   key when order is under test.
@@ -419,45 +505,44 @@ assertThat(drained).hasSize(3);                  // SUT produced exactly 3
 
 ## Examples
 
-**End-to-end: a consume → process → produce flow, asserted on the output topic, with the poison case routed to
-the DLT.**
+**End-to-end: a consume → process → produce flow, asserted on the output topic.** The poison case of the same consumer
+is the DLT test above.
 
 ```java
 public class FulfilmentConsumerTest extends KafkaTestBase {
 
     @Test
-    public void Should_produce_ShipmentReady_When_a_valid_OrderPaid_is_consumed() throws Exception {
+    public void Should_AnnounceTheShipment_When_TheOrderIsPaid() throws Exception {
         UUID orderId = UUID.randomUUID();
-        producer.send(new ProducerRecord<>("orders", orderId.toString(),
-                Json.write(new OrderPaid(orderId)))).get();
 
+        seeder.send("orders", orderId.toString(), new OrderPaid(orderId));
 
-        // The SUT consumer subscribes to "orders" and produces onto "shipments".
-        List<ConsumerRecord<String, String>> ready = probe.records("shipments", 1, Duration.ofSeconds(10));
-
-        assertThat(ready).as("consumer produced a ShipmentReady record").isNotEmpty();
-        assertThat(ready.get(0).key()).isEqualTo(orderId.toString());   // correlation key preserved
+        ReceivedRecord<ShipmentReady> ready =
+                probe.receive("shipments", orderId.toString(), ShipmentReady.class, Duration.ofSeconds(10));
+        Assert.assertEquals(ready.value().orderId(), orderId, "order the shipment belongs to");
     }
 }
 ```
 
 Lifecycle for this test:
 1. `@BeforeClass` (in `KafkaTestBase`) boots the Kafka/Redpanda container once and creates the topics with a
-   known partition count; bootstrap servers + the `KafkaProbe` are surfaced.
-2. The test produces an input record (blocking on the send → flushed); the running SUT consumer produces onto
-   the output topic.
-3. The test reads the output topic with a **fresh-group** probe (the condition-wait) and asserts the
-   correlation key was preserved.
-4. `@AfterClass` stops the container. (No per-test drain — isolation is by unique topic, since the log isn't
+   known partition count; bootstrap servers, the `KafkaSeeder` and the `KafkaProbe` are surfaced.
+2. The test produces an input record (blocking on the send → flushed); the running SUT consumer subscribes to `orders`
+   and produces onto `shipments`.
+3. The test reads the output topic with a **fresh-group** probe (the condition-wait), by the order's key: a consumer
+   that drops the correlation key fails here.
+4. `@AfterClass` stops the container. (No per-test drain — isolation is by unique topic and key, since the log isn't
    consumed-and-destroyed.)
 
-**Test-data builder for record payloads (4+ fields → builder, per the global rules).**
+**Test-data builder for record payloads (4+ fields → builder, per the global rules).** `Order.Builder` carries
+`withTotal(...)`, `withCustomer(...)` and `build()`: see `qa-java:test-data-builder`.
 
 ```java
 public final class Orders {
-    public static Order.Builder pending() { return new Order.Builder().status("Pending"); }
+    public static Order.Builder pending() {
+        return new Order.Builder().status("Pending");
+    }
 }
-// Orders.pending().withTotal(...).withCurrency(...).withCustomer(...).build() — see qa/java/skills/test-data-builder
 ```
 
 ## Rules (hard constraints)
@@ -469,8 +554,8 @@ public final class Orders {
   from the start (the log isn't drained — `latest` or a reused group would miss already-produced records).
 - The SUT's producer/consumer is **constructor-injected** with the bootstrap servers / client — never a static
   client or a bootstrap string read inside an `@Test`.
-- Assert the **fact**, not the absence: an empty poll result is a *failed* produce — `isNotEmpty()` /
-  `hasSize(n)` before reading values.
+- Assert the **fact**, not the absence: an empty poll result is a *failed* produce, and the probe's `receive` fails on
+  it.
 - **Order is a per-partition (per-key) guarantee** — never assert a total order across a multi-partition topic.
 - **No broker DLQ** — assert the **app-level DLT** topic (`<topic>.DLT` / `<topic>-dlt`) the consumer's error
   handler produces to.
@@ -479,8 +564,8 @@ public final class Orders {
 - **Flush/confirm produces** (`send(...).get()` or `flush()`); **close** every producer/consumer.
 - Local broker = **Kafka/Redpanda via Testcontainers** (pinned image; topics created in `@BeforeClass`); a
   shared test cluster reads `bootstrap.servers` + SASL creds from **env, lazily, never logged**.
-- Test names `Should_X_When_Y`; one logical assertion per test (AssertJ); builders for 4+-field payloads;
-  structured logging (SLF4J message templates); no secrets in code.
+- Test names `Should_<Outcome>_When_<Condition>`; one behaviour per test, asserted with TestNG's `Assert` or a
+  `SoftAssert`; builders for 4+-field payloads; structured logging (SLF4J message templates); no secrets in code.
 
 ## Cross-references
 

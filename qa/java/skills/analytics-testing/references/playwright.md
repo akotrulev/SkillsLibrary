@@ -25,6 +25,7 @@ import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Request;
 import com.microsoft.playwright.Route;
 
+import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.util.ArrayList;
@@ -53,6 +54,9 @@ public final class Tracker {
     }
 
     public record Hit(String destination, String eventName, Map<String, String> params) {
+        public String param(String name) {
+            return params.get(name);
+        }
     }
 
     public void capture() {
@@ -79,7 +83,7 @@ public final class Tracker {
 
     private void recordAndFulfill(Route route) {
         captured.addAll(hitsOf(route.request()));
-        route.fulfill(new Route.FulfillOptions().setStatus(204));
+        route.fulfill(new Route.FulfillOptions().setStatus(HttpURLConnection.HTTP_NO_CONTENT));
     }
 
     private static List<Hit> hitsOf(Request request) {
@@ -131,28 +135,28 @@ import com.google.gson.reflect.TypeToken;
 import com.microsoft.playwright.Page;
 
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 
 public final class DataLayer {
-    private static final Gson GSON = new Gson();
     private static final Gson SNAKE_CASE = new GsonBuilder()
             .setFieldNamingPolicy(FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES)
             .create();
 
     private final Page page;
 
+    public record ConsentState(String adStorage, String adUserData, String adPersonalization, String analyticsStorage) {
+    }
+
     public DataLayer(Page page) {
         this.page = page;
     }
 
-    public Map<String, String> consentState(String command) {
+    public ConsentState consentState(String command) {
         page.waitForFunction("command => (window.dataLayer ?? []).some(e => e[0] === 'consent' && e[1] === command)", command);
         String json = (String) page.evaluate(
-                "command => JSON.stringify(Object.fromEntries(Object.entries((window.dataLayer ?? [])"
-                        + ".filter(e => e[0] === 'consent' && e[1] === command).at(-1)[2]).map(([k, v]) => [k, String(v)])))",
+                "command => JSON.stringify((window.dataLayer ?? []).filter(e => e[0] === 'consent' && e[1] === command).at(-1)[2])",
                 command);
-        return Objects.requireNonNull(GSON.fromJson(json, new TypeToken<Map<String, String>>() { }.getType()),
+        return Objects.requireNonNull(SNAKE_CASE.fromJson(json, ConsentState.class),
                 () -> "Consent " + command + " state did not deserialize: " + json);
     }
 
@@ -195,8 +199,8 @@ public final class PrivacySignals {
 - **The Meta Pixel** is read from its query string (`id`, `ev`, `cd[...]` custom data — the image-pixel format
   Meta documents) and any form body.
 - **`gtag()` pushes an `arguments` object**, so a consent command reads as `e[0..2]`; a GTM-style
-  `dataLayer.push({ event })` reads as `e.event`. Values are stringified in the page (`wait_for_update` is a
-  number) so the state comes back as `Map<String, String>`.
+  `dataLayer.push({ event })` reads as `e.event`. `ConsentState` keeps the four Consent Mode v2 types and leaves out the
+  settings beside them (`wait_for_update`); a type the update did not name is `null`.
 - **The `waitForFunction` calls are the waits** (`ui-test-author/playwright/references/assertions.md` §5): page
   state no locator matcher can see. If the push never happens they time out and fail the test.
 - Route handlers in the Java sync API run on the test's thread while Playwright dispatches events, so the plain
@@ -213,15 +217,18 @@ import com.example.uitests.pages.ConsentBanner;
 import com.example.uitests.pages.ShopPage;
 import com.example.uitests.support.BaseTest;
 import com.example.uitests.support.DataLayer;
+import com.example.uitests.support.DataLayer.ConsentState;
 import com.example.uitests.support.Tracker;
+import io.qameta.allure.Feature;
+import org.testng.Assert;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
 
-import java.util.Map;
+import java.util.List;
 
 import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThat;
 
+@Feature("Privacy")
 public class ConsentGatingTest extends BaseTest {
     private Tracker tracker;
     private DataLayer dataLayer;
@@ -237,49 +244,46 @@ public class ConsentGatingTest extends BaseTest {
         consentBanner = new ConsentBanner(page);
     }
 
-    @Test
+    @Test(groups = {"privacy", "critical"})
     public void Should_SendNoTrackingRequest_When_VisitorHasNotChosen() {
         shopPage.openHome();
         assertThat(consentBanner.root()).isVisible();
 
         shopPage.openPricing();
 
-        assertThat(tracker.hits()).as("tracking hits before any consent choice").isEmpty();
+        List<Tracker.Hit> hits = tracker.hits();
+        Assert.assertEquals(hits, List.of(), "tracking hits before any consent choice: " + hits);
     }
 
-    @Test
+    @Test(groups = {"privacy", "critical"})
     public void Should_SendPageViewToTestProperty_When_VisitorAcceptsAll() {
         shopPage.openHome();
 
         Tracker.Hit pageView = tracker.nextEvent("page_view", consentBanner::acceptAll);
 
-        assertThat(pageView.params()).as("page_view hit parameters")
-                .containsEntry("tid", requiredEnv("GA4_TEST_MEASUREMENT_ID"));
+        Assert.assertEquals(pageView.param("tid"), requiredEnv("GA4_TEST_MEASUREMENT_ID"), "property of " + pageView);
     }
 
-    @Test
+    @Test(groups = {"privacy", "critical"})
     public void Should_SendNoTrackingRequest_When_VisitorRejectsAll() {
         shopPage.openHome();
         consentBanner.rejectAll();
-        assertThat(dataLayer.consentState("update")).as("consent update after reject")
-                .containsEntry("analytics_storage", "denied");
+        ConsentState update = dataLayer.consentState("update");
+        Assert.assertEquals(update.analyticsStorage(), "denied", "analytics_storage after reject");
 
         shopPage.openPricing();
 
-        assertThat(tracker.hits()).as("tracking hits after reject").isEmpty();
+        List<Tracker.Hit> hits = tracker.hits();
+        Assert.assertEquals(hits, List.of(), "tracking hits after reject: " + hits);
     }
 
-    @Test
+    @Test(groups = {"privacy", "critical"})
     public void Should_DefaultEveryConsentModeV2TypeToDenied_When_PageLoads() {
         shopPage.openHome();
 
-        Map<String, String> defaults = dataLayer.consentState("default");
+        ConsentState defaults = dataLayer.consentState("default");
 
-        assertThat(defaults).as("consent default").containsAllEntriesOf(Map.of(
-                "ad_storage", "denied",
-                "ad_user_data", "denied",
-                "ad_personalization", "denied",
-                "analytics_storage", "denied"));
+        Assert.assertEquals(defaults, new ConsentState("denied", "denied", "denied", "denied"), "consent default");
     }
 }
 ```
@@ -288,7 +292,7 @@ public class ConsentGatingTest extends BaseTest {
   completion signal that gives a late tag time to fire, so the empty list means something.
 - The reject test asserts the precondition (the update was pushed) before the act — part of one behaviour, "after
   reject nothing is sent"; without it an empty list could mean the click never registered.
-- AssertJ's `.as(...)` names the subject, and its failure prints the whole map or list — the evidence.
+- **The message carries what was sent.** On lists of different length TestNG prints the two sizes and nothing else.
 - In **basic** Consent Mode no Google tag loads before the choice, so the first test's empty list is the whole
   assertion. In **advanced** mode tags load denied and send cookieless pings: replace it with §3.
 - §3 and §4 are further tests of classes shaped like this one; `checkoutPage = new CheckoutPage(page)` is a field
@@ -303,20 +307,20 @@ Record it from your own tag in each state and pin the values as constants.
 private static final String GCS_ALL_DENIED = "G100";
 private static final String GCS_ALL_GRANTED = "G111";
 
-@Test
+@Test(groups = {"privacy", "critical"})
 public void Should_SendCookielessPing_When_ConsentIsDenied() {
     Tracker.Hit pageView = tracker.nextEvent("page_view", shopPage::openHome);
 
-    assertThat(pageView.params()).as("page_view hit").containsEntry("gcs", GCS_ALL_DENIED);
+    Assert.assertEquals(pageView.param("gcs"), GCS_ALL_DENIED, "consent state of " + pageView);
 }
 
-@Test
+@Test(groups = {"privacy", "critical"})
 public void Should_SendGrantedPing_When_VisitorAcceptsAll() {
     shopPage.openHome();
 
     Tracker.Hit engagement = tracker.nextEvent("user_engagement", consentBanner::acceptAll);
 
-    assertThat(engagement.params()).as("hit after accept").containsEntry("gcs", GCS_ALL_GRANTED);
+    Assert.assertEquals(engagement.param("gcs"), GCS_ALL_GRANTED, "consent state of " + engagement);
 }
 ```
 
@@ -334,42 +338,45 @@ public record Ecommerce(String transactionId, BigDecimal value, String currency)
 ```
 
 ```java
-@Test
+@Test(groups = {"analytics", "critical"})
 public void Should_SendPurchaseWithOrderTotal_When_OrderIsPlaced() {
     checkoutPage.open();
     consentBanner.acceptAll();
 
     Tracker.Hit purchase = tracker.nextEvent("purchase", checkoutPage::placeOrder);
 
-    assertThat(purchase.params()).as("purchase hit").containsAllEntriesOf(Map.of(
-            "en", "purchase",
-            "cu", "EUR",
-            "ep.transaction_id", "ORD-1001"));
+    SoftAssert softly = new SoftAssert();
+    softly.assertEquals(purchase.param("ep.transaction_id"), "ORD-1001", "transaction id");
+    softly.assertEquals(purchase.param("epn.value"), "68", "order total");
+    softly.assertEquals(purchase.param("cu"), "EUR", "currency");
+    softly.assertAll();
 }
 
-@Test
+@Test(groups = {"analytics", "critical"})
 public void Should_PushPurchaseToDataLayer_When_OrderIsPlaced() {
     checkoutPage.open();
     consentBanner.acceptAll();
 
     checkoutPage.placeOrder();
 
-    assertThat(dataLayer.eventsNamed("purchase", PurchasePush.class)).as("dataLayer purchase pushes")
-            .containsExactly(new PurchasePush("purchase", new Ecommerce("ORD-1001", new BigDecimal("68"), "EUR")));
+    List<PurchasePush> purchases = dataLayer.eventsNamed("purchase", PurchasePush.class);
+    PurchasePush expected = new PurchasePush("purchase", new Ecommerce("ORD-1001", new BigDecimal("68"), "EUR"));
+    Assert.assertEquals(purchases, List.of(expected), "purchases pushed to the dataLayer: " + purchases);
 }
 ```
 
-- The beacon test pins the wire keys **you recorded** from your own tag — `cu` and `ep.transaction_id` stand in for
+- The beacon test pins the wire keys **you recorded** from your own tag — `cu`, `ep.transaction_id` and `epn.value` stand in for
   them here. The `dataLayer` test pins the payload against the tracking plan.
-- `containsExactly` also catches a **double push**: two purchases for one order fail the test.
+- The one-entry list also catches a **double push**: two purchases for one order fail the test.
 - `JSON.stringify` writes `68.00` as `68`, and `BigDecimal.equals` compares scale, so the expected value is
-  `new BigDecimal("68")`. Record equality then compares every field and AssertJ prints both lists on a mismatch.
+  `new BigDecimal("68")`. Record equality then compares every field, and the failure prints both records.
 - A real GA4 `ecommerce` object carries an `items` array; assert it in its own test against a builder
   (`test-data-builder`).
 
 ## 5. Global Privacy Control
 
 ```java
+@Feature("Privacy")
 public class GlobalPrivacyControlTest extends BaseTest {
     private Tracker tracker;
     private DataLayer dataLayer;
@@ -386,24 +393,25 @@ public class GlobalPrivacyControlTest extends BaseTest {
         consentBanner = new ConsentBanner(page);
     }
 
-    @Test
+    @Test(groups = {"privacy", "critical"})
     public void Should_SendNoAdPixel_When_GlobalPrivacyControlIsOn() {
         shopPage.openHome();
         consentBanner.acceptAll();
 
         shopPage.openPricing();
 
-        assertThat(tracker.hitsTo(Tracker.META_PIXEL)).as("Meta Pixel hits with GPC on").isEmpty();
+        List<Tracker.Hit> pixels = tracker.hitsTo(Tracker.META_PIXEL);
+        Assert.assertEquals(pixels, List.of(), "Meta Pixel hits with GPC on: " + pixels);
     }
 
-    @Test
+    @Test(groups = {"privacy", "critical"})
     public void Should_KeepAdConsentDenied_When_GlobalPrivacyControlIsOn() {
         shopPage.openHome();
 
         consentBanner.acceptAll();
 
-        assertThat(dataLayer.consentState("update")).as("consent update with GPC on")
-                .containsEntry("ad_user_data", "denied");
+        ConsentState update = dataLayer.consentState("update");
+        Assert.assertEquals(update.adUserData(), "denied", "ad_user_data after accepting with GPC on");
     }
 }
 ```

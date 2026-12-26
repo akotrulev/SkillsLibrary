@@ -135,7 +135,7 @@ public static class TestDependencies
     [ScenarioDependencies]
     public static IServiceCollection CreateServices()
     {
-        var services = new ServiceCollection();
+        IServiceCollection services = new ServiceCollection();
         services.AddScoped<ScenarioState>();
         return services;
     }
@@ -211,4 +211,4 @@ evidence follows `qa/dotnet/skills/evidence-capture`'s Appium reference.
 
 ## Rules
 
-The standards this skill's output must meet are the qa-dotnet rule files, not a list here: `bdd.md`, `automation.md` and `suite-config.md`. Read the project's copy in `.claude/rules/qa-dotnet/`, or the plugin's in `qa/dotnet/skills/rules/` when the project has not installed them (`/qa-dotnet:rules` does). Where they and this skill's recipes disagree, the rule files win.
+The standards this skill's output must meet are the qa-dotnet rule files, not a list here: `bdd.md`, `automation.md`, `suite-config.md` and `analyzers.md`. The project takes the analyzer files of the suite it joins; a from-zero rig gets them from [`api-project-setup/references/analyzers.md`](../api-project-setup/references/analyzers.md). Read the project's copy in `.claude/rules/qa-dotnet/`, or the plugin's in `qa/dotnet/skills/rules/` when the project has not installed them (`/qa-dotnet:rules` does). Where they and this skill's recipes disagree, the rule files win.

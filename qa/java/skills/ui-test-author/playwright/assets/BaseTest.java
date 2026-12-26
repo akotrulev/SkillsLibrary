@@ -24,13 +24,14 @@ import java.nio.file.Path;
 public abstract class BaseTest {
     private static final Path ARTIFACTS = Path.of("build", "playwright-artifacts");
     private static final Path RAW_VIDEOS = Path.of("build", "playwright-videos");
-    private static final String TEST_ID_ATTRIBUTE = "data-testid";
+    static final String TEST_ID_ATTRIBUTE = "data-testid";
     private static final System.Logger LOG = System.getLogger(BaseTest.class.getName());
 
     private Playwright playwright;
     private Browser browser;
     private BrowserContext context;
     protected Page page;
+    protected final TeardownRegistry cleanup = new TeardownRegistry();
 
     protected BrowserType.LaunchOptions launchOptions() {
         return new BrowserType.LaunchOptions();
@@ -80,8 +81,10 @@ public abstract class BaseTest {
         if (failed) {
             keepScreenshot(name);
             keepTrace(name);
+            cleanup.keepAll();
         } else {
             context.tracing().stop();
+            cleanup.deleteAll();
         }
         context.close();
         if (failed) {

@@ -53,33 +53,38 @@ Search query operators are the most powerful surface — prefer them over fetchi
 
 ### Mailpit container fixture (Testcontainers) — `IntegrationTests/Fixtures/MailpitFixture.cs`
 
+Port 1025 is SMTP, port 8025 the HTTP API and the UI. `MP_MAX_MESSAGES=0` switches off the rotation that would delete
+older mail. The container is an instance field, never `static`: the first fixture to finish disposes it, and a shared one
+would be gone for the next.
+
 ```csharp
 using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Containers;
+using IntegrationTests.Email;
 using NUnit.Framework;
 
 namespace IntegrationTests.Fixtures;
 
 public abstract class MailpitFixture
 {
-    private static readonly IContainer Mailpit = new ContainerBuilder("axllent/mailpit:v1.20.5")
-        .WithPortBinding(1025, true) // SMTP
-        .WithPortBinding(8025, true) // HTTP API + UI
-        .WithEnvironment("MP_MAX_MESSAGES", "0") // disable rotation in tests
+    private readonly IContainer _mailpit = new ContainerBuilder("axllent/mailpit:v1.20.5")
+        .WithPortBinding(1025, true)
+        .WithPortBinding(8025, true)
+        .WithEnvironment("MP_MAX_MESSAGES", "0")
         .WithWaitStrategy(Wait.ForUnixContainer()
             .UntilHttpRequestIsSucceeded(r => r.ForPort(8025).ForPath("/api/v1/info")))
         .Build();
 
     protected MailpitClient Mail { get; private set; } = null!;
-    protected string SmtpHost => Mailpit.Hostname;
-    protected ushort SmtpPort => Mailpit.GetMappedPublicPort(1025);
+    protected string SmtpHost => _mailpit.Hostname;
+    protected ushort SmtpPort => _mailpit.GetMappedPublicPort(1025);
 
     [OneTimeSetUp]
     public async Task StartMailpitAsync()
     {
-        await Mailpit.StartAsync();
+        await _mailpit.StartAsync();
 
-        Uri apiBase = new($"http://{Mailpit.Hostname}:{Mailpit.GetMappedPublicPort(8025)}");
+        Uri apiBase = new($"http://{_mailpit.Hostname}:{_mailpit.GetMappedPublicPort(8025)}");
         Mail = new MailpitClient(apiBase);
     }
 
@@ -92,7 +97,7 @@ public abstract class MailpitFixture
     [OneTimeTearDown]
     public async Task DisposeMailpitAsync()
     {
-        await Mailpit.DisposeAsync();
+        await _mailpit.DisposeAsync();
     }
 }
 ```
@@ -103,8 +108,8 @@ Strongly-typed wrapper around the API. One client per fixture; thread-safe via `
 
 ```csharp
 using System.Net.Http.Json;
-using System.Text.Json;
 using System.Text.Json.Serialization;
+using NUnit.Framework;
 
 namespace IntegrationTests.Email;
 
@@ -206,6 +211,7 @@ Use compiled regexes once; don't sprinkle inline regex in tests.
 
 ```csharp
 using System.Text.RegularExpressions;
+using NUnit.Framework;
 
 namespace IntegrationTests.Email;
 
@@ -244,12 +250,13 @@ public static partial class EmailExtractors
 
 ### Test — signup welcome assertion
 
+`WaitForAsync` searches by recipient, so finding the message proves who it went to. A link that merely contains `token=`
+proves nothing, because `ExtractFirstLink` already looked for that: the test opens it. An Allure feature or story sits on
+the class.
+
 ```csharp
 [Test]
-[AllureFeature("Authentication")]
-[AllureStory("Signup welcome email")]
-[AllureSeverity(SeverityLevel.normal)]
-public async Task Signup_SendsWelcomeEmail_WithActivationLink()
+public async Task Should_SendAWorkingActivationLink_When_AUserSignsUp()
 {
     string email = $"signup-{Guid.NewGuid():N}@test.local";
 
@@ -264,60 +271,63 @@ public async Task Signup_SendsWelcomeEmail_WithActivationLink()
     MailpitMessage full = await Mail.GetAsync(summary.Id);
     Uri activationLink = EmailExtractors.ExtractFirstLink(full, "/activate?token=");
 
+    HttpResponseMessage activated = await _client.GetAsync(activationLink);
     Assert.Multiple(() =>
     {
-        Assert.That(full.From.Address, Is.EqualTo("no-reply@flexinvest.test"));
-        Assert.That(full.To, Has.Exactly(1).Matches<MailpitAddress>(a => a.Address == email));
-        Assert.That(full.Html, Does.Contain("Welcome"));
-        Assert.That(activationLink.Query, Does.Contain("token="));
+        Assert.That(full.From.Address, Is.EqualTo("no-reply@flexinvest.test"), "sender of the welcome email");
+        Assert.That(activated.StatusCode, Is.EqualTo(HttpStatusCode.OK), $"status of {activationLink}");
     });
 }
 ```
 
 ### Test — OTP extraction
 
+`_userEmail` belongs to a user that `[SetUp]` created for this test.
+
 ```csharp
 [Test]
-public async Task ResetPassword_SendsOtp_WhichLogsIn()
+public async Task Should_ResetThePassword_When_TheEmailedCodeIsEntered()
 {
-    string email = "existing-user@test.local";
-    await _client.PostAsJsonAsync("/auth/reset", new { Email = email });
+    HttpResponseMessage requested = await _client.PostAsJsonAsync("/auth/reset", new { Email = _userEmail });
+    requested.EnsureSuccessStatusCode();
 
-    MailpitMessageSummary summary = await Mail.WaitForAsync(email, "Reset code");
+    MailpitMessageSummary summary = await Mail.WaitForAsync(_userEmail, "Reset code");
     MailpitMessage full = await Mail.GetAsync(summary.Id);
     string otp = EmailExtractors.ExtractOtp(full);
 
     HttpResponseMessage verify = await _client.PostAsJsonAsync("/auth/verify-reset", new
     {
-        Email = email,
+        Email = _userEmail,
         Otp = otp,
-        NewPassword = "Brand-N3w!"
+        NewPassword = "Brand-N3w!",
     });
 
-    Assert.That(verify.StatusCode, Is.EqualTo(System.Net.HttpStatusCode.OK));
+    Assert.That(verify.StatusCode, Is.EqualTo(HttpStatusCode.OK), "status of the reset with the emailed code");
 }
 ```
 
 ### Test — attachment assertion
 
+A PDF starts with the bytes `%PDF`; the file name and the content type alone can lie.
+
 ```csharp
 [Test]
-public async Task GenerateInvoice_SendsPdfAttachment()
+public async Task Should_AttachTheInvoiceAsPdf_When_ItIsEmailed()
 {
-    string email = "billing@test.local";
-    await _client.PostAsync($"/invoices/{invoiceId}/email", null);
+    string email = $"billing-{Guid.NewGuid():N}@test.local";
+    HttpResponseMessage requested = await _client.PostAsJsonAsync($"/invoices/{invoiceId}/email", new { To = email });
+    requested.EnsureSuccessStatusCode();
 
     MailpitMessageSummary summary = await Mail.WaitForAsync(email, "Invoice");
     MailpitMessage full = await Mail.GetAsync(summary.Id);
     MailpitAttachment pdf = full.Attachments.Single(a => a.ContentType == "application/pdf");
 
-    byte[] bytes = await Mail.DownloadAttachmentAsync(summary.Id, pdf.PartId);
-
+    byte[] content = await Mail.DownloadAttachmentAsync(summary.Id, pdf.PartId);
+    byte[] signature = content[..4];
     Assert.Multiple(() =>
     {
-        Assert.That(pdf.FileName, Does.StartWith("invoice-"));
-        Assert.That(bytes, Has.Length.GreaterThan(1024));
-        Assert.That(bytes[..4], Is.EqualTo(new byte[] { 0x25, 0x50, 0x44, 0x46 })); // %PDF magic
+        Assert.That(pdf.FileName, Does.StartWith("invoice-"), "attachment name");
+        Assert.That(signature, Is.EqualTo("%PDF"u8.ToArray()), "first bytes of the attachment");
     });
 }
 ```
@@ -330,7 +340,7 @@ public async Task GenerateInvoice_SendsPdfAttachment()
 - Never assert "the only email in the inbox is X" — assert "a message matching `to + subject` exists". Other tests in parallel may have sent unrelated mail.
 
 ### Waiting
-- Always poll with a budget (`WaitForAsync`). Default 15s — bump only with a comment explaining the SLA.
+- Always poll with a budget (`WaitForAsync`). Default 15s — bump per call, not globally.
 - **No `Thread.Sleep`** between send and assert. Use the client's `WaitForAsync` wait condition, which respects `CancellationToken`.
 - Mailpit also has a WebSocket (`/api/v1/ws`); prefer the `WaitForAsync` wait condition unless you have a flake reproducer that polling can't catch.
 

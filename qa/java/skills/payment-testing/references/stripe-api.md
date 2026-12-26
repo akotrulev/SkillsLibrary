@@ -21,12 +21,13 @@ on 2026-11-14. SDK surface checked in the `stripe-java` 34.1.0 source (`StripeCl
 |---|---|---|
 | `com.stripe:stripe-java` | **34.1.0** | Each major pins one Stripe API version (`Stripe.API_VERSION`); match the SUT's major, never up-level it as a side effect |
 | `io.rest-assured:rest-assured` | the project's | Clients come from `api-client-writer`; this skill adds no HTTP code of its own |
-| `org.awaitility:awaitility` | 4.2.2 | The lane's bounded poll |
+| `org.awaitility:awaitility` | 4.4.1 | The lane's bounded poll |
 | Stripe CLI | 1.55.11 | `stripe listen` / `stripe trigger` — see `webhooks.md` |
 
 ```kotlin
 testImplementation("com.stripe:stripe-java:34.1.0")
-testImplementation("org.awaitility:awaitility:4.2.2")
+testImplementation("com.google.code.gson:gson:2.15.0")
+testImplementation("org.awaitility:awaitility:4.4.1")
 ```
 
 ## 1. The guard and the sandbox client
@@ -97,10 +98,14 @@ public final class StripeSandbox {
         return intent;
     }
 
-    public List<Refund> refundsFor(String paymentIntentId) throws StripeException {
-        return client.v1().refunds()
+    public Refund onlyRefundOf(String paymentIntentId) throws StripeException {
+        List<Refund> refunds = client.v1().refunds()
                 .list(RefundListParams.builder().setPaymentIntent(paymentIntentId).build())
                 .getData();
+        if (refunds.size() != 1) {
+            throw new AssertionError("PaymentIntent " + paymentIntentId + " has " + refunds.size() + " refunds, expected one");
+        }
+        return refunds.getFirst();
     }
 
     public TestClock startClock(Instant frozenTime, String name) throws StripeException {
@@ -157,6 +162,7 @@ public final class StripeSandbox {
 
 - The guard covers the test's key. The SUT holds its own: a PaymentIntent the SUT created under another account or
   a live key cannot be read with the test key (`resource_missing`), and the `livemode` check catches the rest.
+- `onlyRefundOf` throws unless there is exactly one refund, so a refund sent twice fails the test.
 - Deleting a clock deletes its customers and cancels their subscriptions. Succeeded payments stay in the sandbox;
   tag what the SUT creates with an order id in `metadata` so a leftover can be traced.
 
@@ -202,49 +208,63 @@ In the UI, any future expiry (`12/34`) and any three-digit CVC work. Expired and
 
 ## 3. The SUT contract used in the samples
 
-The samples assume `POST /api/checkout/orders` (creates an order), `POST /api/checkout/orders/{id}/payments`
-(body `PayOrderDto(paymentMethodId)`, header `Idempotency-Key`; `200 PaymentDto` or `402` problem with
-`declineCode` and `paymentIntentId`), `POST /api/checkout/orders/{id}/refunds` and `GET /api/checkout/orders/{id}`.
-Take yours from the contract. `CheckoutClient` comes from `api-client-writer` with the lane's raw `Response` and
-typed `int expectedStatus` overloads; `Orders.twoMugsIn("EUR")` is an ObjectMother over a seeded catalog where a
-mug costs EUR 34.00 / JPY 500.
+The samples assume these routes. Take yours from the contract.
+
+| Route | `CheckoutClient` method | Answers |
+|---|---|---|
+| `POST /api/checkout/orders` | `createOrder` | `201` and the order |
+| `GET /api/checkout/orders/{id}` | `getOrder` | `200` and the order |
+| `POST /api/checkout/orders/{id}/payments`, header `Idempotency-Key` | `pay(orderId, paymentMethodId, idempotencyKey)` | `200` and the payment, or a `402` problem with `declineCode` and `paymentIntentId` |
+| `POST /api/checkout/orders/{id}/refunds` | `refund` | `201` and the order |
+| `GET /api/checkout/orders/{id}/shipments` | `getShipments` | `200` and the shipments |
+
+`CheckoutClient` is written by `api-client-writer` on the suite's `BaseApiClient`: the overload without a status is raw,
+the one with it is typed. `readPaymentProblem` is `readError` for the `402`'s own DTO.
+`CheckoutOrders.twoMugsIn("EUR")` is an ObjectMother over a seeded catalog where a mug costs EUR 34.00 / JPY 500.
 
 ## 4. Payment outcomes
 
 ```java
-package com.example.apitests.tests.checkout.payments;
+package com.example.apitests.tests;
 
-import com.example.apitests.base.BaseTest;
+import com.example.apitests.clients.CheckoutClient;
 import com.example.apitests.clients.TokenProvider;
-import com.example.apitests.clients.checkout.CheckoutClient;
-import com.example.apitests.models.checkout.OrderDto;
-import com.example.apitests.models.checkout.PayOrderDto;
-import com.example.apitests.models.checkout.PaymentDto;
-import com.example.apitests.models.checkout.PaymentProblemDto;
-import com.example.apitests.support.IdempotencyKey;
-import com.example.apitests.support.Orders;
+import com.example.apitests.models.CheckoutOrderDto;
+import com.example.apitests.models.PaymentDto;
+import com.example.apitests.models.PaymentProblemDto;
+import com.example.apitests.support.BaseApiTest;
+import com.example.apitests.support.CheckoutOrders;
 import com.example.apitests.support.StripeSandbox;
 import com.example.apitests.support.TestCards;
 import com.stripe.exception.StripeException;
 import com.stripe.model.PaymentIntent;
+import io.qameta.allure.Feature;
 import io.restassured.response.Response;
 import org.apache.http.HttpStatus;
-import org.testng.Assert;
 import org.testng.annotations.AfterMethod;
+import org.testng.annotations.BeforeClass;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 import org.testng.asserts.SoftAssert;
 
-public class PayOrderTest extends BaseTest {
+import java.util.UUID;
 
+@Feature("Checkout")
+public class PayOrderTest extends BaseApiTest {
+    private CheckoutClient checkoutClient;
     private StripeSandbox stripe;
-    private CheckoutClient checkout;
+    private CheckoutOrderDto order;
 
-    @BeforeMethod
-    public void connectToSandbox() {
+    @BeforeClass(alwaysRun = true)
+    public void signIn() {
+        checkoutClient = new CheckoutClient(new TokenProvider().tokenFor(TokenProvider.ANA));
+    }
+
+    @BeforeMethod(alwaysRun = true)
+    public void connectToSandboxAndOrderTwoMugs() {
         stripe = StripeSandbox.fromEnvironment();
-        checkout = new CheckoutClient(TokenProvider.getToken(TestUsers.SHOPPER));
+        order = checkoutClient.createOrder(CheckoutOrders.twoMugsIn("EUR"), HttpStatus.SC_CREATED);
     }
 
     @AfterMethod(alwaysRun = true)
@@ -252,19 +272,19 @@ public class PayOrderTest extends BaseTest {
         stripe.cleanUp();
     }
 
-    @Test
-    public void Should_MarkOrderPaid_When_CardSucceeds() throws StripeException {
-        OrderDto order = checkout.createOrder(Orders.twoMugsIn("EUR"), HttpStatus.SC_CREATED);
-
-        PaymentDto payment = checkout.pay(order.id(), new PayOrderDto(TestCards.VISA), IdempotencyKey.next(), HttpStatus.SC_OK);
+    @Test(groups = {"checkout", "critical"})
+    public void Should_MarkTheOrderPaid_When_TheCardSucceeds() throws StripeException {
+        PaymentDto payment = checkoutClient.pay(order.id(), TestCards.VISA, UUID.randomUUID(), HttpStatus.SC_OK);
         stripe.track(payment.paymentIntentId());
 
+        CheckoutOrderDto paidOrder = checkoutClient.getOrder(order.id(), HttpStatus.SC_OK);
         PaymentIntent intent = stripe.paymentIntent(payment.paymentIntentId());
-        SoftAssert soft = new SoftAssert();
-        soft.assertEquals(checkout.getOrder(order.id(), HttpStatus.SC_OK).status(), "Paid");
-        soft.assertEquals(intent.getStatus(), "succeeded");
-        soft.assertEquals(intent.getAmount().longValue(), order.totalMinor());
-        soft.assertAll();
+        long charged = intent.getAmount();
+        SoftAssert softly = new SoftAssert();
+        softly.assertEquals(paidOrder.status(), "Paid", "order status");
+        softly.assertEquals(intent.getStatus(), "succeeded", "PaymentIntent status");
+        softly.assertEquals(charged, 6800L, "amount charged, in cents");
+        softly.assertAll();
     }
 
     @DataProvider
@@ -276,98 +296,103 @@ public class PayOrderTest extends BaseTest {
         };
     }
 
-    @Test(dataProvider = "declines")
-    public void Should_Return402WithDeclineCode_When_CardIsDeclined(String paymentMethod, String declineCode)
-            throws StripeException {
-        OrderDto order = checkout.createOrder(Orders.twoMugsIn("EUR"), HttpStatus.SC_CREATED);
+    @Test(dataProvider = "declines", groups = {"checkout", "critical"})
+    public void Should_LeaveTheOrderUnpaid_When_TheCardIsDeclined(String card, String expectedDeclineCode) throws StripeException {
+        Response refusal = checkoutClient.pay(order.id(), card, UUID.randomUUID());
 
-        Response response = checkout.pay(order.id(), new PayOrderDto(paymentMethod), IdempotencyKey.next());
-
-        Assert.assertEquals(response.getStatusCode(), HttpStatus.SC_PAYMENT_REQUIRED, response.asString());
-        PaymentProblemDto problem = response.as(PaymentProblemDto.class);
+        PaymentProblemDto problem = checkoutClient.readPaymentProblem(refusal, HttpStatus.SC_PAYMENT_REQUIRED);
         stripe.track(problem.paymentIntentId());
+        CheckoutOrderDto unpaidOrder = checkoutClient.getOrder(order.id(), HttpStatus.SC_OK);
         PaymentIntent intent = stripe.paymentIntent(problem.paymentIntentId());
-        SoftAssert soft = new SoftAssert();
-        soft.assertEquals(problem.declineCode(), declineCode);
-        soft.assertEquals(checkout.getOrder(order.id(), HttpStatus.SC_OK).status(), "PaymentFailed");
-        soft.assertEquals(intent.getStatus(), "requires_payment_method");
-        soft.assertEquals(intent.getLastPaymentError().getDeclineCode(), declineCode);
-        soft.assertAll();
+        SoftAssert softly = new SoftAssert();
+        softly.assertEquals(problem.declineCode(), expectedDeclineCode, "decline code in the response");
+        softly.assertEquals(unpaidOrder.status(), "PaymentFailed", "order status");
+        softly.assertEquals(intent.getStatus(), "requires_payment_method", "PaymentIntent status");
+        softly.assertEquals(intent.getLastPaymentError().getDeclineCode(), expectedDeclineCode, "decline code at Stripe");
+        softly.assertAll();
     }
 
-    @Test
-    public void Should_LeaveOrderAwaitingAuthentication_When_CardRequires3DSecure() throws StripeException {
-        OrderDto order = checkout.createOrder(Orders.twoMugsIn("EUR"), HttpStatus.SC_CREATED);
-
-        PaymentDto payment = checkout.pay(order.id(), new PayOrderDto(TestCards.AUTHENTICATION_ALWAYS), IdempotencyKey.next(), HttpStatus.SC_OK);
+    @Test(groups = {"checkout", "critical"})
+    public void Should_HoldTheOrder_When_TheCardRequiresAuthentication() throws StripeException {
+        PaymentDto payment = checkoutClient.pay(order.id(), TestCards.AUTHENTICATION_ALWAYS, UUID.randomUUID(), HttpStatus.SC_OK);
         stripe.track(payment.paymentIntentId());
 
-        SoftAssert soft = new SoftAssert();
-        soft.assertEquals(checkout.getOrder(order.id(), HttpStatus.SC_OK).status(), "AwaitingAuthentication");
-        soft.assertEquals(stripe.paymentIntent(payment.paymentIntentId()).getStatus(), "requires_action");
-        soft.assertAll();
+        CheckoutOrderDto heldOrder = checkoutClient.getOrder(order.id(), HttpStatus.SC_OK);
+        PaymentIntent intent = stripe.paymentIntent(payment.paymentIntentId());
+        SoftAssert softly = new SoftAssert();
+        softly.assertEquals(heldOrder.status(), "AwaitingAuthentication", "order status");
+        softly.assertEquals(intent.getStatus(), "requires_action", "PaymentIntent status");
+        softly.assertAll();
     }
 }
 ```
 
-`IdempotencyKey.next()` returns a fresh UUID string. The 3DS test stops at `requires_action`: answering the
-challenge needs a browser (`checkout-ui.md`), and the `@AfterMethod` cancels the open intent. A response that does
-not deserialize fails with the body: `PaymentProblemDto` is read through the lane's Jackson setup, whose
-`MismatchedInputException` names the path.
+Every payment sends an idempotency key of its own. The amount is the literal the catalog gives, not the order's own total: a
+total computed wrong would match itself. `getAmount()` is a `Long`; TestNG has no `assertEquals(Long, long)`, so it is unboxed first. The 3DS test stops at `requires_action`: answering the challenge needs a
+browser (`checkout-ui.md`), and teardown cancels the open intent.
 
 ## 5. Minor units, idempotency, refunds
+
+Further methods of `PayOrderTest`.
 
 ```java
 @DataProvider
 public Object[][] currencies() {
-    return new Object[][] {{"EUR", 6800L}, {"JPY", 1000L}};
+    return new Object[][] {
+            {"EUR", 6800L, "eur"},
+            {"JPY", 1000L, "jpy"},
+    };
 }
 
-@Test(dataProvider = "currencies")
-public void Should_ChargeTotalInMinorUnits_When_OrderIsPaid(String currency, long expectedMinor) throws StripeException {
-    OrderDto order = checkout.createOrder(Orders.twoMugsIn(currency), HttpStatus.SC_CREATED);
+@Test(dataProvider = "currencies", groups = {"checkout", "critical"})
+public void Should_ChargeTheTotalInMinorUnits_When_TheOrderIsPaid(String currency, long expectedAmount, String expectedCurrency)
+        throws StripeException {
+    CheckoutOrderDto currencyOrder = checkoutClient.createOrder(CheckoutOrders.twoMugsIn(currency), HttpStatus.SC_CREATED);
 
-    PaymentDto payment = checkout.pay(order.id(), new PayOrderDto(TestCards.VISA), IdempotencyKey.next(), HttpStatus.SC_OK);
+    PaymentDto payment = checkoutClient.pay(currencyOrder.id(), TestCards.VISA, UUID.randomUUID(), HttpStatus.SC_OK);
     stripe.track(payment.paymentIntentId());
 
     PaymentIntent intent = stripe.paymentIntent(payment.paymentIntentId());
-    SoftAssert soft = new SoftAssert();
-    soft.assertEquals(intent.getAmount().longValue(), expectedMinor);
-    soft.assertEquals(intent.getCurrency(), currency.toLowerCase(java.util.Locale.ROOT));
-    soft.assertAll();
+    long charged = intent.getAmount();
+    SoftAssert softly = new SoftAssert();
+    softly.assertEquals(charged, expectedAmount, "amount in the currency's minor unit");
+    softly.assertEquals(intent.getCurrency(), expectedCurrency, "currency");
+    softly.assertAll();
 }
 
-@Test
-public void Should_ReuseOnePaymentIntent_When_PayIsRetriedWithSameIdempotencyKey() {
-    OrderDto order = checkout.createOrder(Orders.twoMugsIn("EUR"), HttpStatus.SC_CREATED);
-    String key = IdempotencyKey.next();
-    PaymentDto first = checkout.pay(order.id(), new PayOrderDto(TestCards.VISA), key, HttpStatus.SC_OK);
+@Test(groups = {"checkout", "critical"})
+public void Should_ReuseOnePayment_When_PayIsRetriedWithTheSameKey() {
+    UUID idempotencyKey = UUID.randomUUID();
+    PaymentDto first = checkoutClient.pay(order.id(), TestCards.VISA, idempotencyKey, HttpStatus.SC_OK);
     stripe.track(first.paymentIntentId());
 
-    PaymentDto retried = checkout.pay(order.id(), new PayOrderDto(TestCards.VISA), key, HttpStatus.SC_OK);
+    PaymentDto retried = checkoutClient.pay(order.id(), TestCards.VISA, idempotencyKey, HttpStatus.SC_OK);
 
-    Assert.assertEquals(retried.paymentIntentId(), first.paymentIntentId());
+    Assert.assertEquals(retried.paymentIntentId(), first.paymentIntentId(), "PaymentIntent of the retried payment");
 }
 
 @DataProvider
 public Object[][] refunds() {
-    return new Object[][] {{6800L, "Refunded"}, {1500L, "PartiallyRefunded"}};
+    return new Object[][] {
+            {6800L, "Refunded"},
+            {1500L, "PartiallyRefunded"},
+    };
 }
 
-@Test(dataProvider = "refunds")
-public void Should_RefundRequestedAmount_When_RefundIsIssued(long refundMinor, String orderStatus) throws StripeException {
-    OrderDto order = checkout.createOrder(Orders.twoMugsIn("EUR"), HttpStatus.SC_CREATED);
-    PaymentDto payment = checkout.pay(order.id(), new PayOrderDto(TestCards.VISA), IdempotencyKey.next(), HttpStatus.SC_OK);
+@Test(dataProvider = "refunds", groups = {"checkout", "critical"})
+public void Should_RefundTheRequestedAmount_When_ARefundIsIssued(long refundMinor, String expectedOrderStatus) throws StripeException {
+    PaymentDto payment = checkoutClient.pay(order.id(), TestCards.VISA, UUID.randomUUID(), HttpStatus.SC_OK);
     stripe.track(payment.paymentIntentId());
 
-    checkout.refund(order.id(), new RefundOrderDto(refundMinor), HttpStatus.SC_CREATED);
+    CheckoutOrderDto refundedOrder = checkoutClient.refund(order.id(), refundMinor, HttpStatus.SC_CREATED);
 
-    List<Refund> refunds = stripe.refundsFor(payment.paymentIntentId());
-    SoftAssert soft = new SoftAssert();
-    soft.assertEquals(checkout.getOrder(order.id(), HttpStatus.SC_OK).status(), orderStatus);
-    soft.assertEquals(refunds.stream().map(refund -> refund.getAmount() + ":" + refund.getStatus()).toList(),
-            List.of(refundMinor + ":succeeded"));
-    soft.assertAll();
+    Refund refund = stripe.onlyRefundOf(payment.paymentIntentId());
+    long refunded = refund.getAmount();
+    SoftAssert softly = new SoftAssert();
+    softly.assertEquals(refundedOrder.status(), expectedOrderStatus, "order status");
+    softly.assertEquals(refunded, refundMinor, "amount refunded at Stripe");
+    softly.assertEquals(refund.getStatus(), "succeeded", "refund status");
+    softly.assertAll();
 }
 ```
 
@@ -381,27 +406,30 @@ public void Should_RefundRequestedAmount_When_RefundIsIssued(long refundMinor, S
 ## 6. Subscriptions with a test clock
 
 The SUT must accept an existing Stripe customer in its test environment (a documented seam), and `stripe listen`
-must forward `invoice.*` events to it (`webhooks.md` §3).
+must forward `invoice.*` events to it (`webhooks.md` §3). The class is shaped like `PayOrderTest`, with a
+`SubscriptionClient` in `@BeforeClass`.
 
 ```java
-@Test
-public void Should_RecordSecondPaidInvoice_When_MonthlySubscriptionRenews() throws StripeException {
-    Instant start = Instant.parse("2026-01-01T09:00:00Z");
-    TestClock clock = stripe.startClock(start, "monthly renewal");
+@Test(groups = {"checkout", "critical"})
+public void Should_StayActive_When_TheMonthlyRenewalIsPaid() throws StripeException {
+    TestClock clock = stripe.startClock(Instant.parse("2026-01-01T09:00:00Z"), "monthly renewal");
     Customer customer = stripe.customerOnClock(clock.getId(), TestCards.VISA);
-    SubscriptionClient subscriptions = new SubscriptionClient(TokenProvider.getToken(TestUsers.SHOPPER));
-    SubscriptionDto subscription = subscriptions.subscribe(new SubscribeDto(customer.getId(), Plans.MONTHLY_PRICE_ID), HttpStatus.SC_CREATED);
+    SubscriptionDto subscription = subscriptionClient.subscribe(customer.getId(), Plans.MONTHLY_PRICE_ID, HttpStatus.SC_CREATED);
 
-    stripe.advanceClock(clock.getId(), start.atZone(ZoneOffset.UTC).plusMonths(1).plusHours(2).toInstant());
+    stripe.advanceClock(clock.getId(), Instant.parse("2026-02-01T11:00:00Z"));
 
-    SubscriptionDto renewed = await("second paid invoice on " + subscription.id())
+    SubscriptionDto renewed = await("second paid invoice of " + subscription.id())
             .atMost(Duration.ofSeconds(60))
             .pollInterval(Duration.ofSeconds(2))
-            .until(() -> subscriptions.get(subscription.id(), HttpStatus.SC_OK), current -> current.paidInvoices() == 2);
-    Assert.assertEquals(renewed.status(), "Active");
+            .until(() -> subscriptionClient.get(subscription.id(), HttpStatus.SC_OK), current -> current.paidInvoices() > 1);
+    SoftAssert softly = new SoftAssert();
+    softly.assertEquals(renewed.paidInvoices(), 2, "paid invoices after one month");
+    softly.assertEquals(renewed.status(), "Active", "subscription status");
+    softly.assertAll();
 }
 ```
 
+- The poll ends at any second paid invoice and the assertion says how many: two charges for one month fail with the count.
 - A clock can only move forward, at most two billing intervals per advance; a renewal invoice stays `draft` for
   about an hour, so advance past that window.
 - Up to three customers per clock. A clock is deleted automatically after 30 days; `cleanUp()` deletes it now.

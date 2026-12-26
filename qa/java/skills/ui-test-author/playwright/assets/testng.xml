@@ -4,5 +4,8 @@
         <packages>
             <package name="com.example.uitests.tests"/>
         </packages>
+        <classes>
+            <class name="com.example.uitests.support.AuthSetup"/>
+        </classes>
     </test>
 </suite>

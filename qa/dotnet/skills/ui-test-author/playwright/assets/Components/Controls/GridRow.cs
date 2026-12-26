@@ -15,8 +15,8 @@ public sealed class GridRow
 
     public async Task<ILocator> CellAsync(string column)
     {
-        var header = _grid.GetByRole(AriaRole.Columnheader, new() { Name = column, Exact = true });
-        var position = await header.GetAttributeAsync("aria-colindex");
+        ILocator header = _grid.GetByRole(AriaRole.Columnheader, new() { Name = column, Exact = true });
+        string? position = await header.GetAttributeAsync("aria-colindex");
         return _row.Locator($"[role=gridcell][aria-colindex=\"{position}\"]").Describe($"{column} cell");
     }
 

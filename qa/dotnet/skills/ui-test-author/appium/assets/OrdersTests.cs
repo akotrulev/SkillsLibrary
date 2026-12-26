@@ -1,7 +1,7 @@
+using Allure.NUnit.Attributes;
 using AppiumTests.Pages;
 using AppiumTests.Seeders;
 using AppiumTests.Support;
-using Allure.NUnit.Attributes;
 using NUnit.Framework;
 
 namespace AppiumTests.Tests;
@@ -23,20 +23,20 @@ public class OrdersTests : BaseMobileTest
     public async Task SeedOrderAndSignIn()
     {
         _order = await _seeder.CreateAsync($"Order {Guid.NewGuid():N}");
-        var login = new LoginPage(Driver);
+        LoginPage login = new(Driver);
         login.VerifyPageLoaded();
         _orders = login.SignIn(Env.Required("E2E_USER"), Env.Required("E2E_PASSWORD"));
         _orders.VerifyPageLoaded();
     }
 
     [TearDown]
-    public async Task DeleteOrder() => await _seeder.DeleteAsync(_order);
+    public async Task DeleteOrder() => await _seeder.DeleteCreatedAsync();
 
     [Test]
     [Category("smoke")]
     public void Should_ShowOrderTitle_When_OrderIsInHistory()
     {
-        var title = _orders.Row(_order.Number).Title();
+        string title = _orders.Row(_order.Number).Title();
 
         Assert.That(title, Is.EqualTo(_order.Title), $"title of order {_order.Number}");
     }

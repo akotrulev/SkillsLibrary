@@ -43,9 +43,9 @@ Scaffolds Appium page objects and NUnit mobile UI tests in C#, mirroring the Jav
 | `AppiumDriverFactory.cs` | One `AppiumDriver` from env (`PLATFORM`, `DEVICE_NAME`, `APP_PATH`, `PLATFORM_VERSION`, `APPIUM_URL`); the Android options set `appium:settings[disableIdLocatorAutocompletion]` |
 | `BaseMobileTest.cs` | Driver per fixture, the recording per test and, on failure, a screenshot, page source, device log and the recording; see `qa/dotnet/skills/evidence-capture/references/appium.md` |
 | `BaseAppiumPage.cs` | `TestId` and the other ladder finders, `IsTestIdVisible`, the abstract `VerifyPageLoaded` |
-| `LoginPage.cs`, `OrdersPage.cs`, `page_template.cs` | Screens; `SignIn` returns the destination; the template is the shape to copy |
+| `LoginPage.cs`, `OrdersPage.cs`, `ScreenNamePage.cs` | Screens; `SignIn` returns the destination; the template is the shape to copy |
 | `OrderRow.cs` | A scoped component: a row key, re-resolved on every call |
-| `OrderSeeder.cs` | A role-named seeder: creates an order through the app's API (`API_URL`, `API_TOKEN`) and deletes it |
+| `OrderSeeder.cs`, `SeededOrder.cs` | A role-named seeder: creates an order through the app's API (`API_URL`, `API_TOKEN`) and later deletes what it created, so a failed creation leaves nothing to delete |
 | `OrdersTests.cs` | One linear test: the order seeded and the screen reached in `[SetUp]`, the order deleted in `[TearDown]` |
 | `GestureExtensions.cs` | `ScrollGesture`, `LongPress`, `Swipe`, `Tap` |
 
@@ -89,7 +89,7 @@ Code for each is in [`references/details.md`](references/details.md) — read it
 
 ## Rules
 
-The standards this skill's output must meet are the qa-dotnet rule files, not a list here: `automation.md`, `page-objects.md` and `mobile-ui.md`. Read the project's copy in `.claude/rules/qa-dotnet/`, or the plugin's in `qa/dotnet/skills/rules/` when the project has not installed them (`/qa-dotnet:rules` does). Where they and this skill's recipes disagree, the rule files win.
+The standards this skill's output must meet are the qa-dotnet rule files, not a list here: `automation.md`, `page-objects.md` and `mobile-ui.md`. Read the project's copy in `.claude/rules/qa-dotnet/`, or the plugin's in `qa/dotnet/skills/rules/` when the project has not installed them (`/qa-dotnet:rules` does). Where they and this skill's recipes disagree, the rule files win. A finished example of each shape is in [`test-shapes`](../../test-shapes/SKILL.md): read it before the first test.
 
 ## Conventions
 
@@ -103,7 +103,7 @@ The standards this skill's output must meet are the qa-dotnet rule files, not a 
 
 1. Confirm the screen, platforms, landmark, elements with rungs, actions and destinations.
 2. For each element with no test id, record it in `missing-testids.md`; do not silently fall back to XPath.
-3. Write `AppiumTests/Pages/<Screen>Page.cs` from `assets/page_template.cs`: constants, `VerifyPageLoaded`, intent actions, queries that return values, and a component for each repeating group or native control (`OrderRow.cs` is the shape).
+3. Write `AppiumTests/Pages/<Screen>Page.cs` from `assets/ScreenNamePage.cs`: constants, `VerifyPageLoaded`, intent actions, queries that return values, and a component for each repeating group or native control (`OrderRow.cs` is the shape).
 4. Stub missing destination pages; write the test from `assets/OrdersTests.cs`: data seeded by a seeder and the screen reached in `[SetUp]`, data deleted in `[TearDown]`, one linear `[Test]` per scenario.
 5. Run `PLATFORM=android dotnet test AppiumTests` and expect zero failures. For a remote session, `curl -s http://127.0.0.1:4723/status` answers and `appium driver list --installed` lists the driver.
 

@@ -29,11 +29,11 @@ a test body. Read the reference for the layer you are writing before any code.
 | To prove | Drive | Assert |
 |---|---|---|
 | A good card pays the order | the SUT's pay endpoint with `pm_card_visa` | `200`, order `Paid`, PaymentIntent `succeeded`, amount = order total in minor units |
-| A decline is surfaced, not swallowed | one `[TestCase]` per decline token | `402`, the decline code, order `PaymentFailed`, PaymentIntent `last_payment_error.decline_code` |
+| A declined card leaves the order unpaid | one `[TestCase]` per decline token | `402`, the decline code, order `PaymentFailed`, PaymentIntent `last_payment_error.decline_code` |
 | SCA is requested | `pm_card_authenticationRequired` | PaymentIntent `requires_action`; the challenge itself in the UI suite |
 | The 3DS challenge completes or fails | the checkout page with `4000002760003184` | confirmation or the app's error, then the PaymentIntent status |
 | A retried request does not double-charge | the same `Idempotency-Key` twice | one PaymentIntent id |
-| Refund / partial refund | the SUT's refund endpoint | order status, the Refund objects' amounts and status |
+| Refund / partial refund | the SUT's refund endpoint | order status, the one Refund object's amount and status |
 | The webhook applies once | a signed event delivered twice | `200` twice, one side effect |
 | A forged webhook is rejected | an event signed with the wrong secret | `400`, no side effect |
 | A subscription renews | a test clock advanced one period | the SUT's subscription state after the clock is `ready` |
@@ -47,11 +47,13 @@ a test body. Read the reference for the layer you are writing before any code.
   (the UI suite). Constants live in `TestCards`; a test never spells a token or a number.
 - **Assert the layer that owns the outcome.** The SUT's response, then the SUT's order state, then the provider
   object retrieved by id. A UI message alone proves nothing about money.
+- **A test names a rule about money**: what is charged, what a refusal leaves behind, what happens once. A missing card
+  number or a malformed amount is the backend's unit test.
 - **One expected value per assertion.** A decline test asserts `402` and the one decline code its card produces.
   Scenarios differ by data, so they are `[TestCase]` rows, never a branch in the test.
 - **Amounts are integers in the currency's minor unit** (`6800` for EUR 68.00, `1000` for JPY 1,000). Never assert
   a `decimal` against a Stripe amount.
-- **No sleeps.** Wait on a page condition (`Expect`), on the SUT state with `WaitForAsync`
+- **No sleeps.** Wait on a page condition (`Expect`), on the SUT state with `WaitFor.Async`
   (`qa/dotnet/skills/db-testing/connection`), or on the clock's `status` reaching `ready`.
 - **Cleanup is registered, not inline.** Every PaymentIntent, customer and test clock the test touches is
   tracked on `StripeSandbox`; `[TearDown]` calls `CleanUpAsync()`. Stripe cannot delete a payment, so open

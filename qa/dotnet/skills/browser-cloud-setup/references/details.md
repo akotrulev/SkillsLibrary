@@ -21,11 +21,12 @@ public static class GridCredentials
 {
     public static string Required(string name)
     {
-        var value = Environment.GetEnvironmentVariable(name);
+        string? value = Environment.GetEnvironmentVariable(name);
         if (string.IsNullOrWhiteSpace(value))
         {
             throw new InvalidOperationException($"Environment variable {name} is not set (cloud grid credentials)");
         }
+
         return value;
     }
 
@@ -64,8 +65,8 @@ public static class GridConnection
 {
     public static (string, BrowserTypeConnectOptions?)? BrowserStack(string browser, string os, string osVersion)
     {
-        var (userName, accessKey) = GridCredentials.BrowserStack();
-        var caps = new Dictionary<string, string>
+        (string userName, string accessKey) = GridCredentials.BrowserStack();
+        Dictionary<string, string> caps = new()
         {
             ["browser"] = browser,
             ["os"] = os,
@@ -116,7 +117,8 @@ public class CheckoutTestsOnBrowserStack : CheckoutTests
 }
 ```
 
-- NUnit runs the inherited tests again in this fixture. Its `[TearDown]` runs **before** `BaseTest`'s, so the
+- NUnit runs the inherited tests again in this fixture, on purpose, so `CheckoutTests` carries the `NUnit1034` suppression
+  that `ui-test-author/playwright/references/emulation-and-mobile-web.md` §1 shows. Its `[TearDown]` runs **before** `BaseTest`'s, so the
   page is still open for the executor calls.
 - **Every fixture in a grid run overrides `ConnectOptionsAsync()`**, because the first fixture on a worker
   decides that worker's browser. That is why the grid run is `--filter TestCategory=grid` and the local run
@@ -143,8 +145,8 @@ public static class GridSession
 {
     public static async Task ReportAsync(IPage page)
     {
-        var failed = TestContext.CurrentContext.Result.Outcome.Status == TestStatus.Failed;
-        var verdict = JsonSerializer.Serialize(new
+        bool failed = TestContext.CurrentContext.Result.Outcome.Status == TestStatus.Failed;
+        string verdict = JsonSerializer.Serialize(new
         {
             action = "setSessionStatus",
             arguments = new { status = failed ? "failed" : "passed", reason = TestContext.CurrentContext.Test.FullName },
@@ -152,8 +154,9 @@ public static class GridSession
         await page.EvaluateAsync("_ => {}", $"browserstack_executor: {verdict}");
         if (failed)
         {
-            var details = await page.EvaluateAsync<string>("_ => {}", """browserstack_executor: {"action": "getSessionDetails"}""");
-            var url = JsonDocument.Parse(details).RootElement.GetProperty("browser_url").GetString()
+            string details = await page.EvaluateAsync<string>("_ => {}", """browserstack_executor: {"action": "getSessionDetails"}""");
+            using JsonDocument session = JsonDocument.Parse(details);
+            string url = session.RootElement.GetProperty("browser_url").GetString()
                 ?? throw new InvalidOperationException($"BrowserStack session details carry no browser_url: {details}");
             AllureApi.AddLink("BrowserStack session", url);
             TestContext.Out.WriteLine("BrowserStack session: {0}", url);
@@ -227,8 +230,8 @@ public sealed class AppiumGridDriverFactory
 {
     public AndroidDriver CreateBrowserStackAndroid(string sessionName)
     {
-        var (userName, accessKey) = GridCredentials.BrowserStack();
-        var options = new AppiumOptions { PlatformName = "android", AutomationName = "UiAutomator2" };
+        (string userName, string accessKey) = GridCredentials.BrowserStack();
+        AppiumOptions options = new() { PlatformName = "android", AutomationName = "UiAutomator2" };
         options.AddAdditionalAppiumOption("bstack:options", new Dictionary<string, object>
         {
             ["userName"] = userName,
@@ -266,7 +269,7 @@ public static class Capabilities
 {
     public static Dictionary<string, object> Bstack(string session)
     {
-        var (userName, accessKey) = GridCredentials.BrowserStack();
+        (string userName, string accessKey) = GridCredentials.BrowserStack();
         return new()
         {
             ["userName"] = userName, ["accessKey"] = accessKey,
@@ -278,7 +281,7 @@ public static class Capabilities
 
     public static Dictionary<string, object> Sauce(string name)
     {
-        var (userName, accessKey, _) = GridCredentials.Sauce();
+        (string userName, string accessKey, _) = GridCredentials.Sauce();
         return new()
         {
             ["username"] = userName, ["accessKey"] = accessKey,
@@ -289,7 +292,7 @@ public static class Capabilities
 
     public static Dictionary<string, object> Lt(string name)
     {
-        var (userName, accessKey) = GridCredentials.LambdaTest();
+        (string userName, string accessKey) = GridCredentials.LambdaTest();
         return new()
         {
             ["username"] = userName, ["accessKey"] = accessKey,
@@ -344,7 +347,7 @@ public sealed class GridTunnel(string localIdentifier) : IDisposable
 
     public void Start()
     {
-        var (_, accessKey) = GridCredentials.BrowserStack();
+        (_, string accessKey) = GridCredentials.BrowserStack();
         _local.start(new List<KeyValuePair<string, string>>
         {
             new("key", accessKey),

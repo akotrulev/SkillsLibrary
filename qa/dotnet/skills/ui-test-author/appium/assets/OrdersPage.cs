@@ -7,7 +7,8 @@ public sealed class OrdersPage : BaseAppiumPage
 {
     private const string ListId = "Orders.List";
 
-    public OrdersPage(AppiumDriver driver) : base(driver)
+    public OrdersPage(AppiumDriver driver)
+        : base(driver)
     {
     }
 

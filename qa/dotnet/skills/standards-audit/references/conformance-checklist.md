@@ -22,7 +22,7 @@ The audit's spine. Section letters and check numbers are **permanent** — a fin
 
 **Every row is about TEST CODE.** If a row tempts you toward the application under test, stop — that belongs to `be-dotnet:standards-audit` / `be-go:standards-audit` / the `fe-*` audits (see the skill's scope fence).
 
-**How to read a row.** *Check* = the invariant. *Violation looks like* = what disqualifies it. *Find it with* = a mechanical lead (a hit is never a finding — read the code). *Sev* = the default severity; adjust for real impact and say why.
+**How to read a row.** *Check* = the invariant. *Violation looks like* = what disqualifies it. *Find it with* = a mechanical lead (a hit is never a finding — read the code). *Sev* = the default severity; adjust for real impact and say why. A *candidate to delete* (H15, N9) is reported and never deleted: the bar is `qa/_shared/test-audit`'s, and the user decides.
 
 **Recipes** use `rg` (ripgrep), which honours `.gitignore` — `bin/`, `obj/`, `TestResults/` are skipped without flags. Without ripgrep, `grep -rn --include='*.cs' --exclude-dir=bin --exclude-dir=obj` is equivalent. Scope to the test projects:
 
@@ -44,7 +44,7 @@ rg -n "<pattern>" --glob '*.cs' $TESTS
 |---|---|---|---|---|
 | A1 | The suite compiles and runs | Red on arrival; a project excluded from the solution to keep CI green | Opt-in run only (`dotnet build`); otherwise CI history. Report as arrival state | major |
 | A2 | One runner across the suite | NUnit and xUnit both present, writing into the same results directory | `rg -n "NUnit\|xunit\|MSTest" --glob '*Tests.csproj'` | major |
-| A3 | One assertion library, per the project's stated convention | `Assert.That` and `.Should()` (FluentAssertions) mixed in the same project — two idioms, two failure-message styles | `rg -c "Assert\.That\|\.Should\(\)" --glob '*.cs'` | major |
+| A3 | One assertion library: NUnit constraints | FluentAssertions (`.Should()`), referenced or used: it is banned, alone or beside `Assert.That`. A house style the project's own rule file documents is a deviation to note | `rg -n "FluentAssertions\|Shouldly\|AwesomeAssertions" --glob '*.csproj' --glob '*.props'`; `rg -c "\.Should\(\)" --glob '*.cs'` | major |
 | A4 | One JSON stack | `System.Text.Json` and `Newtonsoft.Json` both used for deserialization | `rg -n "JsonConvert\|JsonSerializer\." --glob '*.cs'` | major |
 | A5 | No disabled tests without a ticketed reason | `[Ignore]` / `[Explicit]` with no issue link or date | `rg -n "\[Ignore\(\|\[Explicit\(" --glob '*.cs'` | major |
 | A6 | `Nullable` enabled in test projects too | `<Nullable>` missing, so `!`-bangs and null surprises spread through fixtures | `rg -n "<Nullable>" --glob '*Tests.csproj' --glob '*.props'` | minor |
@@ -52,7 +52,7 @@ rg -n "<pattern>" --glob '*.cs' $TESTS
 | A8 | Tooling versions pinned | Floating package versions or `latest` container tags in fixtures | `rg -o "Version=\"[^\"]+\"" --glob '*Tests.csproj' \| sort -u`; `rg -n ":latest" --glob '*.cs'` | minor |
 | A9 | **[PW]** Only APIs that exist in the pinned binding (1.63) | `ToHaveScreenshotAsync` / `ToMatchSnapshotAsync` (no .NET screenshot assertion exists); `Page.Video.GetPathAsync()` (the API is `PathAsync()`); `Within(`, `GetByRef`, `RecordVideoFps` (1.64-only); `new AxeBuilder(` (`Deque.AxeCore.Playwright` 4.13.0 has `page.RunAxe(...)` / `locator.RunAxe(...)`); `AllureApi.AddTestAttachment` (does not exist); Eyes `OpenAsync` / `CheckAsync` / an awaited `CloseAsync()` (`Eyes.Playwright` is synchronous); `request.PostDataJSON` without `()` (a method); `ws.WaitForEventAsync(...)` or `IsClosed()` on `IWebSocket` (events, plus the `IsClosed` and `Url` properties) | `rg -n "ToHaveScreenshotAsync\|ToMatchSnapshotAsync\|GetPathAsync\|AxeBuilder\|AddTestAttachment\|[Ee]yes\w*\.(Open\|Check)Async\|PostDataJSON[^(]\|WaitForEventAsync\|IsClosed\(" --glob '*.cs'` | blocker |
 | A10 | **[PW]** One Playwright version across packages and images | The `mcr.microsoft.com/playwright/dotnet:v<x>-noble` tag in a Dockerfile or pipeline ≠ the `Microsoft.Playwright.NUnit` version (the image's browsers are built for its own version); a floating `Microsoft.Playwright*` version (`1.*`); `Microsoft.Playwright` and `Microsoft.Playwright.NUnit` both referenced by one project; a `-jammy` .NET image (none since 1.60) | `rg -n "playwright/dotnet:v" .`; `rg -n "Microsoft\.Playwright" --glob '*.props' --glob '*.csproj'` — compare the two | major |
-| A11 | Every row of the `## Enforced by the build` table in `suite-config.md` (the project's copy in `.claude/rules/qa-dotnet/`) is on at error level | A table id missing from `.editorconfig` or `.globalconfig`, or set below `error`; a `BannedSymbols.txt` no suite project references; `<Nullable>` missing. Major when a row was turned off to pass a gate | `rg -n "dotnet_diagnostic\.\w+\.severity" -g '.editorconfig' -g '.globalconfig'`; `rg -n "BannedSymbols\|Analyzers" -g '*.csproj' -g '*.props'`; compare each id with the table | minor |
+| A11 | Every row of the `## Enforced by the build` table in `analyzers.md` (the project's copy in `.claude/rules/qa-dotnet/`) is on at error level | A table id missing from `.editorconfig` or `.globalconfig`, or set below `error`; a `BannedSymbols.txt` no suite project references; `<Nullable>` missing. Major when a row was turned off to pass a gate | `rg -n "dotnet_diagnostic\.\w+\.severity" -g '.editorconfig' -g '.globalconfig'`; `rg -n "BannedSymbols\|Analyzers" -g '*.csproj' -g '*.props'`; compare each id with the table | minor |
 
 ---
 
@@ -62,7 +62,7 @@ rg -n "<pattern>" --glob '*.cs' $TESTS
 | # | Check | Violation looks like | Find it with | Sev |
 |---|---|---|---|---|
 | B1 | Names describe behaviour | `Test1`, `TestGet`, `LoginTest`, `It_Works` | `rg -n "public (async )?(Task\|void) (Test\d\|Test[A-Z]\w*\(\|\w*Test\(\)" --glob '*.cs'` | minor |
-| B2 | Naming follows `Should_X_When_Y` / `Given_Y_When_X_Then_Z` | Free-form sentences with no consistent shape across the suite | `rg -o "public (async )?(Task\|void) \w+" --glob '*.cs' \| sort -u \| head -40` | nit |
+| B2 | Naming follows `Should_<Outcome>_When_<Condition>` | Free-form sentences with no consistent shape across the suite. An existing suite that keeps one other shape throughout is a deviation, not a finding | `rg -o "public (async )?(Task\|void) \w+" --glob '*.cs' \| sort -u \| head -40` | nit |
 | B3 | One logical behaviour per test | One `[Test]` asserting the 200 path **and** the 404 **and** the 401; login + cart + checkout in one test | `rg -c "Assert\.That\|Expect\(" --glob '*.cs' \| sort -t: -k2 -rn \| head` then read the heaviest | major |
 | B4 | **A test body is linear** | `if` / `else` / `switch` / ternary / loop / `try` anywhere in a `[Test]` body, not only around an assertion; a `foreach` looping cases inside one `[Test]` (hides which case failed); signing in, reaching the screen or creating data in the body instead of `[SetUp]` or a fixture. Branching in infrastructure (the base test, env loader, driver factory, platform finder, teardown registry, a row source) is not a finding | `rg -n "^\s*(if\|else\|switch\|foreach\|for\|while\|try)\b\|\? .+ : " --glob '*Tests.cs'` — read the hits inside `[Test]` methods | major |
 | B5 | Parameterization via `[TestCase]` / `[TestCaseSource]` **[NUnit]** | Copy-pasted near-identical tests, or loop-driven multi-case tests | `rg -c "\[TestCase" --glob '*.cs'` vs duplicated test bodies | major |
@@ -73,6 +73,9 @@ rg -n "<pattern>" --glob '*.cs' $TESTS
 | B10 | No inline comments in test bodies, page objects, or step definitions | `// Arrange` / `// Act` / `// Assert` banners; `// log in`; `// wait for the grid` inside a page-object method; a line restating the call below; a leftover `TODO`/`FIXME` with no ticket | `rg -n "^\s+//" --glob '*.cs'` then read the hits inside a body — a hit is never a finding | minor |
 | B11 | XML doc only where the name genuinely cannot carry the meaning | `/// <summary>Tests the get endpoint.</summary>` above `Should_Return_200_When_…`; `///` on every locator field or builder property | `rg -n -B1 "^\s*/// <summary>" --glob '*.cs'` — check what each sits above | minor |
 | B12 | Surviving comments are true and load-bearing | A comment describing an assertion or a flow the test no longer performs | Read the code around every comment B10/B11 surfaced; grep cannot decide this one | major |
+| B13 | A test name holds one outcome and one condition in at most 70 characters | `_And_` in the name; a test-case id, status code or endpoint path in it; a name over 70 characters. One family with a count and 3–5 sites | `rg -n "(Task\|void) \w{71,}\(" --glob '*Tests.cs'`; `rg -n "(Task\|void) \w*(_And_\|TC_?\d\|_[1-5]\d\d_)\w*\(" --glob '*Tests.cs'` | minor |
+| B14 | No noise around a test | More than three attributes beside the data rows (the test, its tier, one id); `[AllureStory]`, `[AllureEpic]`, `[AllureOwner]` on a method instead of the class; a written severity; a doc comment, banner, `#region` or plan number on a test | `rg -n "#region\|AllureSeverity\|^\s*// ?[-=*]{3}" --glob '*Tests.cs'`; `rg -n -A1 "^    \[Allure(Story\|Epic\|Owner)\(" --glob '*Tests.cs'` | minor |
+| B15 | C# locals are written with their type | `var` in a test, page object, client, step or fixture; an anonymous type is the one exception. One family with a count; where A11's `IDE0008` is off, the fix is that row | `rg -c "\bvar \w+ = " --glob '*.cs'`; `rg -n "\bvar \w+ = new \{" --glob '*.cs'` are the exceptions | minor |
 
 **B10–B12 are the audit face of [`engineering/code-comments`](../../../../../engineering/code-comments/SKILL.md)** — read it for the rule, the exactly-three-permitted-comments list for test code, the AAA-banner rule, and the family-vs-per-finding reporting split (B10 is one family with a count and 3–5 cited sites; each **B12** stale comment is its own finding). Three local notes: **B9 already owns commented-out tests**, a skip carrying no reason stays **A5**, and **a comment explaining a locator is an F-section finding** — `// the third span is the price` means the locator is positional, so fix the locator and cross-reference rather than filing it here.
 
@@ -194,7 +197,7 @@ probe from `production-uptime-checks`, which is monitoring code, not a test fixt
 ---
 
 ## H — API test layering
-*Owning skills: `api-test-author/{generator,reviewer,playwright,graphql,grpc}`, `api-client-writer`, `api-models`, `test-login-tokens`*
+*Owning skills: `api-test-author/{writer,review,playwright,graphql,grpc}`, `test-shapes` (H14), `api-client-writer`, `api-models`, `test-login-tokens`*
 
 | # | Check | Violation looks like | Find it with | Sev |
 |---|---|---|---|---|
@@ -203,14 +206,16 @@ probe from `production-uptime-checks`, which is monitoring code, not a test fixt
 | H3 | Responses deserialize into typed DTOs | `JsonNode`/dictionary digging inside assertions | `rg -n "JsonNode\|JObject\|Dictionary<string, object>" --glob '*.cs'` | major |
 | H4 | The client doesn't own deserialization for error paths | A client that always deserializes, so error-body assertions become impossible | `rg -n "Deserialize<" --glob '*Client*.cs'` | major |
 | H5 | Status codes via `HttpStatusCode`, not raw ints | `Is.EqualTo(200)` | `rg -n "EqualTo\((200\|201\|204\|400\|401\|403\|404\|409\|422\|500)\)" --glob '*.cs'` | minor |
-| H6 | 4xx tests assert the `ProblemDetails` body, not just the code | A 400/404/422 test asserting only `StatusCode` | `rg -n "(400\|404\|422\|BadRequest\|NotFound\|UnprocessableEntity)" -A6 --glob '*.cs'` | major |
+| H6 | A refusal test proves its rule | A test of a business refusal (a cap, a state, a closed period) that asserts only the status, not the reason the body gives, or never reads the state back unchanged. Not findings: the status alone where the refusal is about access (`401`, `403`, a `404` that hides a record), and no refusal test for a field's own rule (N9) | `rg -n "(Conflict\|UnprocessableEntity\|TooManyRequests\|BadRequest\|409\|422)" -A8 --glob '*Tests.cs'` | major |
 | H7 | Auth tokens come from the token provider, cached per fixture | A hardcoded bearer string, or a token fetched per test | `rg -n "Bearer \|GetTokenAsync" --glob '*.cs'` | major |
 | H8 | ROPG only against a test tenant with seeded users | Real credentials, or ROPG pointed at production | `rg -n "password\|Realm\|ResourceOwner" --glob '*.cs' --glob '*.json'` | blocker |
-| H9 | Round-trip verification on writes | A POST test asserting one field and never reading the resource back | Read the write-path tests | major |
+| H9 | What a rule changes is read back | A state change or a computed figure asserted only on the answer to the write, never on a following read. A create or update that only echoes is not missing a test (N9) | Read the write-path tests | major |
 | H10 | **[GraphQL]** The `{data, errors}` envelope is asserted | A GraphQL test asserting HTTP 200 only, ignoring `errors` | `rg -n "errors\b" --glob '*.cs'` in GraphQL tests | major |
 | H11 | **[gRPC]** Status codes asserted via `RpcException.StatusCode` | Message-string matching instead of the status code | `rg -n "RpcException" --glob '*.cs'` | major |
 | H12 | One HTTP stack per project | RestSharp **and** Playwright `APIRequestContext` **and** raw `HttpClient` all in use with no rule | `rg -l "RestSharp\|APIRequestContext\|HttpClient" --glob '*.cs'` | minor |
 | H13 | Response deserialization is strict (.NET 8+) | The suite's `Deserialize<T>` options lack `UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow`, so a response field the DTO does not declare is silently dropped; `[JsonExtensionData]` on a response DTO | `rg -n "UnmappedMemberHandling\|JsonExtensionData" --glob '*.cs'` | major |
+| H14 | Access is one route walk per API | No test that sends a request to every path and verb of the OpenAPI document per kind of caller (`test-shapes`, `RouteAccessProbe`); a walk that does not assert it read any route; a route open by design with no reason in the policy file; a walk that can run against production | `rg -n "RouteAccess\|route-access\|openapi/v\d" --glob '*.cs' --glob '*.json'` | major |
+| H15 | No `401` or `403` test per endpoint | The same anonymous or wrong-role call repeated for each endpoint. Candidates to delete once H14 is green: one family with a count. Not findings: a named permission, a hub or socket, a refusal that must change nothing | `rg -c "HttpStatusCode\.(Unauthorized\|Forbidden)" --glob '*Tests.cs' \| sort -t: -k2 -rn` | minor |
 
 ---
 
@@ -224,7 +229,7 @@ probe from `production-uptime-checks`, which is monitoring code, not a test fixt
 | I3 | **[PW]** Web-first assertions used | `Assert.That(await loc.IsVisibleAsync(), Is.True)` / `TextContentAsync()` one-shots instead of `Expect(loc).ToBeVisibleAsync()` | `rg -n "IsVisibleAsync\(\)\|TextContentAsync\(\)\|InnerTextAsync\(\)" --glob '*.cs'` | major |
 | I4 | Assertions verify behaviour, not implementation | Asserting on internal ids, ordering artefacts, or DOM structure that isn't the user-visible contract | Read a sample across the suite | major |
 | I5 | Multi-assert grouped so all failures surface **[NUnit]** | Sequential asserts where the first failure hides the rest (`Assert.Multiple` fits) | `rg -n "Assert\.Multiple" --glob '*.cs'` vs multi-assert tests | minor |
-| I6 | Negative and boundary cases exist | Only happy paths across a whole feature area | Compare positive/negative test counts per area | major |
+| I6 | Each rule is tested on both sides | A rule the suite already tests that is shown only where it allows: a cap with no value above it, a tier table with no row at a tier's edge, a state change with no refused state. Judge per rule, never by counting negative tests per area: an area whose only refusals are field rules needs none (N9) | List the rules the tests name; `rg -n "\[TestCase" -B1 -A6 --glob '*Tests.cs'` for the edges | major |
 | I7 | Failure messages identify the case | Bare `Assert.That(x, Is.True)` with no message on a parameterized test | `rg -n "Is\.True\)\s*;" --glob '*.cs'` | minor |
 | I8 | No `try/catch` around the test body | A catch swallowing the assertion failure | `rg -n "try" -A4 --glob '*Test*.cs'` | major |
 | I9 | Error-path assertions don't over-reach | A 401 test trying to deserialize a body the middleware never returns | `rg -n "401\|Unauthorized" -A6 --glob '*.cs'` | minor |
@@ -233,6 +238,9 @@ probe from `production-uptime-checks`, which is monitoring code, not a test fixt
 | I12 | **[PW]** Visual regression is a screenshot plus a comparer | A fabricated screenshot assertion (`ToHaveScreenshotAsync`, `ToMatchSnapshotAsync`) presented as built-in, instead of `Locator.ScreenshotAsync` + a comparer (`Codeuctivity.ImageSharpCompare`) + `AllureApi.AddScreenDiff`; baselines read relative to `bin/` instead of `ProjectPaths.Root`; baselines recorded outside the pinned `mcr.microsoft.com/playwright/dotnet` image; the `Applitools.Playwright` package id (the package is `Eyes.Playwright`) | `rg -n "ToHaveScreenshotAsync\|ToMatchSnapshotAsync\|ImageSharpCompare\|AddScreenDiff\|ProjectPaths" --glob '*.cs'`; `rg -n "Applitools\.Playwright\"" --glob '*.csproj' --glob '*.props'` | major |
 | I13 | **[PW]** Accessibility scans assert at WCAG 2.2 AA through `RunAxe` | A scan with no tags (every rule, every level) or below 2.2 AA; `RunAxeLegacy`; violations filtered with no recorded reason; a Lighthouse `pwa` category (removed upstream) | `rg -n "RunAxe\|Tags\(\|wcag" --glob '*.cs'`; `rg -n "pwa" --glob '*.cs' --glob '*.json'` | major |
 | I14 | Every-row checks assert on the whole collection | `rows[0]` / `items.First()` standing for the result set ("the filter worked" from one row); a `foreach` over rows or items in a test; the test passing a row index. Instead: a column query (`DataGrid.ColumnValuesAsync(column)`, a projected list), a non-empty guard, then `Is.All` | `rg -n "\[0\]\.\|\.First\(\)\.\|foreach" --glob '*Tests.cs' --glob '*Steps.cs'` — read each | major |
+| I15 | An assertion reads as one named value against one literal | A query, sum, count of a filter, tuple, cast or arithmetic inside `Assert.That` (`orders.Where(...).Sum(...)`, `a.Total + a.Fee`, `(HttpStatusCode)response.Status`). The value comes from a client, probe, page or flow method, or a named local. `Has.All.Property(...)` is fine | `rg -n "Assert\.That\([^;]*(\.(Where\|Select\|Sum\|Any\|All\|Count\|First\|Single)\(\|\) [-+*/] \|\((int\|decimal\|HttpStatusCode)\))" --glob '*.cs'` | major |
+| I16 | One expected value, never an OR | `.Or.`, `Is.AnyOf`, `\|\|` inside an assertion, or a regex of alternatives, with no recorded instruction beside it | `rg -n "\.Or\.\|Is\.AnyOf\|Assert\.That\([^;]*[\|]{2}" --glob '*.cs'` | major |
+| I17 | The expected value is a literal | An expected value computed in the test, or by a `*Calculator` beside the tests, that copies the system's formula, rate table or calendar | `rg -n "class \w*Calculator" --glob '*.cs'`; `rg -n "expected\w* = .*[-+*/]" --glob '*Tests.cs'` | major |
 
 ---
 
@@ -255,6 +263,7 @@ probe from `production-uptime-checks`, which is monitoring code, not a test fixt
 | J12 | Broker/queue assertions poll a condition | A sleep between publish and consume assertion | covered by D2/D8 | major |
 | J13 | No connection string or secret in logs, test names, or Allure attachments | A connection string echoed into output on failure | `rg -n "ConnectionString" --glob '*.cs'` — check log/attachment paths | blocker |
 | J14 | Container diagnostics attached on failure **[TC]** | Container logs discarded, so a CI-only failure is unexplainable | `rg -n "GetLogsAsync" --glob '*.cs'` | minor |
+| J15 | The API is the evidence, the database the exception | A test that reads or seeds the database for a fact an endpoint returns, or a database check the project's own rule file does not name with its reason (`db-verification.md`) | `rg -l "DbProbe\|QueryAsync\|ExecuteScalar\|DbContext" --glob '*Tests.cs' --glob '*Steps.cs'` — compare each with the rule file's list | major |
 
 ---
 
@@ -281,7 +290,7 @@ probe from `production-uptime-checks`, which is monitoring code, not a test fixt
 | # | Check | Violation looks like | Find it with | Sev |
 |---|---|---|---|---|
 | L1 | Allure is wired per test project | No `Allure.NUnit`, no `allureConfig.json` copied to output — CI produces no human-readable report | `rg -n "Allure" --glob '*Tests.csproj'`; `ls **/allureConfig.json` | major |
-| L2 | Every test carries feature/story/severity metadata | Missing `[AllureFeature]`/`[AllureStory]`/`[AllureSeverity]`, or an `[AllureFeature("misc")]` catch-all | `rg -c "AllureFeature" --glob '*.cs'` vs test count; `rg -n "AllureFeature\(\"misc" --glob '*.cs'` | minor |
+| L2 | Report metadata sits where the rules put it | No `[AllureFeature]` on a test class, or an `[AllureFeature("misc")]` catch-all; the area repeated on every method. Story is optional and on the class; severity is not written (B14) | `rg --files-without-match "AllureFeature" --glob '*Tests.cs'`; `rg -n "AllureFeature\(\"misc" --glob '*.cs'` | minor |
 | L3 | API failures attach the response body **before** asserting | A red build showing a status-code message and no body | `rg -n "AttachBody" --glob '*.cs'` vs error-path tests | minor |
 | L4 | UI failures keep trace, full-page screenshot **and** video | **[PW]** Only a screenshot, or nothing, on a failure; evidence anywhere but `<WorkDirectory>/playwright-artifacts/<Class>.<Test>.{zip,png,webm}` (Reqnroll: `<Feature>.<Scenario>`); a second `[TearDown]`, base class or action attribute for the same evidence beside `BaseTest`'s; a `catch` in the evidence teardown; `SaveAsAsync` before `Context.CloseAsync()`; each file not attached to both NUnit (`TestContext.AddTestAttachment`) and Allure | `rg -n "AddAttachment\|AddTestAttachment\|Tracing\.\|SaveAsAsync" --glob '*.cs'` | major |
 | L5 | Allure history is preserved across runs | A trendless report — flake detection impossible | CI config: history restore/publish step | major |
@@ -328,7 +337,7 @@ probe from `production-uptime-checks`, which is monitoring code, not a test fixt
 
 | # | Check | Violation looks like | Find it with | Sev |
 |---|---|---|---|---|
-| N1 | Contract tests exist before integration tests on each public API | Only end-to-end tests through the UI for API behaviour | compare API test count with endpoint count | major |
+| N1 | Contract tests exist before integration tests on each public API | Only end-to-end tests through the UI for API behaviour | Read which of the API's rules only a UI test proves. A test per endpoint is not the measure | major |
 | N2 | The pyramid isn't inverted | Hundreds of UI tests, a handful of API tests, no unit-level coverage | count tests per project | major |
 | N3 | Critical flows are covered | The login/checkout/payment path has no end-to-end coverage | read the test inventory against the app's key flows | major |
 | N4 | No duplicated coverage across layers | The same validation asserted in unit, API, and UI tests | scan for repeated assertion targets | minor |
@@ -336,6 +345,8 @@ probe from `production-uptime-checks`, which is monitoring code, not a test fixt
 | N6 | Coverage is a signal, not a target | A coverage percentage gate with assert-nothing tests inflating it | compare I1 findings with the coverage gate | major |
 | N7 | Perf/security lanes exist where the domain owns them | No perf suite for a latency-sensitive service; no security stage at all | `ls **/*Perf* **/*Load*`; read the CI stages | minor |
 | N8 | Test inventory traces to planned cases where a TC document exists | Tests generated from a test-case suite with no `[AllureTms]`/`TmsLink`/TC-id link back | `rg -n "AllureTms\|TmsLink\|TC-" --glob '*.cs'` | nit |
+| N9 | The suite holds business rules and access only (`automation.md`, "What is automated") | Candidates to delete, one family each with a count, 3–5 sites and where it is proven instead: a field's required, length, format or boundary check (backend unit tests); the `404` for an unknown id (the same); a create, get or update that only echoes, one test per changed field (seen inside a rule's test); page size, sort order, one screen's rendering (manual cases). A candidate that carries a case id is listed with it: the user decides whether the case becomes manual first. Not a finding: what the project's own rule file adds to the list | `rg -n "(Task\|void) \w*(Required\|Missing\|Empty\|TooLong\|Invalid\|Length\|Format\|NotExist\|Unknown\|PageSize\|Sort\|Pagina)\w*\(" --glob '*Tests.cs'`; `rg -n "Errors\[\"" --glob '*Tests.cs'` — read each | minor |
+| N10 | **[Reqnroll]** A scenario has no NUnit twin | The same rule proven by a scenario and by an NUnit test | `rg -oIN "TC-[A-Z]+-\d+" --glob '*.feature' \| sort -u` against the same search over `*Tests.cs`; ids in both are leads | minor |
 
 ---
 
@@ -358,4 +369,4 @@ probe from `production-uptime-checks`, which is monitoring code, not a test fixt
 | K | Config, secrets & environments | always | all — K9 **[PW]** only under `ui`/`all`; K6 **[Appium]** only under `mobile`/`all` |
 | L | Reporting & flake management | always — **absence is L1**, not N/A | all — L15 **[Appium]** only under `mobile`/`all` |
 | M | CI wiring | always — **absence is M1**, not N/A | all — M16 **[PW]** only under `ui`/`all` |
-| N | Coverage shape | always (mutation row needs Stryker.NET) | all |
+| N | Coverage shape | always (mutation row needs Stryker.NET; N10 needs Reqnroll) | all |

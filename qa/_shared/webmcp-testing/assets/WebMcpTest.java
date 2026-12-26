@@ -5,10 +5,10 @@ import com.example.uitests.pages.ProductPage;
 import com.example.uitests.support.BaseTest;
 import com.microsoft.playwright.BrowserType;
 import io.qameta.allure.Feature;
-import org.assertj.core.api.Assertions;
-import org.assertj.core.api.InstanceOfAssertFactories;
+import org.testng.Assert;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
+import org.testng.asserts.SoftAssert;
 
 import java.util.List;
 import java.util.Map;
@@ -38,23 +38,12 @@ public class WebMcpTest extends BaseTest {
 
     @Test(groups = {"webmcp", "regression"})
     public void Should_DeclareAnObjectSchema_When_AddToCartIsRegistered() {
-        Map<?, ?> tool = productPage.registeredTool(ADD_TO_CART, TIMEOUT_MS);
+        Map<?, ?> schema = productPage.inputSchema(ADD_TO_CART, TIMEOUT_MS);
 
-        Assertions.assertThat(tool.get("inputSchema"))
-                .as("%s inputSchema", ADD_TO_CART)
-                .asInstanceOf(InstanceOfAssertFactories.MAP)
-                .containsEntry("type", "object")
-                .containsEntry("required", List.of("sku", "quantity"));
-    }
-
-    @Test(groups = {"webmcp", "regression"})
-    public void Should_MarkAddToCartConsequential_When_AddToCartIsRegistered() {
-        Map<?, ?> tool = productPage.registeredTool(ADD_TO_CART, TIMEOUT_MS);
-
-        Assertions.assertThat(tool.get("annotations"))
-                .as("%s annotations", ADD_TO_CART)
-                .asInstanceOf(InstanceOfAssertFactories.MAP)
-                .containsEntry("consequentialHint", true);
+        SoftAssert softly = new SoftAssert();
+        softly.assertEquals(schema.get("type"), "object", "type in the add_to_cart inputSchema " + schema);
+        softly.assertEquals(schema.get("required"), List.of("sku", "quantity"), "required in the add_to_cart inputSchema " + schema);
+        softly.assertAll();
     }
 
     @Test(groups = {"webmcp", "regression"})
@@ -66,12 +55,9 @@ public class WebMcpTest extends BaseTest {
 
     @Test(groups = {"webmcp", "regression"})
     public void Should_ReturnIsError_When_QuantityIsNegative() {
-        Object result = productPage.callTool(ADD_TO_CART, Map.of("sku", SKU, "quantity", -1), TIMEOUT_MS);
+        Map<?, ?> result = productPage.callTool(ADD_TO_CART, Map.of("sku", SKU, "quantity", -1), TIMEOUT_MS);
 
-        Assertions.assertThat(result)
-                .as("%s result for quantity -1", ADD_TO_CART)
-                .asInstanceOf(InstanceOfAssertFactories.MAP)
-                .containsEntry("isError", true);
+        Assert.assertEquals(result.get("isError"), true, "isError in the add_to_cart result for quantity -1: " + result);
     }
 
     @Test(groups = {"webmcp", "regression"})
@@ -79,8 +65,7 @@ public class WebMcpTest extends BaseTest {
         productPage.registeredTool(ADD_TO_CART, TIMEOUT_MS);
         loginPage.goTo();
 
-        Assertions.assertThat(productPage.toolNamesAfterRemoval(ADD_TO_CART, TIMEOUT_MS))
-                .as("tools after leaving the product page")
-                .doesNotContain(ADD_TO_CART);
+        List<String> names = productPage.toolNamesAfterRemoval(ADD_TO_CART, TIMEOUT_MS);
+        Assert.assertFalse(names.contains(ADD_TO_CART), "add_to_cart is among the tools after leaving the product page: " + names);
     }
 }

@@ -3,6 +3,7 @@ package com.example.uitests.support;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.util.Locale;
 import java.util.Properties;
 import java.util.stream.Stream;
 
@@ -15,6 +16,8 @@ public final class Env {
     public static final String BASE_URL = "BASE_URL";
     public static final String E2E_USER = "E2E_USER";
     public static final String E2E_PASSWORD = "E2E_PASSWORD";
+    public static final String TEST_ENVIRONMENT = "TEST_ENVIRONMENT";
+    public static final String ACCEPT_UNTRUSTED_CERTIFICATES = "ACCEPT_UNTRUSTED_CERTIFICATES";
 
     private static final String DEFAULTS_FILE = "env.properties";
     private static final Properties DEFAULTS = loadDefaults();
@@ -32,6 +35,19 @@ public final class Env {
 
     public static String e2ePassword() {
         return required(E2E_PASSWORD);
+    }
+
+    public static boolean isProduction() {
+        return required(TEST_ENVIRONMENT).toLowerCase(Locale.ROOT).startsWith("prod");
+    }
+
+    /** Off unless the environment variable says {@code true}; no file or property can switch it on, and production refuses it. */
+    public static boolean acceptsUntrustedCertificates() {
+        boolean isAccepted = Boolean.parseBoolean(System.getenv(ACCEPT_UNTRUSTED_CERTIFICATES));
+        if (isAccepted && isProduction()) {
+            throw new IllegalStateException(ACCEPT_UNTRUSTED_CERTIFICATES + " is refused for production");
+        }
+        return isAccepted;
     }
 
     public static String required(String name) {

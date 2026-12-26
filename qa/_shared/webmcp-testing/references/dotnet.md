@@ -60,10 +60,11 @@ lower-case property names (`name`, `input`, `timeout`), which is what the script
 
 ## 3. Annotations on this route
 
-The evaluate route returns the spec's names with their defaults: `readOnlyHint`, `untrustedContentHint`,
-`consequentialHint` (all present, `false` unless set) and `debugging`. The asset asserts
-`consequentialHint`. From 1.64, `Page.Webmcp.ToolsAsync()` returns `readOnly` / `untrustedContent` /
-`consequential`, only when true — change the key when the suite moves.
+The evaluate route returns what the browser reports, under the spec's names, `false` unless set. **Chromium 153, the one
+1.63 bundles, reports only `readOnlyHint` and `untrustedContentHint`**: a tool registered with
+`consequentialHint: true` comes back without it, so checklist item D19 has no .NET test yet. Chromium 159 reports
+`consequentialHint` and `debugging` too (both run on 2026-12-26). From 1.64, `Page.Webmcp.ToolsAsync()` returns
+`readOnly` / `untrustedContent` / `consequential`, only when true: add the D19 test when the suite moves.
 
 ## 4. Errors
 
@@ -94,4 +95,4 @@ When `Microsoft.Playwright.NUnit` 1.64 is on NuGet (plan 003 §2.5): from 1.64,
 replace `CallToolJs` and the listing half of the two wait scripts inside `ProductPage`; `Frame.Webmcp` covers
 child frames. The
 launch flag still lives in `webmcp.runsettings` and the suite keeps its own run. Keep the event-driven wait
-for registration and removal, and move the annotation assertion to the normalized `consequential` key.
+for registration and removal, and add the D19 test on the normalized `consequential` key (§3).

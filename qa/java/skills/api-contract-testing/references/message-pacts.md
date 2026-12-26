@@ -10,6 +10,7 @@ Use the V4 async DSL: `@PactTestFor(providerType = ProviderType.ASYNCH)` and the
 package com.example.cart.contract;
 
 import au.com.dius.pact.consumer.dsl.PactBuilder;
+import au.com.dius.pact.consumer.dsl.PactDslJsonBody;
 import au.com.dius.pact.consumer.junit5.PactConsumerTestExt;
 import au.com.dius.pact.consumer.junit5.PactTestFor;
 import au.com.dius.pact.consumer.junit5.ProviderType;
@@ -17,12 +18,14 @@ import au.com.dius.pact.core.model.V4Interaction;
 import au.com.dius.pact.core.model.V4Pact;
 import au.com.dius.pact.core.model.annotations.Pact;
 import com.example.cart.messaging.OrderPaidHandler;
+import com.example.cart.messaging.PaidOrder;
+import com.example.cart.messaging.PaidOrders;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
-import java.util.List;
+import java.util.Map;
 
-import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 @ExtendWith(PactConsumerTestExt.class)
 @PactTestFor(providerName = "orders-service", providerType = ProviderType.ASYNCH)
@@ -31,34 +34,32 @@ class OrderPaidConsumerTest {
     @Pact(consumer = "cart-service")
     public V4Pact orderPaidPact(PactBuilder builder) {
         return builder
-            .expectsToReceive("an OrderPaid event", "core/interaction/message")
-            .with(java.util.Map.of(
-                "message.contents", new au.com.dius.pact.consumer.dsl.PactDslJsonBody()
-                    .stringType("orderId", "123")
-                    .stringType("customerId", "cus_alice")
-                    .integerType("amountMinor", 9999)
-                    .stringMatcher("currency", "^[A-Z]{3}$", "EUR")
-                    .datetime("paidAt", "yyyy-MM-dd'T'HH:mm:ssXXX"),
-                "message.metadata", java.util.Map.of("contentType", "application/json", "topic", "order.paid")
-            ))
+            .expectsToReceiveMessageInteraction("an OrderPaid event", message -> message
+                .withContents(contents -> contents
+                    .withMetadata(Map.of("contentType", "application/json", "topic", "order.paid"))
+                    .withContent(new PactDslJsonBody()
+                        .stringType("orderId", "123")
+                        .stringType("customerId", "cus_alice")
+                        .integerType("amountMinor", 9999)
+                        .stringMatcher("currency", "^[A-Z]{3}$", "EUR")
+                        .datetime("paidAt", "yyyy-MM-dd'T'HH:mm:ssXXX"))))
             .toPact();
     }
 
     @Test
     @PactTestFor(pactMethod = "orderPaidPact")
-    void handlerProcessesOrderPaid(V4Pact pact) {
-        List<V4Interaction.AsynchronousMessage> messages = pact.getInteractions().stream()
-            .map(i -> (V4Interaction.AsynchronousMessage) i)
-            .toList();
+    void Should_RecordThePayment_When_TheEventArrivesAsAgreed(V4Interaction.AsynchronousMessage message) {
+        PaidOrders paidOrders = new PaidOrders();
 
-        var payload = messages.get(0).getContents().getContents().valueAsString();
-        new OrderPaidHandler().handle(payload);
+        new OrderPaidHandler(paidOrders).handle(message.contentsAsString());
 
-        assertThat(/* observable side effect of the handler */ true).isTrue();
+        assertEquals(new PaidOrder("123", 9999, "EUR"), paidOrders.find("123"), "payment recorded for order 123");
     }
 }
 ```
 
+- `PaidOrders` is the in-memory form of the store the handler writes to. The assertion is on what the handler recorded: a test that only calls it
+  passes when the handler drops the event.
 - Assert the message through the **actual handler** the consumer ships — a passing test means "our deserialization + processing works against this shape", which is the only thing worth contracting.
 - `eachLike(min)`, `stringType`, `datetime` matchers apply to message bodies exactly as to HTTP bodies.
 - Metadata (topic, partition key, `contentType`) is part of the contract — assert it via `message.metadata`.
@@ -68,25 +69,33 @@ class OrderPaidConsumerTest {
 ```java
 package com.example.orders.contract;
 
+import au.com.dius.pact.provider.MessageAndMetadata;
+import au.com.dius.pact.provider.PactVerifyProvider;
 import au.com.dius.pact.provider.junit5.MessageTestTarget;
 import au.com.dius.pact.provider.junit5.PactVerificationContext;
 import au.com.dius.pact.provider.junit5.PactVerificationInvocationContextProvider;
 import au.com.dius.pact.provider.junitsupport.Provider;
-import au.com.dius.pact.provider.junitsupport.State;
 import au.com.dius.pact.provider.junitsupport.loader.PactBroker;
-import au.com.dius.pact.provider.junitsupport.loader.VersionSelector;
-import au.com.dius.pact.provider.junitsupport.target.PactVerifyProvider;
+import au.com.dius.pact.provider.junitsupport.loader.PactBrokerConsumerVersionSelectors;
+import au.com.dius.pact.provider.junitsupport.loader.SelectorBuilder;
+import com.example.orders.events.OrderPaid;
 import com.example.orders.events.OrderPaidPublisher;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.TestTemplate;
 import org.junit.jupiter.api.extension.ExtendWith;
 
+import java.nio.charset.StandardCharsets;
+import java.time.OffsetDateTime;
+import java.util.Map;
+
 @Provider("orders-service")
-@PactBroker(selectors = {
-    @VersionSelector(mainBranch = "true"),
-    @VersionSelector(deployedOrReleased = "true")
-})
-class OrderPaidProviderVerificationTest {
+@PactBroker
+public class OrderPaidProviderVerificationTest {
+
+    @PactBrokerConsumerVersionSelectors
+    public static SelectorBuilder consumerVersions() {
+        return new SelectorBuilder().mainBranch().deployedOrReleased();
+    }
 
     @BeforeEach
     void setTarget(PactVerificationContext context) {
@@ -100,13 +109,20 @@ class OrderPaidProviderVerificationTest {
     }
 
     @PactVerifyProvider("an OrderPaid event")
-    String produceOrderPaid() {
-        return new OrderPaidPublisher().serialize(/* a representative OrderPaid */);
+    public MessageAndMetadata orderPaid() {
+        OrderPaid event = new OrderPaid("123", "cus_alice", 9999, "EUR", OffsetDateTime.parse("2026-01-01T12:00:00Z"));
+        String body = new OrderPaidPublisher().serialize(event);
+        return new MessageAndMetadata(body.getBytes(StandardCharsets.UTF_8), Map.of("topic", OrderPaidPublisher.TOPIC));
     }
 }
 ```
 
 - Provider target is **`MessageTestTarget`**, never `HttpTestTarget`.
-- `@PactVerifyProvider("<description>")` matches the consumer's `expectsToReceive(...)` description; the returned string is replayed against the consumer's expected body/metadata.
+- **One verification class per provider name.** HTTP and message interactions of one consumer with `orders-service` share a pact file, and each
+  class with `@Provider("orders-service")` gets all of them. Where both kinds exist, `orderPaid()` moves into the HTTP class, and its `setTarget` also
+  calls `context.addAdditionalTarget(new MessageTestTarget())`.
+- `@PactVerifyProvider("<description>")` matches the consumer's `expectsToReceive(...)` description; what it returns is replayed against the consumer's expected
+  body and metadata. Body and topic come from the production publisher, never from a string in the test. A method that returns only a `String` has no
+  metadata, so a pact that names a topic fails on it. Pact calls the method by reflection from another package: class and method are `public`.
 - State setup (`@State`) works the same as HTTP when the produced message depends on data.
 - Publish/verify CI and `can-i-deploy` are identical to the HTTP flow — message pacts go to the same Broker.

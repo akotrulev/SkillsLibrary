@@ -96,22 +96,17 @@ high / critical). The defining traits:
 | Mechanism | How it fails the build | Threshold knob |
 |-----------|------------------------|----------------|
 | **NuGet audit** | `NU190x` warnings → errors via `WarningsAsErrors` | `NuGetAuditLevel` (low/moderate/high/critical) |
-| **`dotnet list package --vulnerable`** | always exits **0** — **parse the output and assert** (it doesn't gate on its own) | your filter in the test/CI step |
+| **`dotnet list package --vulnerable`** | exits **0** with or without findings — **parse the output and assert** | your filter in the test/CI step |
 
 > **Gotcha: `dotnet list package --vulnerable` does NOT set a non-zero exit code on findings.** Unlike `npm
-> audit`, it returns 0 whether or not vulnerabilities exist. So the **gate is your parse-and-assert** (test
-> or CI script that greps/parses the JSON and fails), *or* you rely on **NuGet audit + `WarningsAsErrors`**
-> for the exit-code gate. Don't assume the command fails the build by itself — it won't.
-
-The severity threshold (`NuGetAuditLevel=high`) mirrors the Java sibling's `failBuildOnCVSS = 7.0f` and the
-TS sibling's `npm audit --audit-level=high`.
+> audit`, it returns 0 whether or not vulnerabilities exist, and 1 only when it could not scan. So the **gate is
+> your parse-and-assert**, *or* you rely on **NuGet audit + `WarningsAsErrors`** for the exit-code gate.
 
 ## The triage gate — ticketed `NuGetAuditSuppress` / `NoWarn` (like `axe-playwright` / `passive-scan`)
 
 A real project's first scan lights up — including findings you **cannot fix today** because they're in a
-**transitive** package or are false positives. Gating on *everything* with no triage trains the team to
-mute the gate. The disciplined approach is the **ticketed suppression** — same discipline as
-`qa-dotnet:accessibility-testing` and `passive-scan`'s `rules.tsv`, ported to SCA.
+**transitive** package or are false positives. Accept those with a **ticketed suppression**, the discipline of
+`passive-scan`'s `rules.tsv`.
 
 ```xml
 <!-- Directory.Build.props (or the .csproj) — ticketed, per-advisory suppression -->
@@ -129,7 +124,7 @@ mute the gate. The disciplined approach is the **ticketed suppression** — same
 - .NET has **no native `until=` expiry** like Dependency-Check; emulate it by putting the re-review date in
   the comment + a tracking ticket, and audit the suppression list each release. (Track the date in the
   ticket; the comment is the reminder.)
-- **Discipline (reuse `axe-playwright` / `passive-scan`):** gate **new** CVEs; suppress only *documented, ticketed* accepted-risk;
+- **Discipline:** gate **new** CVEs; suppress only *documented, ticketed* accepted-risk;
   **shrink** the list over time, never grow it to silence a real finding. Every suppression names a ticket.
 
 ### The transitive-dep reality
@@ -156,53 +151,52 @@ bump its line. Three honest responses, in order of preference:
 Allure so a failing run names the CVEs without re-scanning (cross-link `qa-dotnet:test-reports`):
 
 ```csharp
-// Support/DependencyScanReport.cs — run the scan, attach the JSON, read the findings
 using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
 using Allure.Net.Commons;
 
-public static class DependencyScanReport
-{
-    public static async Task<JsonDocument> RunVulnerableScanAsync()
-    {
-        using var proc = new Process
-        {
-            StartInfo = new ProcessStartInfo("dotnet",
-                "list package --vulnerable --include-transitive --format json")
-            { RedirectStandardOutput = true, UseShellExecute = false }
-        };
-        proc.Start();
-        var json = await proc.StandardOutput.ReadToEndAsync();   // async all the way — no .Result/.Wait()
-        await proc.WaitForExitAsync();
+public sealed record Vulnerability(string Severity, string AdvisoryUrl);
+public sealed record ScannedPackage(string Id, string ResolvedVersion, IReadOnlyList<Vulnerability> Vulnerabilities);
+public sealed record ScannedFramework(IReadOnlyList<ScannedPackage>? TopLevelPackages, IReadOnlyList<ScannedPackage>? TransitivePackages);
+public sealed record ScannedProject(string Path, IReadOnlyList<ScannedFramework>? Frameworks);
+public sealed record ScanReport(IReadOnlyList<ScannedProject> Projects);
 
-        AllureApi.AddAttachment("dotnet-vulnerable.json", "application/json",
-            System.Text.Encoding.UTF8.GetBytes(json));
-        return JsonDocument.Parse(json);
+public static class DependencyScan
+{
+    public static async Task<IReadOnlyList<string>> HighSeverityFindingsAsync(string solutionPath)
+    {
+        ScanReport report = await RunAsync(solutionPath);
+        return [.. report.Projects
+            .SelectMany(project => project.Frameworks ?? [])
+            .SelectMany(framework => (framework.TopLevelPackages ?? []).Concat(framework.TransitivePackages ?? []))
+            .SelectMany(package => package.Vulnerabilities
+                .Where(vulnerability => vulnerability.Severity is "High" or "Critical")
+                .Select(vulnerability => $"{package.Id} {package.ResolvedVersion}: {vulnerability.Severity}, {vulnerability.AdvisoryUrl}"))
+            .Distinct()];
     }
 
-    public static List<string> HighSeverityFindings(JsonDocument doc)
+    private static async Task<ScanReport> RunAsync(string solutionPath)
     {
-        var high = new List<string>();
-        foreach (var project in doc.RootElement.GetProperty("projects").EnumerateArray())
+        ProcessStartInfo command = new("dotnet", ["list", solutionPath, "package", "--vulnerable", "--include-transitive", "--no-restore", "--format", "json"])
         {
-            if (!project.TryGetProperty("frameworks", out var frameworks)) continue;
-            foreach (var fw in frameworks.EnumerateArray())
-            foreach (var listName in new[] { "topLevelPackages", "transitivePackages" })
-            {
-                if (!fw.TryGetProperty(listName, out var packages)) continue;
-                foreach (var pkg in packages.EnumerateArray())
-                foreach (var vuln in pkg.GetProperty("vulnerabilities").EnumerateArray())
-                {
-                    var severity = vuln.GetProperty("severity").GetString();
-                    if (severity is "High" or "Critical")
-                        high.Add($"{pkg.GetProperty("id").GetString()} ({severity})");
-                }
-            }
-        }
-        return high;
+            RedirectStandardOutput = true,
+        };
+        using Process scan = Process.Start(command) ?? throw new InvalidOperationException("Could not start `dotnet list package`");
+        string json = await scan.StandardOutput.ReadToEndAsync();
+        await scan.WaitForExitAsync();
+        AllureApi.AddAttachment("dotnet-vulnerable.json", "application/json", Encoding.UTF8.GetBytes(json));
+
+        return scan.ExitCode == 0
+            ? JsonSerializer.Deserialize<ScanReport>(json, JsonSerializerOptions.Web)!
+            : throw new InvalidOperationException($"`dotnet list package` scanned nothing in {solutionPath} (exit {scan.ExitCode}): {json}");
     }
 }
 ```
+
+A project without findings has no `frameworks` in the JSON, and neither has one that was never restored; only the exit code
+(`1`) and a `problems` list tell them apart, so the scan throws on it instead of reporting a clean tree. `--no-restore`
+lets the scan run where the audit gate has just failed the restore; it is new in the .NET 10 SDK, so omit it below 10.
 
 - **Allure** — attach the JSON + a readable summary (cross-link `qa-dotnet:test-reports`).
 - **SARIF → GitHub code-scanning** — convert the JSON to SARIF and feed
@@ -213,27 +207,27 @@ public static class DependencyScanReport
 ## Optional parse-and-assert test (the programmatic path)
 
 Because `dotnet list package --vulnerable` **doesn't gate on its own**, the parse-and-assert test is often
-*the* gate, not just an optional extra (NUnit, async all the way, mirroring `passive-scan`'s parsed-report gate):
+*the* gate, not just an optional extra (NUnit, mirroring `passive-scan`'s parsed-report gate):
 
 ```csharp
-// Tests/DependencyVulnerabilityTests.cs
-using System.Text.Json;
 using NUnit.Framework;
 
-[TestFixture]
-public class DependencyVulnerabilityTests
+public sealed class DependencyVulnerabilityTests
 {
-    [Test]
-    public async Task Should_have_no_high_severity_cves_When_dependencies_scanned()
-    {
-        using var doc = await DependencyScanReport.RunVulnerableScanAsync();
+    private static readonly string Solution = Path.GetFullPath("../../../../../Shop.slnx", TestContext.CurrentContext.TestDirectory);
 
-        Assert.That(DependencyScanReport.HighSeverityFindings(doc), Is.Empty, "High+ CVEs in the dependency tree");
+    [Test]
+    public async Task Should_HaveNoHighSeverityCves_When_TheDependencyTreeIsScanned()
+    {
+        IReadOnlyList<string> findings = await DependencyScan.HighSeverityFindingsAsync(Solution);
+
+        Assert.That(findings, Is.Empty, "High and Critical CVEs in the dependency tree");
     }
 }
 ```
 
-The Java/TS siblings parse their own tool's JSON the same way.
+The path climbs from `bin/<Configuration>/<TFM>` to the solution: the scan needs a project or solution, and a test's own folder
+holds neither. The Java/TS siblings parse their own tool's JSON the same way.
 
 ## CI wiring — the gate, the remediation complement
 
@@ -255,12 +249,12 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-dotnet@v4
-        with: { dotnet-version: '8.0.x' }
+        with: { dotnet-version: '10.0.x' }
       # NuGet audit gate (Directory.Build.props: NuGetAuditLevel=high + WarningsAsErrors NU190x):
       - run: dotnet restore       # NU190x → errors → fails the build (the build-integrated gate)
       # Explicit scan as report/parse-and-assert:
       - if: always()
-        run: dotnet list package --vulnerable --include-transitive --format json > vulnerable.json
+        run: dotnet list package --vulnerable --include-transitive --no-restore --format json > vulnerable.json
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: dotnet-sca-report, path: vulnerable.json }
@@ -275,22 +269,15 @@ jobs:
 
 ## Anti-patterns
 
-- **Assuming `dotnet list package --vulnerable` fails the build.** It always exits **0**. *Fix:* gate via
-  **NuGet audit + `WarningsAsErrors` (NU190x)** or a **parse-and-assert** step — never rely on its exit
-  code.
 - **Treating SCA as a substitute for DAST (or vice-versa).** A clean dependency tree says nothing about a
   missing security header; a clean ZAP baseline says nothing about a vulnerable transitive package. *Fix:*
   run **both** `passive-scan` + `dependency-scan` — orthogonal layers.
-- **Scanning without `--include-transitive`.** Misses most real CVEs. *Fix:* always
-  `--include-transitive`; `NuGetAuditMode=all`.
 - **Blanket `<NoWarn>NU1901;NU1902;...</NoWarn>` to go green.** Mutes every future CVE. *Fix:* a scoped,
   **ticketed** `<NuGetAuditSuppress Include="<advisory-url>" />` for the specific advisory.
 - **Suppressions with no ticket / re-review.** They rot. *Fix:* every suppression names a ticket + a
   re-review date in the comment; audit the list each release (.NET has no native `until=` — emulate it).
 - **Gating without remediating.** The build stays red and the team disables the gate. *Fix:* pair the gate
   with Dependabot/Renovate.
-- **`.Result`/`.Wait()` when shelling out to parse the scan.** *Fix:* `await proc.WaitForExitAsync()` /
-  `await ReadToEndAsync()` — async all the way (global rule).
 - **`NuGetAuditLevel=low` on day one of a legacy tree.** Everything fails; the gate gets bypassed. *Fix:*
   start at `critical`, clear the backlog, ratchet to `high`.
 

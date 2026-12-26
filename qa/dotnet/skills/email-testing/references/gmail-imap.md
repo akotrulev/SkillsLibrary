@@ -62,7 +62,8 @@ Ask at most 2 questions; infer the rest from the test project and existing fixtu
 
 ### Config — `IntegrationTests/Email/ImapOptions.cs`
 
-Secrets come from the environment, validated once. Never inline the address or App Password.
+Secrets come from the environment, validated once. Never inline the address or App Password. `IMAP_USER` is the mailbox
+address; `IMAP_PASSWORD` is the Gmail App Password, or the XOAUTH2 token.
 
 ```csharp
 namespace IntegrationTests.Email;
@@ -81,8 +82,8 @@ public sealed record ImapOptions(
         return new ImapOptions(
             Environment.GetEnvironmentVariable("IMAP_HOST") ?? "imap.gmail.com",
             int.TryParse(Environment.GetEnvironmentVariable("IMAP_PORT"), out int port) ? port : 993,
-            Required("IMAP_USER"),          // e.g. flexinvest.qa@gmail.com
-            Required("IMAP_PASSWORD"),      // Gmail App Password (or XOAUTH2 token)
+            Required("IMAP_USER"),
+            Required("IMAP_PASSWORD"),
             TimeSpan.FromMilliseconds(timeoutMs),
             TimeSpan.FromMilliseconds(pollMs));
     }
@@ -98,7 +99,12 @@ public sealed record ImapOptions(
 
 ### Intent-revealing wrapper — `IntegrationTests/Email/Mailbox.cs`
 
-Tests never drive `SearchAsync` / `GetMessageAsync` directly. They call `AwaitSignupEmailAsync`, `AwaitEmailAsync`, `MarkSeenAsync`, `DeleteAsync`. Connection lifecycle (connect once, poll INBOX, disconnect on teardown) lives here — tests never leak an IMAP connection.
+Tests never drive `SearchAsync` / `GetMessageAsync` directly. They call `AwaitSignupEmailAsync`, `AwaitEmailAsync`, `MarkSeenAsync`. Connection lifecycle (connect once, poll INBOX, disconnect on teardown) lives here — tests never leak an IMAP connection.
+
+- **`NoOpAsync` before each search** refreshes the open folder; without it, mail that arrived since is not seen.
+- **The newest match wins** (`uids[^1]`), so a resent email is read in place of the first one.
+- **What a test found is remembered** and deleted by `DeleteFoundAsync`, which the fixture calls in `[TearDown]`: a delete
+  at the end of a test body is skipped when an assertion fails.
 
 ```csharp
 using MailKit;
@@ -116,6 +122,7 @@ public sealed class Mailbox : IAsyncDisposable
 {
     private readonly ImapClient _client = new();
     private readonly ImapOptions _options;
+    private readonly List<UniqueId> _found = [];
 
     public Mailbox(ImapOptions options) => _options = options;
 
@@ -127,9 +134,8 @@ public sealed class Mailbox : IAsyncDisposable
     }
 
     /// <summary>
-    /// Poll the real inbox until a message to <paramref name="sentTo"/> (+ optional subject),
-    /// received after <paramref name="since"/>, arrives — or the deadline fires. NOT a fixed
-    /// sleep: a deadline loop over the server-side IMAP search, interval-paced.
+    /// Returns the newest message to <paramref name="sentTo"/>, or fails when none arrives within the timeout.
+    /// <paramref name="since"/> counts as a date: IMAP ignores its time of day.
     /// </summary>
     public async Task<FoundEmail> AwaitEmailAsync(
         string sentTo, string? subject = null, DateTime? since = null,
@@ -145,11 +151,12 @@ public sealed class Mailbox : IAsyncDisposable
         while (DateTime.UtcNow < deadline)
         {
             ct.ThrowIfCancellationRequested();
-            await _client.NoOpAsync(ct); // refresh folder so new mail is visible
+            await _client.NoOpAsync(ct);
             IList<UniqueId> uids = await _client.Inbox.SearchAsync(query, ct);
             if (uids.Count > 0)
             {
-                UniqueId uid = uids[^1]; // newest match
+                UniqueId uid = uids[^1];
+                _found.Add(uid);
                 MimeMessage message = await _client.Inbox.GetMessageAsync(uid, ct);
                 return new FoundEmail(uid, message);
             }
@@ -162,14 +169,15 @@ public sealed class Mailbox : IAsyncDisposable
     public Task<FoundEmail> AwaitSignupEmailAsync(string sentTo, DateTime? since = null, CancellationToken ct = default)
         => AwaitEmailAsync(sentTo, "Welcome", since, ct: ct);
 
-    /// <summary>Cleanup is per-message, not a wipe: flag Seen, or Deleted + expunge.</summary>
     public Task MarkSeenAsync(UniqueId uid, CancellationToken ct = default) =>
         _client.Inbox.AddFlagsAsync(uid, MessageFlags.Seen, true, ct);
 
-    public async Task DeleteAsync(UniqueId uid, CancellationToken ct = default)
+    public async Task DeleteFoundAsync(CancellationToken ct = default)
     {
-        await _client.Inbox.AddFlagsAsync(uid, MessageFlags.Deleted, true, ct);
-        await _client.Inbox.ExpungeAsync(new[] { uid }, ct);
+        if (_found.Count == 0) return;
+        await _client.Inbox.AddFlagsAsync(_found, MessageFlags.Deleted, true, ct);
+        await _client.Inbox.ExpungeAsync(_found, ct);
+        _found.Clear();
     }
 
     public async ValueTask DisposeAsync()
@@ -219,7 +227,8 @@ public static partial class EmailExtractors
 
     public static byte[] ReadAttachment(MimePart attachment)
     {
-        using var stream = new MemoryStream();
+        if (attachment.Content is null) throw new AssertionException($"The attachment '{attachment.FileName}' has no content.");
+        using MemoryStream stream = new();
         attachment.Content.DecodeTo(stream);
         return stream.ToArray();
     }
@@ -247,6 +256,9 @@ public abstract class ImapFixture
         await Mail.ConnectAsync();
     }
 
+    [TearDown]
+    public Task DeleteFoundMailAsync() => Mail.DeleteFoundAsync();
+
     [OneTimeTearDown]
     public async Task DisconnectMailboxAsync() => await Mail.DisposeAsync();
 }
@@ -254,13 +266,17 @@ public abstract class ImapFixture
 
 ### Test — signup welcome
 
+A link that merely contains `token=` proves nothing: `ExtractLink` already looked for that. The test opens it.
+
+`since` is taken before the action. It keeps old mail out of the search, by date only; the unique alias is what makes the
+match exact.
+
 ```csharp
 [Test]
-[AllureFeature("Authentication")]
-public async Task Should_SendWelcomeEmailWithActivationLink_When_UserSignsUp()
+public async Task Should_SendAWorkingActivationLink_When_AUserSignsUp()
 {
     string email = Options.AliasFor("signup");
-    DateTime since = DateTime.UtcNow; // time-bound the search to this test
+    DateTime since = DateTime.UtcNow;
 
     HttpResponseMessage response = await _client.PostAsJsonAsync("/auth/signup", new
     {
@@ -272,8 +288,8 @@ public async Task Should_SendWelcomeEmailWithActivationLink_When_UserSignsUp()
     FoundEmail found = await Mail.AwaitSignupEmailAsync(email, since);
     Uri activation = EmailExtractors.ExtractLink(found.Message, "/activate?token=");
 
-    Assert.That(activation.Query, Does.Contain("token="));
-    await Mail.DeleteAsync(found.Uid);
+    HttpResponseMessage activated = await _client.GetAsync(activation);
+    Assert.That(activated.StatusCode, Is.EqualTo(HttpStatusCode.OK), $"status of {activation}");
 }
 ```
 
@@ -281,11 +297,12 @@ public async Task Should_SendWelcomeEmailWithActivationLink_When_UserSignsUp()
 
 ```csharp
 [Test]
-public async Task Should_LogIn_When_ResetOtpEntered()
+public async Task Should_ResetThePassword_When_TheEmailedCodeIsEntered()
 {
     string email = Options.AliasFor("reset");
     DateTime since = DateTime.UtcNow;
-    await _client.PostAsJsonAsync("/auth/reset", new { Email = email });
+    HttpResponseMessage requested = await _client.PostAsJsonAsync("/auth/reset", new { Email = email });
+    requested.EnsureSuccessStatusCode();
 
     FoundEmail found = await Mail.AwaitEmailAsync(email, "Reset code", since);
     string otp = EmailExtractors.ExtractOtp(found.Message);
@@ -297,33 +314,33 @@ public async Task Should_LogIn_When_ResetOtpEntered()
         NewPassword = "Brand-N3w!",
     });
 
-    Assert.That(verify.StatusCode, Is.EqualTo(System.Net.HttpStatusCode.OK));
-    await Mail.DeleteAsync(found.Uid);
+    Assert.That(verify.StatusCode, Is.EqualTo(HttpStatusCode.OK), "status of the reset with the emailed code");
 }
 ```
 
 ### Test — attachment
 
+A PDF starts with the bytes `%PDF`; the file name and the content type alone can lie.
+
 ```csharp
 [Test]
-public async Task Should_AttachPdfInvoice_When_InvoiceEmailed()
+public async Task Should_AttachTheInvoiceAsPdf_When_ItIsEmailed()
 {
     string email = Options.AliasFor("billing");
     DateTime since = DateTime.UtcNow;
-    await _client.PostAsJsonAsync($"/invoices/{invoiceId}/email", new { To = email });
+    HttpResponseMessage requested = await _client.PostAsJsonAsync($"/invoices/{invoiceId}/email", new { To = email });
+    requested.EnsureSuccessStatusCode();
 
     FoundEmail found = await Mail.AwaitEmailAsync(email, "Invoice", since);
     MimePart pdf = found.Message.Attachments.OfType<MimePart>()
         .Single(a => a.ContentType.MimeType == "application/pdf");
 
-    byte[] bytes = EmailExtractors.ReadAttachment(pdf);
-
+    byte[] signature = EmailExtractors.ReadAttachment(pdf)[..4];
     Assert.Multiple(() =>
     {
-        Assert.That(pdf.FileName, Does.StartWith("invoice-"));
-        Assert.That(bytes[..4], Is.EqualTo(new byte[] { 0x25, 0x50, 0x44, 0x46 })); // %PDF magic
+        Assert.That(pdf.FileName, Does.StartWith("invoice-"), "attachment name");
+        Assert.That(signature, Is.EqualTo("%PDF"u8.ToArray()), "first bytes of the attachment");
     });
-    await Mail.DeleteAsync(found.Uid);
 }
 ```
 
@@ -331,14 +348,14 @@ public async Task Should_AttachPdfInvoice_When_InvoiceEmailed()
 
 ### Inbox isolation (no unique inbox, no wipe)
 - **Per-test `+tag` alias** via `Options.AliasFor()` — `base+{guid}@domain` all land in the one real inbox but carry a unique `To`. Search by that exact `To`.
-- **Always `since`-bound the search** (`SearchQuery.DeliveredAfter`) to the test's start time. The real inbox accumulates history; an unbounded search matches stale mail.
+- **Always `since`-bound the search** (`SearchQuery.DeliveredAfter`) to the test's start time; IMAP compares the date only, so the alias is still needed. The real inbox accumulates history; an unbounded search matches stale mail.
 - Search **server-side by To + Subject + since**. Never fetch-all-then-filter client-side.
-- Cleanup is **per message**: flag `Seen` or `Deleted` + `ExpungeAsync(new[] { uid })`. No Mailpit-style wipe and no Mailosaur-style throwaway inbox — never expunge the whole INBOX.
+- Cleanup is **per message**, in `[TearDown]`: flag `Seen`, or `Deleted` + `ExpungeAsync(uids)` for the ones this test found. No Mailpit-style wipe and no Mailosaur-style throwaway inbox — never expunge the whole INBOX.
 
 ### Waiting (poll-with-deadline, never a fixed sleep)
 - The wait is the `AwaitEmailAsync` **deadline loop** over the IMAP search. No bare `Thread.Sleep` / `Task.Delay` as the wait between send and assert.
 - `NoOpAsync` between polls so the open folder sees newly delivered mail.
-- Default budget ~25s (real delivery is slower than a sink). Bump per call with a comment, not globally.
+- Default budget ~25s (real delivery is slower than a sink). Bump per call, not globally.
 - Pace the poll (`PollInterval`, ~2s) — Gmail throttles aggressive IMAP polling.
 - Async all the way: every call awaited; no `.Result` / `.GetAwaiter().GetResult()`.
 

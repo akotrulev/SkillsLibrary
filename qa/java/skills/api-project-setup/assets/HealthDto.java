@@ -1,4 +1,4 @@
-package com.example.apitests.models.health;
+package com.example.apitests.models;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 

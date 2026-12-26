@@ -139,7 +139,6 @@ public final class LoginTests extends BaseTest {
     }
 
     @Test
-    @Story("Successful login")
     public void Should_ShowDashboard_When_CredentialsAreValid() {
         User user = UserBuilder.aValidUser().build();
 
@@ -150,7 +149,6 @@ public final class LoginTests extends BaseTest {
     }
 
     @Test
-    @Story("Rejected login")
     public void Should_ShowError_When_PasswordIsWrong() {
         User user = UserBuilder.aValidUser().withPassword("Wrong-" + UUID.randomUUID()).build();
 
@@ -168,7 +166,8 @@ context and page per test, `BASE_URL`, `parallel="classes"`, and failure evidenc
 test class's own `@BeforeMethod`; tests never call `page` directly.
 
 A test class covers one feature or screen, not one AC. Test code follows `CLAUDE.md` "Test code rules" and
-`qa-java.md`; the Accelerator uses `org.testng.annotations.Test` with Playwright's `assertThat` or AssertJ.
+`qa-java.md`; the Accelerator uses `org.testng.annotations.Test`, Playwright's `assertThat` for a
+locator and TestNG's `Assert` for everything else.
 
 ### Test data builders
 
@@ -219,7 +218,8 @@ public final class UserBuilder {
 
 ### Allure reporting
 
-- Decorate every test with at least `@Epic`, `@Feature`, `@Story`
+- `@Epic` and `@Feature` sit on the class, `@Story` too where the project reports by story; none of them on a test, and no `@Severity`
+  (`qa-java.md`)
 - Failure evidence (trace, video, full-page screenshot) comes from `BaseTest`'s `@AfterMethod` and lands in
   `build/playwright-artifacts/`, attached with allure-java 3.0's `Allure.attachment(..., AttachmentOptions)` —
   no second `ITestListener` for the same evidence (`qa/java/skills/evidence-capture`)
@@ -228,7 +228,7 @@ public final class UserBuilder {
 ### API tests
 
 - One typed client per service in `api-tests/.../clients/`
-- Clients return strongly typed responses (deserialized POJOs/records), not raw `Response`
+- Clients return a typed DTO record; only the raw overload a refusal test needs returns the `Response` (`qa-java-api.md`)
 - Test data via builders, same convention as UI
 - Contract tests (Pact) run before integration tests in the pipeline
 
@@ -244,7 +244,7 @@ public final class UserBuilder {
 Beyond `CLAUDE.md` "Test code rules" and `qa-java.md`:
 
 - [ ] No literal selectors in page/screen methods; page actions run on `locator("key")`
-- [ ] Allure annotations present
+- [ ] `@Epic` and `@Feature` on the class, `@Step` on page object methods
 - [ ] Builders provide valid defaults
 
 ## Anti-examples

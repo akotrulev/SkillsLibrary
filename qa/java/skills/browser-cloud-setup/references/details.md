@@ -316,11 +316,12 @@ public final class Capabilities {
 
     public static Map<String, Object> bstack(String build, String session) {
         GridCredentials.BrowserStack c = GridCredentials.browserStack();
-        return Map.of(
-            "userName", c.userName(), "accessKey", c.accessKey(),
-            "buildName", build, "sessionName", session, "projectName", "checkout",
-            "os", "Windows", "osVersion", "11",
-            "networkLogs", true, "consoleLogs", "errors", "video", true, "debug", true);
+        return Map.ofEntries(
+            Map.entry("userName", c.userName()), Map.entry("accessKey", c.accessKey()),
+            Map.entry("buildName", build), Map.entry("sessionName", session), Map.entry("projectName", "checkout"),
+            Map.entry("os", "Windows"), Map.entry("osVersion", "11"),
+            Map.entry("networkLogs", true), Map.entry("consoleLogs", "errors"),
+            Map.entry("video", true), Map.entry("debug", true));
     }
 
     public static Map<String, Object> sauce(String build, String name) {

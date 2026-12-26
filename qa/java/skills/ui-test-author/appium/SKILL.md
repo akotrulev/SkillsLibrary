@@ -16,7 +16,7 @@ Scaffolds Appium page objects and TestNG mobile UI tests in Java, mirroring the 
 | `org.seleniumhq.selenium:selenium-support` | ≥ 4.50 (asset pins 4.51.0) | 4.42–4.49 with java-client 10.1 |
 | Appium server | **3.8.0** | 2.19 (frozen) |
 | `appium-uiautomator2-driver` / `appium-xcuitest-driver` | 8.x / 12.x | 4.x / 9.x |
-| TestNG · AssertJ · `allure-testng` | 7.12.0 · 3.27.7 · **3.0.0** | — |
+| TestNG · `allure-testng` | 7.12.0 · **3.0.0** | Stay on it: 7.13.0 deprecates `Assert` |
 | Java | 21 | 17 minimum |
 
 - **Detect the project's lane first** (`java-client` in `build.gradle.kts` or `pom.xml`, `appium -v`) and keep it. java-client 11 needs Appium 3, so a project on a device cloud that still runs Appium 2 stays on 10.x (`device-cloud` says how to check). Everything below holds on 10.x except the three differences in the next list.
@@ -39,14 +39,14 @@ Scaffolds Appium page objects and TestNG mobile UI tests in Java, mirroring the 
 
 | File | Holds |
 |---|---|
-| `build.gradle.kts`, `settings.gradle.kts`, `testng.xml` | Exact pins, `selenium-support`, allure-java 3.0, `parallel="classes"` |
+| `build.gradle.kts`, `settings.gradle.kts`, `testng.xml` | Exact pins, `selenium-support`, allure-java 3.0, the `-Ptier` block, `parallel="classes"` |
 | `AppiumDriverFactory.java` | One `AppiumDriver` per call from env (`PLATFORM`, `DEVICE_NAME`, `APP_PATH`, `PLATFORM_VERSION`, `APPIUM_URL`); the Android capabilities set `appium:settings[disableIdLocatorAutocompletion]` |
 | `Env.java` | The suite's config class: `required(name)` fails naming the missing variable |
 | `BaseMobileTest.java` | Driver per class, the recording per test and, on failure, a screenshot, page source, device log and the recording; see `qa/java/skills/evidence-capture/references/appium.md` |
 | `BaseAppiumPage.java` | `testId` and the other ladder finders, `isTestIdVisible`, the abstract `verifyPageLoaded` |
 | `LoginPage.java`, `OrdersPage.java` | Screens; `signIn` returns the destination |
 | `OrderRow.java` | A scoped component: a row key, re-resolved on every call |
-| `OrderSeeder.java` | Creates and deletes an order through the API (`API_URL`, `E2E_API_TOKEN`), asserting the exact status |
+| `OrderSeeder.java` | Creates an order through the API (`API_URL`, `E2E_API_TOKEN`) and later deletes what it created, so a failed creation leaves nothing to delete; asserts the exact status |
 | `OrdersTest.java` | Seeds its order and signs in in `@BeforeMethod`, deletes the order in `@AfterMethod`; the test body is one query and one assertion |
 
 ## Locator ladder
@@ -74,7 +74,7 @@ A repeating row cannot be found with a bare child locator, and a held element go
 3. Only when the platform can do the whole job in one query, scope there: an iOS class chain ``**/XCUIElementTypeCell[`name == "OrderRow"`]/**/XCUIElementTypeStaticText[`name == "OrderRow.Title"`]``. Mind the `UiSelector` caveat on Android.
 4. Components do **not** extend `BaseAppiumPage`. They use a small set of scoped finds and have no `verifyPageLoaded`; the host page owns the landmark.
 5. An Android XPath from an element starts with `.` (`.//x`); a bare `//x` can escape the element's scope.
-6. To check every row, the page returns one column's values (mapped from the rows `findElements` lists); the test asserts the list is not empty, then `allSatisfy` / `allMatch` over it, never a loop or the first row standing for the set. An id that embeds the row index is built inside the component from the index it resolves by content.
+6. To check every row, the page returns one column's distinct values as a `Set` (mapped from the rows `findElements` lists) and the test compares it with the one expected value, so an empty list fails too; never a loop or the first row standing for the set. An id that embeds the row index is built inside the component from the index it resolves by content.
 7. A native control operated with more than one call (a picker wheel, a date picker, a segmented control) is a control component in `components.controls` at first use: it takes its container id, exposes intent with domain types (`select(LocalDate)`), and is held by the page that shows it.
 
 ## Gestures
@@ -129,14 +129,14 @@ Other removed endpoints have `mobile:` replacements that java-client 11's driver
 
 ## Rules
 
-The standards this skill's output must meet are the qa-java rule files, not a list here: `qa-java.md` (core), `qa-java-ui.md` and `qa-java-page-objects.md`. Read the project's copy in `.claude/rules/qa-java/`, or the plugin's in `qa/java/skills/rules/` when the project has not installed them (`/qa-java:rules` does). Where they and this skill's recipes disagree, the rule files win.
+The standards this skill's output must meet are the qa-java rule files, not a list here: `qa-java.md` (core), `qa-java-ui.md` and `qa-java-page-objects.md`. Read the project's copy in `.claude/rules/qa-java/`, or the plugin's in `qa/java/skills/rules/` when the project has not installed them (`/qa-java:rules` does). Where they and this skill's recipes disagree, the rule files win. A finished example of each shape is in [`test-shapes`](../../test-shapes/SKILL.md): read it before the first test.
 
 ## Conventions
 
 - Pages extend `BaseAppiumPage` and take the driver, never a test context. Accessors stay private; a page exposes intent (`signIn`, `title()`) and queries (`isTestIdVisible`), never a `WebElement`.
 - One locator-constant style: each id is `private static final String {ELEMENT}_ID` at the top of the class; a fallback is `{ELEMENT}_XPATH_FALLBACK`. On iOS `id`, `name` and `accessibility id` are synonyms over the element's `name`.
 - Every page implements `verifyPageLoaded()` on its landmark. `isTestIdVisible` returns `false` when the element is not displayed within the timeout and rethrows anything else.
-- Tests extend `BaseMobileTest` and assert with AssertJ (`assertThat(...).as(subject)`, `assertSoftly` for several fields). When Android and iOS show different copy, that is two platform-scoped expectations.
+- Tests extend `BaseMobileTest` and assert with TestNG's `Assert`, the message naming the subject (`SoftAssert` with `assertAll()` for several fields). When Android and iOS show different copy, that is two platform-scoped expectations.
 - Waits are `WebDriverWait` with `ExpectedConditions` (10 s), including for transitions and animations.
 - `BaseMobileTest` owns one `AppiumDriver` per class, created in `@BeforeClass(alwaysRun = true)` and quit in `@AfterClass(alwaysRun = true)`; the factory builds `AndroidDriver` / `IOSDriver`, the server URL is `APPIUM_URL`. Parallel classes need one device each and unique `appium:systemPort`, `appium:mjpegServerPort` and `appium:wdaLocalPort` per session.
 - `BaseMobileTest` is the only failure hook; what it keeps is `evidence-capture/references/appium.md`, attached with allure-java 3 (`Allure.attachment` with `AttachmentOptions`).
@@ -145,7 +145,7 @@ The standards this skill's output must meet are the qa-java rule files, not a li
 
 1. Confirm the screen, platforms, landmark, elements with rungs, actions and destinations.
 2. For each element with no test id, record it in `missing-testids.md`; do not silently fall back to XPath.
-3. Write `src/main/java/pom/mobile/<Screen>Page.java`: constants, `verifyPageLoaded`, intent actions, and a scoped component for each repeating group.
+3. Write `src/test/java/pom/mobile/<Screen>Page.java`: constants, `verifyPageLoaded`, intent actions, and a scoped component for each repeating group.
 4. Stub missing destination pages; write the test from `assets/OrdersTest.java`: data seeded and the screen reached in `@BeforeMethod(alwaysRun = true)`, records deleted in `@AfterMethod(alwaysRun = true)`, one `@Test` per scenario whose body is the action and its outcome.
 5. Run `./gradlew test` with `PLATFORM` set and expect zero failures. For a remote session, `curl -s http://127.0.0.1:4723/status` answers and `appium driver list --installed` lists the driver.
 

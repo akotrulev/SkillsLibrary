@@ -8,7 +8,7 @@
 - Decision matrix — the CDP calls
 - 1. The fixture — support/CdpControls.java
 - 2. Real throttling — Slow 3G
-- 3. Cache disabled — the reload goes to the network
+- 3. The HTTP cache — a reload goes to the network
 - 4. CPU throttling
 - 5. Performance budget
 - Rules
@@ -20,7 +20,7 @@ Drives the raw **Chrome DevTools Protocol** from a Playwright for Java test thro
 `page.context().newCDPSession(page)`, for the hooks that live **below the routing layer**: real bandwidth and
 latency throttling, HTTP-cache disable, CPU throttling and `Performance` metrics. The session and every
 command and event are wrapped in one `CdpControls` fixture with intent names (`throttle`, `disableCache`,
-`cpuThrottle`, `metrics`, `responsesFor`) — never `client.send("Domain.method", …)` in a test. Every sample
+`cpuThrottle`, `metrics`, `nextResponse`) — never `client.send("Domain.method", …)` in a test. Every sample
 extends `com.example.uitests.support.BaseTest`; there is no `Thread.sleep` and no `waitForTimeout` in this file.
 
 Java sends commands with `client.send(String method, JsonObject params)`, which returns a Gson `JsonObject`,
@@ -34,9 +34,8 @@ not typed records.
 
 ## When to use
 
-- A **real** slow connection (Slow or Fast 3G throughput and latency) to test loading, skeleton and timeout
-  states — when the page must load *slowly*, not merely *not yet* (a held request covers that,
-  `references/playwright-routes.md` §8).
+- A **real** slow connection (Slow or Fast 3G throughput and latency) against a load-time budget — when the page must load
+  *slowly*, not merely *not yet* (a held request covers that, `references/playwright-routes.md` §8).
 - Every request must **miss the HTTP cache** (`Network.setCacheDisabled`) so the cold-cache path is
   deterministic.
 - **CPU throttling** (4×, 6×) to surface jank and long tasks on low-end devices.
@@ -53,7 +52,7 @@ not typed records.
 
 1. **Which hook** — a throttle preset, cache disable, a CPU rate, or metrics.
 2. **Chromium-only is acceptable** for this class.
-3. **The signal** — the loading or ready state to assert.
+3. **The budget and the signal** — the time the product agreed, and the ready state that ends it.
 
 ## Decision matrix — the CDP calls
 
@@ -91,10 +90,14 @@ import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 public final class CdpControls {
+    private static final double RESPONSE_DEADLINE_MS = 10_000;
+
+    private final Page page;
     private final CDPSession client;
     private final List<CapturedResponse> captured = new ArrayList<>();
 
-    private CdpControls(CDPSession client) {
+    private CdpControls(Page page, CDPSession client) {
+        this.page = page;
         this.client = client;
         client.on("Network.responseReceived", event -> captured.add(CapturedResponse.from(event.getAsJsonObject("response"))));
     }
@@ -106,7 +109,8 @@ public final class CdpControls {
         }
         CDPSession client = page.context().newCDPSession(page);
         client.send("Network.enable");
-        return new CdpControls(client);
+        client.send("Performance.enable");
+        return new CdpControls(page, client);
     }
 
     public void throttle(JsonObject preset) {
@@ -126,7 +130,6 @@ public final class CdpControls {
     }
 
     public Map<String, Double> metrics() {
-        client.send("Performance.enable");
         JsonObject result = client.send("Performance.getMetrics");
         return result.getAsJsonArray("metrics").asList().stream()
                 .map(JsonElement::getAsJsonObject)
@@ -135,7 +138,15 @@ public final class CdpControls {
                         metric -> metric.get("value").getAsDouble()));
     }
 
-    public List<CapturedResponse> responsesFor(Predicate<String> url) {
+    public CapturedResponse nextResponse(Predicate<String> url, Runnable action) {
+        int before = responsesFor(url).size();
+        action.run();
+        page.waitForCondition(() -> responsesFor(url).size() > before,
+                new Page.WaitForConditionOptions().setTimeout(RESPONSE_DEADLINE_MS));
+        return responsesFor(url).get(before);
+    }
+
+    private List<CapturedResponse> responsesFor(Predicate<String> url) {
         return captured.stream().filter(response -> url.test(response.url())).toList();
     }
 
@@ -156,8 +167,8 @@ public final class CdpControls {
 - The listener is registered right after `Network.enable`, before the test navigates, so no response is
   missed.
 - **Events arrive only while Playwright is dispatching** — during a Playwright call on the class's thread.
-  A list fed by `client.on` is read after a Playwright wait (`page.waitForCondition`, a web-first assertion),
-  never in a busy loop.
+  `nextResponse` runs the action and waits with `page.waitForCondition` ([1.32],
+  `ui-test-author/playwright/references/assertions.md` §5), which keeps dispatching; a busy loop would not.
 - **No detach hook.** The session belongs to the test's page; `BaseTest` closes the context after every test,
   which ends the session with it.
 
@@ -198,81 +209,77 @@ Offline is `page.context().setOffline(true)` at the routing layer, so there is n
 ```java
 package com.example.uitests.tests;
 
+import com.example.uitests.pages.CataloguePage;
 import com.example.uitests.pages.DashboardPage;
 import com.example.uitests.pages.OrdersPage;
-import com.example.uitests.pages.ProfilePage;
 import com.example.uitests.support.BaseTest;
 import com.example.uitests.support.CdpControls;
 import com.example.uitests.support.NetworkPresets;
-import com.microsoft.playwright.Page;
 import com.microsoft.playwright.assertions.LocatorAssertions;
+import io.qameta.allure.Feature;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
 
 import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
 
-public class NetworkConditionsTest extends BaseTest {
+@Feature("Slow devices")
+public class SlowDeviceTest extends BaseTest {
     private CdpControls cdp;
     private OrdersPage ordersPage;
-    private ProfilePage profilePage;
+    private CataloguePage cataloguePage;
     private DashboardPage dashboardPage;
 
     @BeforeMethod(alwaysRun = true)
     public void attachCdp() {
         cdp = CdpControls.attach(page);
         ordersPage = new OrdersPage(page);
-        profilePage = new ProfilePage(page);
+        cataloguePage = new CataloguePage(page);
         dashboardPage = new DashboardPage(page);
     }
 
-    @Test
-    public void Should_ShowSkeletonUntilOrdersArrive_When_NetworkIsSlow3G() {
+    @Test(groups = {"performance", "regression"})
+    public void Should_ListTheOrdersWithinItsBudget_When_TheNetworkIsSlow3G() {
+        cdp.disableCache();
         cdp.throttle(NetworkPresets.slow3G());
 
         ordersPage.navigate();
 
-        assertThat(ordersPage.skeleton()).isVisible();
         assertThat(ordersPage.list()).isVisible(new LocatorAssertions.IsVisibleOptions().setTimeout(30_000));
     }
 }
 ```
 
-Apply the profile **before** the navigation that should feel it. `ordersPage.navigate()` only navigates, so
-the loading state is still observable. The longer timeout is a deadline for a web-first assertion, not a
-sleep. The two assertions are one behaviour: the skeleton holds until the slow list arrives.
+Apply the profile **before** the navigation that should feel it. `ordersPage.navigate()` only navigates; it does not wait for the
+list. The timeout is the budget the product agreed, as a deadline for a web-first assertion, not a sleep. `disableCache()` makes
+the load a cold one: without it, scripts cached by a page opened earlier in the test make the slow network look fast. The skeleton
+shown meanwhile is one screen's rendering, which stays a manual case.
 
-§3–§5 are further methods of `NetworkConditionsTest`. They add `java.util.Map`,
-`org.assertj.core.api.SoftAssertions` and AssertJ's static `assertThat` to its imports; Java picks between
-AssertJ's and Playwright's `assertThat` by argument type.
+§3–§5 are further methods of `SlowDeviceTest`.
 
-## 3. Cache disabled — the reload goes to the network
+## 3. The HTTP cache — a reload goes to the network
+
+The rule: a customer who reloads never sees a stale price. The cache stays **on** here, or the test could not fail.
 
 ```java
-@Test
-public void Should_RefetchAvatarFromNetwork_When_CacheIsDisabled() {
-    cdp.disableCache();
-    profilePage.open();
+@Test(groups = {"catalogue", "regression"})
+public void Should_FetchThePricesAgain_When_TheCatalogueIsReloaded() {
+    cataloguePage.open();
 
-    profilePage.reloadProfile();
+    CdpControls.CapturedResponse prices = cdp.nextResponse(url -> url.endsWith("/api/prices"), cataloguePage::reload);
 
-    page.waitForCondition(() -> cdp.responsesFor(url -> url.contains("/avatars/")).size() == 2,
-            new Page.WaitForConditionOptions().setTimeout(10_000));
-    assertThat(cdp.responsesFor(url -> url.contains("/avatars/")).getLast().fromDiskCache())
-            .as("reloaded avatar served from the disk cache").isFalse();
+    Assert.assertFalse(prices.fromDiskCache(), "answered from the browser's cache: " + prices);
 }
 ```
 
-- `page.waitForCondition` blocks until the reload's avatar response has arrived, while Playwright keeps
-  dispatching the CDP events that fill the list ([1.32], `ui-test-author/playwright/references/assertions.md` §5).
-- The assertion reads the **last** avatar response — the one the reload produced. `findFirst()` would read
-  the response from before the reload, and the test could never fail.
-- `getLast()` is `List.getLast()` (Java 21, sequenced collections). The assertion is AssertJ's.
+`nextResponse` returns the first matching response **after** the action, the reload's. Reading the first captured prices instead
+would read the response from before the reload, and the test could never fail. When none arrives within ten seconds it throws at
+that line.
 
 ## 4. CPU throttling
 
 ```java
-@Test
-public void Should_RenderDashboardWithinDeadline_When_CpuIsThrottled4x() {
+@Test(groups = {"performance", "regression"})
+public void Should_ShowTheDashboardWithinItsBudget_When_TheCpuIs4xSlower() {
     cdp.cpuThrottle(4);
 
     dashboardPage.navigate();
@@ -286,22 +293,25 @@ Each test gets a fresh session on a fresh page, so the rate never needs resettin
 ## 5. Performance budget
 
 ```java
-@Test
+@Test(groups = {"performance", "regression"})
 public void Should_StayWithinLayoutAndHeapBudget_When_DashboardRenders() {
     dashboardPage.open();
 
     Map<String, Double> metrics = cdp.metrics();
 
-    SoftAssertions budget = new SoftAssertions();
-    budget.assertThat(metrics.get("LayoutCount")).as("layout count").isLessThan(60.0);
-    budget.assertThat(metrics.get("JSHeapUsedSize")).as("JS heap bytes").isLessThan(50.0 * 1024 * 1024);
-    budget.assertAll();
+    double layouts = metrics.get("LayoutCount");
+    double heapBytes = metrics.get("JSHeapUsedSize");
+    SoftAssert softly = new SoftAssert();
+    softly.assertTrue(layouts < 60, "layout count under 60, was " + layouts);
+    softly.assertTrue(heapBytes < 50_000_000, "JS heap under 50 MB, was " + heapBytes + " bytes");
+    softly.assertAll();
 }
 ```
 
 `dashboardPage.open()` returns once the dashboard's ready marker is visible; sampling before that passes only
 because the page had not finished rendering. The two soft assertions are one behaviour, "renders within
-budget", and both report. A missing metric is `null`, which AssertJ reports as a failure.
+budget", and both report. `LayoutCount` counts from `Performance.enable` on, so `attach` sends it before the page opens: enabled
+after the render, it reads near zero and the budget can never fail.
 
 ## Rules
 
@@ -310,7 +320,7 @@ budget", and both report. A missing metric is `null`, which AssertJ reports as a
 - `CdpControls.attach(page)` in the class's own `@BeforeMethod(alwaysRun = true)` — one session per test's
   page. It ends with the context `BaseTest` closes.
 - `Network.enable` before subscribing to `Network.responseReceived` or throttling; `Performance.enable`
-  before `getMetrics`.
+  before the page opens, or the counts start too late.
 
 ### Chromium only
 
@@ -327,9 +337,7 @@ budget", and both report. A missing metric is `null`, which AssertJ reports as a
 
 ### Assertions and waits
 
-- Every wait is a web-first assertion with a deadline on a real loading or ready signal, or
-  `page.waitForCondition` on a CDP-fed list.
-- A check after a reload reads the **last** matching response.
+- Every wait is a web-first assertion with a deadline on a real ready signal, or `nextResponse`, which runs the action itself.
 - Sample metrics after a user-visible ready signal.
 
 ### Hygiene
@@ -343,9 +351,9 @@ budget", and both report. A missing metric is `null`, which AssertJ reports as a
 - No `client.send(...)` or `client.on(...)` in a `@Test` method.
 - No CDP class without the Chromium gate.
 - No `Thread.sleep`, `waitForTimeout` or busy loop to "wait for the slow load".
-- No `emulateNetworkConditions` before `Network.enable`; no `getMetrics` before `Performance.enable`.
+- No `emulateNetworkConditions` before `Network.enable`; no `Performance.enable` after the page has rendered.
 - No raw throughput numbers per test.
-- No `findFirst()` on captured responses after a reload.
+- No check of a response captured before the action it should judge.
 - No security-header or TLS audit here — routing covers both, cross-browser.
 - No CDP where `page.route` expresses the test just as well.
 
@@ -353,8 +361,8 @@ budget", and both report. A missing metric is `null`, which AssertJ reports as a
 
 1. Confirm the hook, that Chromium-only is acceptable, and the signal.
 2. Extend `CdpControls` with an intent method; build it and the page objects in the class's `@BeforeMethod`.
-3. Apply the hook before the navigation; assert on a real loading or ready signal with a deadline.
-4. For captured responses, wait with `page.waitForCondition`, then read the last match.
+3. Apply the hook before the navigation; assert on a real ready signal with the budget as its deadline.
+4. For a response an action causes, pass the action to `nextResponse`.
 5. Read a failure's trace (`qa/java/skills/evidence-capture`): the Network tab shows the throttled timings.
 
 ## Cross-references

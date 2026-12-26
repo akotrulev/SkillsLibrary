@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # API Test Project Scaffold (C# / .NET 10)
 
-This skill stands up a **complete, runnable API test solution from zero**: directory layout, the exact tool and library versions, the local-machine setup, and the commands to create and run it. It is **standalone** — the project it produces runs on its own — and **composable**: it is one project in a flat solution, sharing a `TestCore` class library with the UI / mobile / performance modules. Adding a sibling is purely additive (see *Expanding into a multi-module solution*).
+This skill stands up a **complete, runnable API test solution from zero**: directory layout, the exact tool and library versions, the local-machine setup, and the commands to create and run it. It is one project in a flat solution, sharing a `TestCore` class library with the UI / mobile / performance modules.
 
 **Version rule:** new projects target **net10.0** (the library primary). net8 (LTS, supported to Nov 2026) and net9 (STS) are supported fallbacks — target them **only** to match an existing solution's `TargetFramework`; never up-level a down-level repo. When adding this suite into an existing solution, adopt that solution's TFM. Substitute your chosen TFM for `net10.0` everywhere below.
 
@@ -19,11 +19,11 @@ Versions are pinned **once** in `Directory.Packages.props` (CPM) — each `.cspr
 | Concern | Package / tool | Version | Notes |
 |---|---|---|---|
 | SDK | .NET SDK | **10.0 (LTS)** | Pin in `global.json` (`rollForward: latestFeature`). C# 14. On a down-level repo pin 8.0/9.0 to match. |
-| Test runner | `NUnit` | **4.3.2** | NUnit 4 — classic asserts live in `NUnit.Framework.Legacy`; use `Assert.That`. |
-| Test adapter | `NUnit3TestAdapter` | **5.0.0** | Required for `dotnet test` discovery. |
-| Test host | `Microsoft.NET.Test.Sdk` | **17.14.1** | |
-| HTTP client | `RestSharp` | **112.1.0** | Post-v107 async-first fluent API (`RestClient` + `RestRequest`); no legacy `IRestResponse`. |
-| Assertions | `FluentAssertions` | **6.12.1** | **Deliberately pinned to 6.12.x** — the last pre-commercial-license line (v8 requires a paid license for commercial use). Do **not** bump to 7.x/8.x without a license review. |
+| Test runner | `NUnit` | **4.6.1** | Stay on 4.x (NUnit 5 changes `Assert.ThrowsAsync`). It is the assertion library too: `Assert.That` with a constraint. |
+| Test adapter | `NUnit3TestAdapter` | **6.3.1** | Runs NUnit 4. Required for `dotnet test` discovery. |
+| Test host | `Microsoft.NET.Test.Sdk` | **18.10.1** | |
+| HTTP client | `RestSharp` | **114.1.0** | Post-v107 async-first fluent API (`RestClient` + `RestRequest`); no legacy `IRestResponse`. |
+| Analyzers | StyleCop, banned APIs, threading, NUnit | the reference's | [`references/analyzers.md`](references/analyzers.md) holds the packages, their pins and the files. The build fails on `var`, a fixed wait or a style finding. |
 | JSON | `System.Text.Json` | **matches TFM** | Ships in the shared framework — reference explicitly only if a transitive pin is needed (`10.0.0` on net10, `8.0.5` on net8). Default serializer; no Newtonsoft unless a spec forces it. |
 | Reporting | `Allure.NUnit` | **2.15.0** | Wiring owned by `qa-reporting-dotnet`; this scaffold only leaves the per-project `allureConfig.json` hook. |
 | Allure CLI | not a NuGet tool | — | Installed and pinned by `qa/reporting/dotnet/skills/test-reports`; this scaffold installs none. |
@@ -38,19 +38,19 @@ docker --version            # only if you add Testcontainers-backed DB verificat
 # Allure CLI: see qa/reporting/dotnet/skills/test-reports
 ```
 
-No browsers or device emulators are needed for an API suite — the cheapest module to stand up.
+A private package feed is the committed `nuget.config` of `qa/cicd/dotnet/skills/ci-pipelines`, "A private package feed", with its credential in the environment.
 
 ## Project layout (standalone)
 
 ```
 <Product>/                              # git repo root = solution root (flat projects)
-├── <Product>.sln
+├── <Product>.slnx
 ├── global.json                         # pins SDK 10.0         ┐
-├── Directory.Build.props               # net10.0, nullable,    │ solution-scoped,
-│                                       #   langversion, analyzers │ shared by every project
-├── Directory.Packages.props            # CPM: every <PackageVersion> (the version table) │
-├── nuget.config                        # single package source │
-├── .editorconfig                       #                        ┘
+├── Directory.Build.props               # settings, analyzers  │ solution-scoped,
+├── .editorconfig                       # rule severities      │ shared by every project
+├── BannedSymbols.txt                   # banned APIs          │
+├── Directory.Packages.props            # CPM: every version   │
+├── nuget.config                        # package sources      ┘
 ├── .gitignore
 ├── TestCore/                           # ← shared library (composition seam)
 │   ├── Configuration/                  # Env.cs — the one config loader
@@ -76,7 +76,7 @@ No browsers or device emulators are needed for an API suite — the cheapest mod
     └── ApiTests.csproj                 # references TestCore
 ```
 
-Why flat + per-project config: each test project owns its `appsettings`, `allureConfig` and `Dockerfile`, so it runs and ships on its own and a sibling module never merges shared config. Versions and build settings live in the root files.
+Each test project owns its `appsettings`, `allureConfig` and `Dockerfile`, so it runs and ships on its own. Versions, build settings and analyzers live in the root files. In an application's repository the suite's projects and these files go in `tests/`, so the style rules do not reach the application's code: `references/analyzers.md`, "Where the files go".
 
 ## Create from zero
 
@@ -88,19 +88,22 @@ dotnet new sln -n <Product>
 
 dotnet new classlib -o TestCore -f net10.0
 dotnet new classlib -o ApiTests -f net10.0
+rm TestCore/Class1.cs ApiTests/Class1.cs
 dotnet sln add TestCore ApiTests
 dotnet add ApiTests reference TestCore
+```
 
-# Create Directory.Packages.props (below) first: `dotnet add package` then writes a
-# versionless <PackageReference>. `dotnet new nunit` is not used: its csproj carries
-# inline versions, which fail restore under CPM (NU1008).
-for p in Microsoft.NET.Test.Sdk NUnit NUnit3TestAdapter RestSharp FluentAssertions Allure.NUnit; do
+Now create the four root files below, then add the packages, so that `dotnet add package` writes a versionless `<PackageReference>`.
+`dotnet new nunit` is not used: its csproj carries inline versions, which fail restore under CPM (`NU1008`).
+
+```bash
+for p in Microsoft.NET.Test.Sdk NUnit NUnit3TestAdapter RestSharp Allure.NUnit; do
   dotnet add ApiTests package $p
 done
-dotnet add TestCore package RestSharp
-
-dotnet build         # exit gate: 0 errors, 0 warnings
+dotnet build
 ```
+
+The exit gate of the scaffold is that build with the files of *Configuration* and *The first client and test* in place: 0 errors, 0 warnings.
 
 `Directory.Packages.props` — the single version table (CPM):
 
@@ -111,31 +114,21 @@ dotnet build         # exit gate: 0 errors, 0 warnings
     <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
   </PropertyGroup>
   <ItemGroup>
-    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
-    <PackageVersion Include="NUnit" Version="4.3.2" />
-    <PackageVersion Include="NUnit3TestAdapter" Version="5.0.0" />
-    <PackageVersion Include="RestSharp" Version="112.1.0" />
-    <PackageVersion Include="FluentAssertions" Version="6.12.1" />
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.10.1" />
+    <PackageVersion Include="NUnit" Version="4.6.1" />
+    <PackageVersion Include="NUnit3TestAdapter" Version="6.3.1" />
+    <PackageVersion Include="RestSharp" Version="114.1.0" />
     <PackageVersion Include="Allure.NUnit" Version="2.15.0" />
   </ItemGroup>
 </Project>
 ```
 
-`Directory.Build.props` — shared **settings only** (no versions):
+The analyzer set is [`references/analyzers.md`](references/analyzers.md): add its four `PackageVersion` lines to the table above, and
+create `Directory.Build.props`, `.editorconfig` and `BannedSymbols.txt` as it gives them. There is no `stylecop.json`. `Directory.Build.props`
+holds settings and analyzer references, never a version; the target framework, implicit usings and nullable are already in each
+`.csproj` that `dotnet new` wrote. Prove it once: change one local to `var` and the build fails with `IDE0008`. Then change it back.
 
-```xml
-<Project>
-  <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
-    <LangVersion>latest</LangVersion>
-    <Nullable>enable</Nullable>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-  </PropertyGroup>
-</Project>
-```
-
-Each project then references only what it needs, versionless, e.g. `ApiTests.csproj`:
+Each project then references only what it needs, versionless, e.g. `ApiTests.csproj`. The `Content` line needs both files: `appsettings.json` below, `allureConfig.json` from `qa/reporting/dotnet/skills/test-reports`:
 
 ```xml
 <ItemGroup>
@@ -143,7 +136,6 @@ Each project then references only what it needs, versionless, e.g. `ApiTests.csp
   <PackageReference Include="NUnit" />
   <PackageReference Include="NUnit3TestAdapter" />
   <PackageReference Include="RestSharp" />
-  <PackageReference Include="FluentAssertions" />
   <PackageReference Include="Allure.NUnit" />
 </ItemGroup>
 <ItemGroup>
@@ -170,54 +162,82 @@ public static class Env
 
     private static string Required(string key)
     {
-        var value = Environment.GetEnvironmentVariable(key) ?? Defaults.GetValueOrDefault(key);
+        string? value = Environment.GetEnvironmentVariable(key) ?? Defaults.GetValueOrDefault(key);
         if (string.IsNullOrWhiteSpace(value))
         {
             throw new InvalidOperationException($"Configuration key {key} is not set: export it or add it to appsettings.json");
         }
+
         return value;
     }
 
     private static Dictionary<string, string> LoadDefaults()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
+        string path = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
         return JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(path)) ?? [];
     }
 }
 ```
 
-`ApiTests/appsettings.json` keys are the variable names: `{ "API_BASE_URL": "https://api.staging.example.test" }`. Add a key only with the getter that reads it.
+`ApiTests/appsettings.json` keys are the variable names: `{ "API_BASE_URL": "https://api.staging.example.test" }`. Add a key only with the getter that reads it. The route walk brings `TEST_ENVIRONMENT`, whose getter `IsProduction` is in the `Env.cs` of `test-shapes`; it gets no default in `appsettings.json`.
 
 When the service under test is not .NET (a container image or a prebuilt binary), the suite starts it and exports its mapped port as `API_BASE_URL`: see [`references/non-dotnet-service.md`](references/non-dotnet-service.md).
 
-The one smoke test, `ApiTests/Tests/SmokeTests.cs`, proves the wiring. Point it at the service's health endpoint and delete the template's `UnitTest1.cs`:
+## The first client and test
+
+Copy four files from [`test-shapes/assets/`](../test-shapes/SKILL.md) into the same folders of `ApiTests/`: `Clients/BaseApiClient.cs`,
+`Models/ProblemDto.cs`, `Support/BaseApiTest.cs` and `Support/TeardownRegistry.cs`. In `BaseApiClient.cs`, `Example.ApiTests.Configuration`
+becomes `Example.TestCore.Configuration`, and that `using` moves below `Example.ApiTests.Models` (`SA1210` keeps them sorted).
+
+The one smoke test proves the wiring. `ApiTests/Clients/HealthClient.cs`, with the service's own health path:
+
+```csharp
+using RestSharp;
+
+namespace Example.ApiTests.Clients;
+
+public sealed class HealthClient() : BaseApiClient(token: string.Empty)
+{
+    private const string HealthPath = "/health";
+
+    public Task<RestResponse> GetAsync() => SendAsync(new RestRequest(HealthPath));
+}
+```
+
+`ApiTests/Tests/SmokeTests.cs`:
 
 ```csharp
 using System.Net;
-using Allure.NUnit;
-using Example.TestCore.Configuration;
+using Example.ApiTests.Clients;
+using Example.ApiTests.Support;
 using NUnit.Framework;
 using RestSharp;
 
 namespace Example.ApiTests.Tests;
 
-[AllureNUnit]
-[Category("smoke")]
-public class SmokeTests
+public sealed class SmokeTests : BaseApiTest
 {
-    [Test]
-    public async Task Should_ReturnOk_When_HealthIsRequested()
-    {
-        using var client = new RestClient(Env.ApiBaseUrl);
+    private HealthClient _healthClient = null!;
 
-        var response = await client.ExecuteGetAsync(new RestRequest("health"));
+    [OneTimeSetUp]
+    public void OpenClient() => _healthClient = new HealthClient();
+
+    [OneTimeTearDown]
+    public void CloseClient() => _healthClient.Dispose();
+
+    [Test]
+    [Category("smoke")]
+    public async Task Should_AnswerOk_When_HealthIsRequested()
+    {
+        RestResponse response = await _healthClient.GetAsync();
 
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), response.Content);
     }
 }
 ```
 
-Rename the `Example` namespace to `<Product>`. Real tests call a typed client in `Clients/` (`api-client-writer`), not a bare `RestClient`.
+Rename the `Example` namespace to `<Product>`. The next clients come from `api-client-writer`; the next tests, each for a rule or an
+access decision, from `api-test-author/writer`.
 
 ## Run
 
@@ -253,7 +273,7 @@ docker run --rm --init -e API_BASE_URL \
 
 ## Conventions (the shell only)
 
-The standards the shell must meet are the qa-dotnet rule files, not a list here: `automation.md`, `api.md` and `suite-config.md`. Tell the user to install them with the shell (`/qa-dotnet:rules` copies them into `.claude/rules/qa-dotnet/`); until then read the plugin's copies in `qa/dotnet/skills/rules/`. Where they and this skill's recipes disagree, the rule files win.
+The standards the shell must meet are the qa-dotnet rule files, not a list here: `automation.md`, `api.md`, `suite-config.md` and `analyzers.md`. Tell the user to install them with the shell (`/qa-dotnet:rules` copies them into `.claude/rules/qa-dotnet/`); until then read the plugin's copies in `qa/dotnet/skills/rules/`. Where they and this skill's recipes disagree, the rule files win.
 
 - **Auth**: token acquisition lives in `ApiTests/Auth` (Auth0 M2M / ROPG per `test-login-tokens`), injected into the `RestClient` factory — never inline in tests.
 - **Allure hook**: leave the per-project `allureConfig.json` + the `Allure.NUnit` reference; `qa-reporting-dotnet` owns the decorators and CI publish.
@@ -262,20 +282,14 @@ DTO shapes, typed-client structure, test naming, builders, and deep verification
 
 ## Expanding into a multi-module solution
 
-Flat solution + shared `TestCore` + CPM make this purely additive. To add a sibling module (e.g. **api + ui**):
-
-1. Install the sibling plugin (`qa-ui-dotnet`) and run its scaffold **inside this repo**, skipping `global.json`, `Directory.Build.props`, `Directory.Packages.props`, `.config`, the `.sln`, and `TestCore` — they already exist.
-2. Add only the sibling's project: `dotnet new nunit -o UiTests`, `dotnet sln add UiTests`, `dotnet add UiTests reference TestCore`, then its packages (Playwright, etc.) — which append their `<PackageVersion>` to the existing `Directory.Packages.props`. The sibling keeps its **own** `appsettings`/`allureConfig`/`Dockerfile`, so there is nothing to merge.
-3. Promote anything both modules need (env config binding, the token provider, Allure setup) **up into `TestCore`**. Keep discipline-specific pieces (RestClient factory, page-object base) in their own project.
-4. `dotnet test` runs every test project; `dotnet test ApiTests` runs one. Add a `.slnf` solution filter per discipline (`api.slnf`, `ui.slnf`) for focused IDE load / CI sharding instead of splitting into multiple solutions.
-
-The same recipe folds in `AppiumTests` (Appium) and a `PerfTests` console project (NBomber — see `qa-dotnet:performance-project-setup`).
+Adding a UI, mobile or performance project beside this one is additive: [`references/multi-module.md`](references/multi-module.md).
 
 ## Setup checklist
 
 - [ ] `global.json` pins SDK 10.0 (or the repo's 8.0/9.0); `dotnet --version` agrees
 - [ ] `Directory.Packages.props` (CPM on) is the only version source; csprojs are versionless
-- [ ] `Directory.Build.props` carries settings only (`Nullable`/`TreatWarningsAsErrors` on)
+- [ ] `Directory.Build.props`, `.editorconfig` and `BannedSymbols.txt` are the files of `references/analyzers.md`; an added `var` fails the build with `IDE0008`
+- [ ] No FluentAssertions and no `stylecop.json`
 - [ ] `TestCore` exists as a shared library; `ApiTests` references it
 - [ ] Per-project `appsettings.json`/`.env.example`/`allureConfig.json`/`Dockerfile`/`README.md` present
 - [ ] `Env` is the one config loader: environment over `appsettings.json`, a missing key fails naming it, no key declared that nothing reads
