@@ -30,7 +30,7 @@ public class OrdersTests : BaseMobileTest
     }
 
     [TearDown]
-    public async Task DeleteOrder() => await _seeder.DeleteAsync(_order);
+    public async Task DeleteOrder() => await _seeder.DeleteCreatedAsync();
 
     [Test]
     [Category("smoke")]

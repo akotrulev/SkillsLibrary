@@ -15,7 +15,7 @@ card or case is the specification; this file is the shape its test takes.
 | Steps | One line per step in the test body, in the card's order; a web-first assertion where the card has a checkpoint | A `Flow` that hides the journey's own steps |
 | Business effect | A web-first assertion on the screen where the business reads it, then the same fact read back through the client | The confirmation message alone |
 | Must not happen | Its own assertion: a count of exactly one, a figure that did not move | Leaving it to the positive assertion |
-| Cleanup | `[TearDown]`, through the client | A `try`/`finally` in the body |
+| Cleanup | Registered in `TeardownRegistry` at creation, run in `[TearDown]`, through the client | A `try`/`finally` in the body |
 
 The test carries three attributes: `[Test]`, its one tier category (`qa/manual/suite-tiers`: `smoke`,
 `critical` or `regression`) and `[AllureTms]` with the row or case id. Its area category, `[AllureFeature]` and

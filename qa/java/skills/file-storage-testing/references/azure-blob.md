@@ -512,7 +512,7 @@ public void Should_KeepTheSignedContract_When_ItIsAmended() {
     contracts.save("C-1001", "amended terms");
 
     List<String> kept = blobs.readSnapshots("contracts/C-1001.txt");
-    Assert.assertEquals(kept, List.of("signed terms"), "snapshots of C-1001");
+    Assert.assertEquals(kept, List.of("signed terms"), "snapshots of C-1001: " + kept);
 }
 ```
 

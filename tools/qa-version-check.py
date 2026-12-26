@@ -22,7 +22,7 @@ import sys
 
 EXPECTED = {
     "typescript": {"playwright": "1.64.0", "webdriverio": "10.0.2", "appium": "3.8.0"},
-    "java": {"playwright": "1.63.0", "java-client": "11.0.0", "allure-testng": "3.0.0"},
+    "java": {"playwright": "1.63.0", "java-client": "11.0.0", "allure-testng": "3.0.0", "testng": "7.12.0"},
     "dotnet": {"playwright": "1.63.0", "appium-webdriver": "9.0.0"},
     "python": {"playwright": "1.63.0"},
 }
@@ -47,6 +47,8 @@ PINS = [
     ("java-client", r"<artifactId>java-client</artifactId>\s*<version>" + V + "</version>"),
     ("allure-testng", r"io\.qameta\.allure:allure-testng:" + V),
     ("allure-testng", r"<artifactId>allure-testng</artifactId>\s*<version>" + V + "</version>"),
+    ("testng", r"org\.testng:testng:" + V),
+    ("testng", r"<artifactId>testng</artifactId>\s*<version>" + V + "</version>"),
     ("appium-webdriver", r'Appium\.WebDriver"\s+Version="' + V + '"'),
 ]
 

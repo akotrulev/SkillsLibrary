@@ -187,19 +187,23 @@ A record a test needs is created through the API in the test class's own `[SetUp
 ```csharp
 private static readonly DateOnly PlacedOn = new(2026, 11, 2);
 
+private readonly TeardownRegistry _cleanup = new();
 private OrdersClient _ordersClient = null!;
-private string _orderLocation = null!;
 
 [SetUp]
 public async Task SeedOrder()
 {
     _ordersClient = new OrdersClient(Page.APIRequest);
-    _orderLocation = await _ordersClient.CreateAsync(new NewOrder($"Order {Guid.NewGuid():N}", PlacedOn));
+    string orderLocation = await _ordersClient.CreateAsync(new NewOrder($"Order {Guid.NewGuid():N}", PlacedOn));
+    _cleanup.Register(() => _ordersClient.DeleteAsync(orderLocation));
 }
 
 [TearDown]
-public async Task DeleteOrder() => await _ordersClient.DeleteAsync(_orderLocation);
+public Task DeleteOrder() => _cleanup.RunAsync();
 ```
+
+NUnit runs the `[TearDown]` of a class whose `[SetUp]` failed, so a record is registered in `assets/TeardownRegistry.cs` once it
+exists. Deleting from a field instead reports a failed seed twice.
 
 `OrdersClient` derives from `assets/BaseApiClient.cs`, which asserts the exact status of every call (`201` on create, `204`
 on delete) with the URL and the body as the message, and returns the `Location` header. Never `Assert.That(res.Ok, Is.True)`

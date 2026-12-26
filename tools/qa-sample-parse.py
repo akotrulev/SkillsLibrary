@@ -10,9 +10,8 @@ Usage:
   python3 tools/qa-sample-parse.py                    every sample of both stacks
   python3 tools/qa-sample-parse.py <path> [<path>…]   files or folders
 
-Output: <file>:<line>: P01 <message>, sorted, then counts on stderr. A file that holds no more failures than the
-baseline of qa-sample-lint.py records for it is printed as `known` and does not fail the run. Exit 0 clean, 1 on a new
-failure, 2 on a usage or tool error.
+Output: <file>:<line>: P01 <message>, sorted, then counts on stderr. Exit 0 clean, 1 on a failure, 2 on a usage or
+tool error.
 """
 import argparse
 import base64
@@ -20,7 +19,7 @@ import os
 import re
 import subprocess
 import sys
-from collections import Counter, namedtuple
+from collections import namedtuple
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import qa_samples  # noqa: E402
@@ -92,14 +91,6 @@ def parse(samples):
     return sorted(found)
 
 
-def known_counts():
-    known = Counter()
-    for stack in qa_samples.STACKS:
-        for path, counts in qa_samples.read_baseline(qa_samples.baseline_path(stack)).items():
-            known[path] += counts.get(RULE, 0)
-    return known
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Check that the C# and Java samples of the qa plugins parse.")
     parser.add_argument("paths", nargs="*", help="files or folders; default: every sample of both stacks")
@@ -114,13 +105,10 @@ def main(argv=None):
     except qa_samples.SampleError as error:
         print(error, file=sys.stderr)
         return 2
-    counts = Counter(failure.path for failure in failures)
-    known = known_counts()
-    new = [failure for failure in failures if counts[failure.path] > known[failure.path]]
     for failure in failures:
-        print("%s:%d: %s%s %s" % (failure.path, failure.line, "" if failure in new else "known ", RULE, failure.message))
-    print("%d samples, %d new, %d known in the baseline" % (len(samples), len(new), len(failures) - len(new)), file=sys.stderr)
-    return 1 if new else 0
+        print("%s:%d: %s %s" % failure)
+    print("%d samples, %d failures" % (len(samples), len(failures)), file=sys.stderr)
+    return 1 if failures else 0
 
 
 if __name__ == "__main__":

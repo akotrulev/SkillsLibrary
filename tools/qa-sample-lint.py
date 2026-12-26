@@ -27,23 +27,18 @@ and skipped.
 fence shows members only. A fence of bare statements counts as a test body when it asserts.
 
 True exceptions are lines `<path> <id> <reason>` in tools/qa-sample-exempt-<stack>.txt. One without a reason, or that
-matches nothing, is an error. The baselines tools/qa-sample-baseline-<stack>.json hold today's count per file and id,
-P01 of qa-sample-parse.py included, and may only shrink.
+matches nothing, is an error.
 
 Usage:
   python3 tools/qa-sample-lint.py                              both stacks
   python3 tools/qa-sample-lint.py --stack dotnet|java          one stack
   python3 tools/qa-sample-lint.py <path> [<path>…]             files or folders; one outside this repository is walked
-  python3 tools/qa-sample-lint.py --stack <s> --baseline       fail only where a count rose
-  python3 tools/qa-sample-lint.py --stack <s> --write-baseline lower the counts; refuses to raise one
 
-Output: <file>:<line> <id> <message>, sorted, then the totals on stderr. Exit 0 clean, 1 on a finding, a count that rose
-or a bad exemption, 2 on a usage or tool error.
+Output: <file>:<line> <id> <message>, sorted, then the totals on stderr. Exit 0 clean, 1 on a finding or
+an exemption that matches nothing, 2 on a usage or tool error.
 """
 import argparse
 import bisect
-import importlib.util
-import json
 import os
 import re
 import sys
@@ -666,7 +661,7 @@ def lint_file(path, stacks=qa_samples.STACKS):
     return list(first.values())
 
 
-# exemptions and baselines
+# exemptions
 
 def apply_exemptions(findings, exemptions, source, linted):
     """Return the findings left, and an error for every exemption of a linted file that matches nothing."""
@@ -675,57 +670,6 @@ def apply_exemptions(findings, exemptions, source, linted):
     errors = ["%s:%d: the exemption matches nothing: %s %s" % (qa_samples.relpath(source), entry.line, entry.path, entry.rule)
               for entry in exemptions if (entry.path, entry.rule) not in hit and (linted is None or entry.path in linted)]
     return [result for result in findings if (result.path, result.rule) not in exempt], errors
-
-
-def counts_of(findings):
-    counts = {}
-    for result in findings:
-        counts.setdefault(result.path, Counter())[result.rule] += 1
-    return {path: dict(sorted(counts[path].items())) for path in sorted(counts)}
-
-
-def raised(now, before):
-    return [(path, rule, before.get(path, {}).get(rule, 0), count)
-            for path, rules in now.items() for rule, count in rules.items() if count > before.get(path, {}).get(rule, 0)]
-
-
-def load_parser():
-    spec = importlib.util.spec_from_file_location("qa_sample_parse", os.path.join(qa_samples.TOOLS, "qa-sample-parse.py"))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def parse_failures(stack, files):
-    samples = [sample for path in files for sample in qa_samples.samples_in(path)
-               if qa_samples.STACK_OF_LANGUAGE.get(sample.language) == stack]
-    return [Finding(*failure) for failure in load_parser().parse(samples)]
-
-
-def report_raised(rises, findings):
-    for path, rule, before, count in rises:
-        print("%s %s rose from %d to %d:" % (path, rule, before, count))
-        for result in findings:
-            if (result.path, result.rule) == (path, rule):
-                print("  " + render(result))
-
-
-def compare_with_baseline(stack, findings, write):
-    path = qa_samples.baseline_path(stack)
-    first = not os.path.isfile(path)
-    if first and not write:
-        raise qa_samples.SampleError("no baseline at %s" % qa_samples.relpath(path))
-    before, now = qa_samples.read_baseline(path), counts_of(findings)
-    rises = [] if first else raised(now, before)
-    if rises:
-        report_raised(rises, findings)
-        return 1
-    if write:
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(json.dumps(now, indent=2) + "\n")
-    elif now != before:
-        print("counts fell; lower them with --write-baseline", file=sys.stderr)
-    return 0
 
 
 def render(result):
@@ -737,18 +681,13 @@ def totals(findings):
     return "%d findings%s" % (len(findings), "".join(" %s=%d" % item for item in sorted(counts.items())))
 
 
-def run(args, parser):
+def run(args):
     stacks = (args.stack,) if args.stack else qa_samples.STACKS
-    baseline = args.baseline or args.write_baseline
-    if baseline and (not args.stack or args.paths):
-        parser.error("--baseline and --write-baseline take --stack and no path")
     if args.paths:
         files = sorted(set(name for path in args.paths for name in qa_samples.files_under(path)))
     else:
         files = sorted(set(name for stack in stacks for name in qa_samples.files_of_stack(stack)))
     findings = [result for path in files for result in lint_file(path, stacks)]
-    if baseline:
-        findings += parse_failures(args.stack, files)
     linted = {qa_samples.relpath(path) for path in files} if args.paths else None
     errors = []
     for stack in stacks:
@@ -758,25 +697,18 @@ def run(args, parser):
     findings.sort()
     for error in errors:
         print(error)
-    if baseline:
-        failed = compare_with_baseline(args.stack, findings, args.write_baseline) if not errors else 1
-    else:
-        print("".join(render(result) + "\n" for result in findings), end="")
-        failed = 1 if findings else 0
+    print("".join(render(result) + "\n" for result in findings), end="")
     print(totals(findings), file=sys.stderr)
-    return 1 if errors or failed else 0
+    return 1 if errors or findings else 0
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Lint the C# and Java test samples of the qa plugins (C01-C14).")
     parser.add_argument("paths", nargs="*", help="files or folders; default: every sample of the chosen stacks")
     parser.add_argument("--stack", choices=qa_samples.STACKS, help="one stack only")
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--baseline", action="store_true", help="fail only where a count is above the baseline")
-    mode.add_argument("--write-baseline", action="store_true", help="lower the baseline to today's counts")
     args = parser.parse_args(argv)
     try:
-        return run(args, parser)
+        return run(args)
     except qa_samples.SampleError as error:
         print(error, file=sys.stderr)
         return 2

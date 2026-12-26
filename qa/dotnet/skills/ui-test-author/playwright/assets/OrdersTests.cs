@@ -13,10 +13,10 @@ public class OrdersTests : BaseTest
 {
     private static readonly DateOnly PlacedOn = new(2026, 11, 2);
 
+    private readonly TeardownRegistry _cleanup = new();
     private OrdersClient _ordersClient = null!;
     private OrdersPage _ordersPage = null!;
     private string _orderTitle = null!;
-    private string _orderLocation = null!;
 
     public override BrowserNewContextOptions ContextOptions()
     {
@@ -30,14 +30,15 @@ public class OrdersTests : BaseTest
     {
         _ordersClient = new OrdersClient(Page.APIRequest);
         _orderTitle = $"Order {Guid.NewGuid():N}";
-        _orderLocation = await _ordersClient.CreateAsync(new NewOrder(_orderTitle, PlacedOn));
+        string orderLocation = await _ordersClient.CreateAsync(new NewOrder(_orderTitle, PlacedOn));
+        _cleanup.Register(() => _ordersClient.DeleteAsync(orderLocation));
 
         _ordersPage = new OrdersPage(Page);
         await _ordersPage.GoToAsync();
     }
 
     [TearDown]
-    public async Task DeleteOrder() => await _ordersClient.DeleteAsync(_orderLocation);
+    public Task DeleteOrder() => _cleanup.RunAsync();
 
     [Test]
     [Category("smoke")]

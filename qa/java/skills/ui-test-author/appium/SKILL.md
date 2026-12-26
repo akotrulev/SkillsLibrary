@@ -16,7 +16,7 @@ Scaffolds Appium page objects and TestNG mobile UI tests in Java, mirroring the 
 | `org.seleniumhq.selenium:selenium-support` | ≥ 4.50 (asset pins 4.51.0) | 4.42–4.49 with java-client 10.1 |
 | Appium server | **3.8.0** | 2.19 (frozen) |
 | `appium-uiautomator2-driver` / `appium-xcuitest-driver` | 8.x / 12.x | 4.x / 9.x |
-| TestNG · `allure-testng` | 7.12.0 · **3.0.0** | — |
+| TestNG · `allure-testng` | 7.12.0 · **3.0.0** | Stay on it: 7.13.0 deprecates `Assert` |
 | Java | 21 | 17 minimum |
 
 - **Detect the project's lane first** (`java-client` in `build.gradle.kts` or `pom.xml`, `appium -v`) and keep it. java-client 11 needs Appium 3, so a project on a device cloud that still runs Appium 2 stays on 10.x (`device-cloud` says how to check). Everything below holds on 10.x except the three differences in the next list.
@@ -46,7 +46,7 @@ Scaffolds Appium page objects and TestNG mobile UI tests in Java, mirroring the 
 | `BaseAppiumPage.java` | `testId` and the other ladder finders, `isTestIdVisible`, the abstract `verifyPageLoaded` |
 | `LoginPage.java`, `OrdersPage.java` | Screens; `signIn` returns the destination |
 | `OrderRow.java` | A scoped component: a row key, re-resolved on every call |
-| `OrderSeeder.java` | Creates and deletes an order through the API (`API_URL`, `E2E_API_TOKEN`), asserting the exact status |
+| `OrderSeeder.java` | Creates an order through the API (`API_URL`, `E2E_API_TOKEN`) and later deletes what it created, so a failed creation leaves nothing to delete; asserts the exact status |
 | `OrdersTest.java` | Seeds its order and signs in in `@BeforeMethod`, deletes the order in `@AfterMethod`; the test body is one query and one assertion |
 
 ## Locator ladder

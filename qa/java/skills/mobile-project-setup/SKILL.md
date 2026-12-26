@@ -19,7 +19,7 @@ The table is the **Versions** table of `ui-test-author/appium/SKILL.md`, and `as
 | Language | Java toolchain | **21** | `languageVersion.set(JavaLanguageVersion.of(21))`; 17 minimum on a down-level repo |
 | Appium client | `io.appium:java-client` | **11.0.0** | Needs Appium 3. W3C `UiAutomator2Options` and `XCUITestOptions` |
 | Selenium | `org.seleniumhq.selenium:selenium-support` | **4.51.0** | java-client 11 no longer pulls it in; `WebDriverWait` needs it declared |
-| Test runner | `org.testng:testng` | **7.12.0** | The assertion library too: `Assert`, and `SoftAssert` with `assertAll()` |
+| Test runner | `org.testng:testng` | **7.12.0** | The assertion library too: `Assert`, and `SoftAssert` with `assertAll()`. Stay on it: 7.13.0 deprecates `Assert` |
 | Style check | Checkstyle | **14.5.0** | The config and the Gradle block are [`lint.md`](../api-project-setup/references/lint.md) of `api-project-setup` |
 | Reporting | `io.qameta.allure:allure-testng` | **3.0.0** | The Gradle plugin `io.qameta.allure` 4.3.0 pins the Allure CLI 2.46.1 |
 | Appium server | `appium` (npm) | **3.8.0** | Needs Node ^20.19 \|\| ^22.12 \|\| ≥ 24; use **Node 24** (22 is the maintenance lane) |

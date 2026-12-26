@@ -14,6 +14,7 @@ Severity tags as in `qa-java.md`; the codebase wins where it consistently does o
 
 ## TestNG
 
+- TestNG stays on 7.12.0: 7.13.0 deprecates `Assert`, the assertion library of this suite. Raising it is the user's call. *major*
 - Playwright and Appium suites run `parallel="classes"`, never `parallel="methods"`. Appium `thread-count` never exceeds the device count. *blocker*
 - Suites sharing one Testcontainers instance run `parallel="false"`. *major*
 - The gating run excludes the `flaky` group; a separate non-gating task runs it with `ignoreFailures = true`. *major*

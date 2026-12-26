@@ -3,7 +3,6 @@
 Shared by qa-sample-lint.py and qa-sample-parse.py. A sample is a fenced `csharp` or `java` block in Markdown, or a
 `.cs` or `.java` file. A fence whose info string also holds `bad` is a counter-example and is never read.
 """
-import json
 import os
 import re
 import subprocess
@@ -104,16 +103,6 @@ def samples_in(path):
         return [Sample(relpath(path), 1, LANGUAGE_OF_EXTENSION[os.path.splitext(path)[1]], text)]
     return [Sample(relpath(path), line, language, code)
             for line, language, bad, code in fences(text) if language and not bad]
-
-
-def baseline_path(stack):
-    return os.path.join(TOOLS, "qa-sample-baseline-%s.json" % stack)
-
-
-def read_baseline(path):
-    if not os.path.isfile(path):
-        return {}
-    return json.loads(read_text(path))
 
 
 def exemptions_path(stack):

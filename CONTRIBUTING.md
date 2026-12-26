@@ -99,3 +99,4 @@ Each item cites its rule in `engineering/writing-for-agents`.
 - [ ] Tested through its agent or typed name; a front door with 3+ trigger phrases
 - [ ] Listed in the appropriate section of the root `README.md` status table
 - [ ] `name:` is the topic only (R1); `python3 tools/plugin-surface-check.py` prints `OK`, and `python3 tools/skill-lint.py <path>` and `python3 tools/token-audit.py --violations-only` report nothing for the files touched
+- [ ] A C# or Java sample under `qa/`: `python3 tools/qa-sample-lint.py` prints `0 findings` and `python3 tools/qa-sample-parse.py` `0 failures`; a counter-example is fenced `csharp bad` or `java bad`

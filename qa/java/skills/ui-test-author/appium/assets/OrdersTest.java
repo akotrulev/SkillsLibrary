@@ -24,7 +24,6 @@ public class OrdersTest extends BaseMobileTest {
     private OrderSeeder seeder;
     private OrdersPage orders;
     private String orderNumber;
-    private URI seededOrder;
 
     @BeforeClass(alwaysRun = true)
     public void createSeeder() {
@@ -34,7 +33,7 @@ public class OrdersTest extends BaseMobileTest {
     @BeforeMethod(alwaysRun = true)
     public void seedOrderAndSignIn() throws IOException, InterruptedException {
         orderNumber = "ORD-" + UUID.randomUUID();
-        seededOrder = seeder.create(orderNumber, ORDER_TITLE);
+        seeder.create(orderNumber, ORDER_TITLE);
         LoginPage login = new LoginPage(driver);
         login.verifyPageLoaded();
         orders = login.signIn(Env.required("E2E_USER"), Env.required("E2E_PASSWORD"));
@@ -43,7 +42,7 @@ public class OrdersTest extends BaseMobileTest {
 
     @AfterMethod(alwaysRun = true)
     public void deleteOrder() throws IOException, InterruptedException {
-        seeder.delete(seededOrder);
+        seeder.deleteCreated();
     }
 
     @Test(groups = {"orders", "smoke"})

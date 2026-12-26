@@ -427,7 +427,8 @@ public void Should_KeepTheSequence_When_OneOrderChangesStatus() {
 
     KeyHistory history = probe.history("orders", order.id().toString(), 3, Duration.ofSeconds(10));
     SoftAssert softly = new SoftAssert();
-    softly.assertEquals(history.eventTypes(), List.of("OrderPlaced", "OrderPaid", "OrderCancelled"), "events of the order");
+    softly.assertEquals(history.eventTypes(), List.of("OrderPlaced", "OrderPaid", "OrderCancelled"),
+            "events of the order: " + history.eventTypes());
     softly.assertEquals(history.partitionCount(), 1, "partitions holding the order's events");
     softly.assertAll();
 }

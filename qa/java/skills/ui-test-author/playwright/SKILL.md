@@ -22,7 +22,7 @@ These are the only Playwright pins in this skill. Every other file links here.
 | `io.qameta.allure:allure-testng` | 3.0.0 | Java 17+ test JVM; `Allure.attachment(..., AttachmentOptions)` |
 | `io.qameta.allure` Gradle plugin | 4.3.0 | First release that supports allure-java 3 (`allureJavaVersion.set("3.0.0")`) |
 | Allure report generator | `allure-commandline` 2.46.1 | `allure.version` in the build; the cross-stack pin in `qa/cicd/ci-conventions` |
-| `org.testng:testng` | 7.12.0 | allure-testng 3 needs TestNG ≥ 7.10 |
+| `org.testng:testng` | 7.12.0 | allure-testng 3 needs TestNG ≥ 7.10. Stay on it: 7.13.0 deprecates `Assert` |
 | `com.fasterxml.jackson.core:jackson-databind`, `…datatype:jackson-datatype-jsr310` | 2.22.4 | The clients' strict parsing; the pin of `api-project-setup` |
 | `com.deque.html.axe-core:playwright` | 4.13.0 | Owned by `accessibility-testing` |
 

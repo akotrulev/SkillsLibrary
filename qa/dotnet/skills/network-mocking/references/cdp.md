@@ -98,6 +98,7 @@ public sealed class CdpControls
         Assume.That(browserName, Is.EqualTo("chromium"), "CDP is Chromium-only");
         ICDPSession session = await page.Context.NewCDPSessionAsync(page);
         await session.SendAsync("Network.enable");
+        await session.SendAsync("Performance.enable");
         return new CdpControls(session);
     }
 
@@ -118,7 +119,6 @@ public sealed class CdpControls
 
     public async Task<IReadOnlyDictionary<string, double>> MetricsAsync()
     {
-        await _session.SendAsync("Performance.enable");
         JsonElement? result = await _session.SendAsync("Performance.getMetrics");
         return result!.Value.GetProperty("metrics").EnumerateArray()
             .ToDictionary(metric => metric.GetProperty("name").GetString()!, metric => metric.GetProperty("value").GetDouble());
@@ -278,7 +278,9 @@ public async Task Should_StayWithinLayoutAndHeapBudget_When_DashboardRenders()
 
 `OpenAsync()` returns once the dashboard's ready marker is visible; sampling before that passes only because
 the page had not finished rendering. The two assertions are one behaviour, "renders within budget", and
-`Assert.Multiple` reports both. A missing metric throws `KeyNotFoundException` naming the key.
+`Assert.Multiple` reports both. A missing metric throws `KeyNotFoundException` naming the key. `LayoutCount` counts from
+`Performance.enable` on, so `AttachAsync` sends it before the page opens: enabled after the render, it reads near zero and
+the budget can never fail.
 
 ## Rules
 
@@ -287,7 +289,7 @@ the page had not finished rendering. The two assertions are one behaviour, "rend
 - `CdpControls.AttachAsync(Page, BrowserName)` in the class's own `[SetUp]` — one session per test's page. It
   ends with the context `BaseTest` closes.
 - `Network.enable` before subscribing to `Network.responseReceived` or throttling; `Performance.enable` before
-  `getMetrics`.
+  the page opens, or the counts start too late.
 
 ### Chromium only
 
@@ -319,7 +321,7 @@ the page had not finished rendering. The two assertions are one behaviour, "rend
 - No `payload.GetProperty(...)` on the event payload — it is `JsonElement?`.
 - No CDP class without the Chromium gate.
 - No `Task.Delay`, `WaitForTimeoutAsync` or polling loop to "wait for the slow load".
-- No `emulateNetworkConditions` before `Network.enable`; no `getMetrics` before `Performance.enable`.
+- No `emulateNetworkConditions` before `Network.enable`; no `Performance.enable` after the page has rendered.
 - No raw throughput numbers per test.
 - No listener registered after the action it should observe.
 - No security-header or TLS audit here — routing covers both, cross-browser.

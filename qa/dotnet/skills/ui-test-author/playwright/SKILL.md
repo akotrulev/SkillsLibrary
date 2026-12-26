@@ -40,7 +40,7 @@ Nullable reference types on; Central Package Management, so no `Version=` in a `
 UiTests/
 ├── UiTests.csproj        ui.runsettings          (Directory.Packages.props at the solution root)
 ├── AuthSetup.cs          root namespace Example.UiTests — signed-in state, once per run
-├── Support/BaseTest.cs   the one lifecycle
+├── Support/              BaseTest.cs, the one lifecycle; TeardownRegistry.cs
 ├── Clients/              BaseApiClient.cs, OrdersClient.cs and the records they send and read
 ├── Pages/                LoginPage.cs, HomePage.cs, OrdersPage.cs; region components beside their page
 ├── Components/Controls/  DatePicker.cs, Dropdown.cs, Combobox.cs, DataGrid.cs, GridRow.cs
@@ -81,6 +81,7 @@ namespace itself, because NUnit runs a `[SetUpFixture]` only for the namespace i
 | [`assets/LoginTests.cs`](assets/LoginTests.cs) | `Should_X_When_Y` tests, the tier on the test and the area on the class, pages built per test |
 | `assets/Components/Controls/`: [`DatePicker`](assets/Components/Controls/DatePicker.cs), [`Dropdown`](assets/Components/Controls/Dropdown.cs), [`Combobox`](assets/Components/Controls/Combobox.cs), [`DataGrid`](assets/Components/Controls/DataGrid.cs), [`GridRow`](assets/Components/Controls/GridRow.cs) | Control components built from their root, with intent methods |
 | [`assets/OrdersPage.cs`](assets/OrdersPage.cs), [`assets/OrdersTests.cs`](assets/OrdersTests.cs) | A page composing a date filter, a status dropdown and a grid; tests that seed an order through `OrdersClient` in `[SetUp]`, delete it in `[TearDown]` and pick its row by content |
+| [`assets/TeardownRegistry.cs`](assets/TeardownRegistry.cs) | The records a test created, deleted in its `[TearDown]`; empty when the seed itself failed |
 | [`assets/BaseApiClient.cs`](assets/BaseApiClient.cs), [`assets/OrdersClient.cs`](assets/OrdersClient.cs), [`assets/NewOrder.cs`](assets/NewOrder.cs) | The seeding clients built from `Page.APIRequest`: exact status asserted, strict deserializing |
 | [`assets/PageHtmlClient.cs`](assets/PageHtmlClient.cs), [`assets/PageHtml.cs`](assets/PageHtml.cs), [`assets/RenderingTests.cs`](assets/RenderingTests.cs) | The raw-HTML client built from `Page.APIRequest`; tests that assert a server-rendered route's content and `Cache-Control` on its raw HTML ([`references/server-rendered-pages.md`](references/server-rendered-pages.md)) |
 

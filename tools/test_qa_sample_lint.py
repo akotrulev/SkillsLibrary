@@ -1,5 +1,4 @@
 import importlib.util
-import json
 import subprocess
 import sys
 from pathlib import Path
@@ -99,13 +98,12 @@ def java_test(body, name="Should_ListTheOrder_When_ItIsPlaced", before="@Test"):
 
 @pytest.fixture
 def library(tmp_path, monkeypatch):
-    """A repository of its own: git lists its files, and the scripts read their baselines and exemptions from it."""
+    """A repository of its own: git lists its files, and the lint reads its exemptions from it."""
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     for folder in {folder for scope in qa_samples.SCOPE.values() for folder in scope} | {"tools"}:
         (tmp_path / folder).mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(qa_samples, "ROOT", str(tmp_path))
     monkeypatch.setattr(qa_samples, "TOOLS", str(tmp_path / "tools"))
-    monkeypatch.setattr(lint, "parse_failures", lambda stack, files: [])
 
     def write(rel, text):
         path = tmp_path / rel
@@ -296,17 +294,8 @@ def test_should_walk_the_folder_when_it_is_outside_the_repository(tmp_path):
     assert lint.main([str(tmp_path)]) == 1
 
 
-@pytest.mark.parametrize("arguments", [["no/such/path"], ["--stack", "dotnet", "--baseline"]])
-def test_should_exit_2_when_the_path_or_the_baseline_is_missing(library, arguments):
-    assert lint.main(arguments) == 2
-
-
-@pytest.mark.parametrize("arguments", [["--baseline"], ["--stack", "java", "--write-baseline", "tools"]])
-def test_should_refuse_the_baseline_options_when_there_is_no_stack_or_a_path_is_given(arguments):
-    with pytest.raises(SystemExit) as stopped:
-        lint.main(arguments)
-
-    assert stopped.value.code == 2
+def test_should_exit_2_when_the_path_is_missing(library):
+    assert lint.main(["no/such/path"]) == 2
 
 
 # exemptions
@@ -343,60 +332,6 @@ def test_should_not_judge_an_exemption_when_its_file_is_not_linted(library):
     assert lint.main([other]) == 0
 
 
-# baselines
-
-def write_baseline(library, code):
-    library(CSHARP_SKILL, fenced("csharp", code))
-    return lint.main(["--stack", "dotnet", "--write-baseline"])
-
-
-def recorded(tmp_path):
-    return json.loads((tmp_path / "tools" / "qa-sample-baseline-dotnet.json").read_text(encoding="utf-8"))
-
-
-def test_should_record_the_counts_when_there_is_no_baseline_yet(library, tmp_path):
-    status = write_baseline(library, "var a = 1;\nvar b = 2;")
-
-    assert (status, recorded(tmp_path)) == (0, {CSHARP_SKILL: {"C03": 2}})
-
-
-@pytest.mark.parametrize("code, expected", [
-    ("var a = 1;\nvar b = 2;", 0),
-    ("var a = 1;", 0),
-    ("var a = 1;\nvar b = 2;\nvar c = 3;", 1),
-    ("var a = 1;\nThread.Sleep(5);", 1),
-])
-def test_should_fail_only_when_a_count_is_above_the_baseline(library, code, expected):
-    write_baseline(library, "var a = 1;\nvar b = 2;")
-    library(CSHARP_SKILL, fenced("csharp", code))
-
-    assert lint.main(["--stack", "dotnet", "--baseline"]) == expected
-
-
-def test_should_lower_the_baseline_when_a_count_fell(library, tmp_path):
-    write_baseline(library, "var a = 1;\nvar b = 2;")
-
-    status = write_baseline(library, "var a = 1;")
-
-    assert (status, recorded(tmp_path)) == (0, {CSHARP_SKILL: {"C03": 1}})
-
-
-def test_should_refuse_to_write_when_a_count_rose(library, tmp_path):
-    write_baseline(library, "var a = 1;")
-
-    status = write_baseline(library, "var a = 1;\nvar b = 2;")
-
-    assert (status, recorded(tmp_path)) == (1, {CSHARP_SKILL: {"C03": 1}})
-
-
-def test_should_count_a_sample_that_does_not_parse_when_the_baseline_is_written(library, tmp_path, monkeypatch):
-    monkeypatch.setattr(lint, "parse_failures", lambda stack, files: [lint.Finding(CSHARP_SKILL, 4, "P01", "; expected")])
-
-    write_baseline(library, "int a = 1")
-
-    assert recorded(tmp_path) == {CSHARP_SKILL: {"P01": 1}}
-
-
 # the parser
 
 @pytest.mark.parametrize("language, text", [
@@ -419,12 +354,10 @@ def test_should_report_the_line_when_a_sample_does_not_parse(language):
     assert [(found.path, found.line, found.rule) for found in parse.parse([broken])] == [("demo.md", 11, "P01")]
 
 
-@pytest.mark.parametrize("known, expected", [(1, 0), (0, 1)])
-def test_should_fail_only_on_a_new_failure_when_the_baseline_knows_the_file(library, known, expected):
+def test_should_exit_1_when_a_sample_does_not_parse(library):
     path = library(JAVA_SKILL, fenced("java", "int b = ;"))
-    library("tools/qa-sample-baseline-java.json", json.dumps({JAVA_SKILL: {"P01": known}}))
 
-    assert parse.main([path]) == expected
+    assert parse.main([path]) == 1
 
 
 def test_should_exit_2_when_the_parser_program_is_not_installed(library, monkeypatch):

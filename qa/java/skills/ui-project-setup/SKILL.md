@@ -23,7 +23,7 @@ The Playwright rows are the **Versions** table of `ui-test-author/playwright/SKI
 | Browser driver (default) | `com.microsoft.playwright:playwright` | **1.63.0** | Java 1.64 is not on Maven yet; no 1.64-only API (`within()`: write `parent.locator(child)`) |
 | Container | `mcr.microsoft.com/playwright/java` | **v1.63.0-noble** | Browsers preinstalled; the tag always equals the package version |
 | Browser driver (alt) | `org.seleniumhq.selenium:selenium-java` | **4.51.0** | Only when mandated; it brings Selenium Manager, which finds the driver |
-| Test runner | `org.testng:testng` | **7.12.0** | UI state is asserted with Playwright's `assertThat(locator)`, values with TestNG's `Assert` |
+| Test runner | `org.testng:testng` | **7.12.0** | UI state is asserted with Playwright's `assertThat(locator)`, values with TestNG's `Assert`. Stay on it: 7.13.0 deprecates `Assert` |
 | Style check | Checkstyle | **14.5.0** | The config and the Gradle block are [`lint.md`](../api-project-setup/references/lint.md) of `api-project-setup` |
 | Reporting | `io.qameta.allure:allure-testng` | **3.0.0** | Gradle plugin `io.qameta.allure` **4.3.0**, `allureJavaVersion.set("3.0.0")` |
 | Report generator | `allure-commandline` | **2.46.1** | `allure.version` in the build; the CLI pin on a runner and in the image |

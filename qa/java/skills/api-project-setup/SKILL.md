@@ -21,7 +21,7 @@ This skill stands up a **runnable, empty API test project from zero**: the Gradl
 | HTTP client | `io.rest-assured:rest-assured` | **6.3.0** | Java 17+, Groovy 5. Verified on Maven Central 2026-11-17; 7.0.0 is a release candidate, not used |
 | JSON | `com.fasterxml.jackson.core:jackson-databind` | **2.22.4** | RestAssured 6.3.0 is built on Jackson 2.22 and does not pull it in (optional dependency): declare it |
 | Dates | `com.fasterxml.jackson.datatype:jackson-datatype-jsr310` | **2.22.4** | `JavaTimeModule` for `OffsetDateTime` |
-| Test runner | `org.testng:testng` | **7.12.0** | allure-testng 3 needs TestNG ≥ 7.10. It is the assertion library too: `Assert`, and `SoftAssert` with `assertAll()` |
+| Test runner | `org.testng:testng` | **7.12.0** | allure-testng 3 needs TestNG ≥ 7.10. It is the assertion library too: `Assert`, and `SoftAssert` with `assertAll()`. Stay on it: 7.13.0 deprecates `Assert` |
 | Style check | Checkstyle | **14.5.0** | The config and the Gradle block are [`references/lint.md`](references/lint.md); a fixed wait or an AssertJ import fails the build |
 | Reporting | `io.qameta.allure:allure-testng`, `allure-rest-assured` | **3.0.0** | Gradle plugin `io.qameta.allure` **4.3.0** with `allureJavaVersion.set("3.0.0")` |
 | Report generator | `allure-commandline` | **2.46.1** | `allure.version` in the build; the CLI pin on a runner and in the image |

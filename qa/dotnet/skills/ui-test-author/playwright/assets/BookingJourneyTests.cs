@@ -12,6 +12,7 @@ namespace Example.UiTests.Tests;
 [Category("booking")]
 public class BookingJourneyTests : BaseTest
 {
+    private readonly TeardownRegistry _cleanup = new();
     private SessionsClient _sessionsClient = null!;
     private SessionsPage _sessionsPage = null!;
     private string _sessionTitle = null!;
@@ -30,13 +31,14 @@ public class BookingJourneyTests : BaseTest
         _sessionsClient = new SessionsClient(Page.APIRequest);
         _sessionTitle = $"Sculpture masterclass {Guid.NewGuid():N}";
         _sessionLocation = await _sessionsClient.CreateAsync(new Session(_sessionTitle, Credits: 3, Seats: 6, SeatsTaken: 4));
+        _cleanup.Register(() => _sessionsClient.DeleteAsync(_sessionLocation));
 
         _sessionsPage = new SessionsPage(Page);
         await _sessionsPage.GoToAsync();
     }
 
     [TearDown]
-    public async Task DeleteSession() => await _sessionsClient.DeleteAsync(_sessionLocation);
+    public Task DeleteSession() => _cleanup.RunAsync();
 
     [Test]
     [Category("smoke")]

@@ -45,7 +45,7 @@ Scaffolds Appium page objects and NUnit mobile UI tests in C#, mirroring the Jav
 | `BaseAppiumPage.cs` | `TestId` and the other ladder finders, `IsTestIdVisible`, the abstract `VerifyPageLoaded` |
 | `LoginPage.cs`, `OrdersPage.cs`, `ScreenNamePage.cs` | Screens; `SignIn` returns the destination; the template is the shape to copy |
 | `OrderRow.cs` | A scoped component: a row key, re-resolved on every call |
-| `OrderSeeder.cs`, `SeededOrder.cs` | A role-named seeder: creates an order through the app's API (`API_URL`, `API_TOKEN`) and deletes it |
+| `OrderSeeder.cs`, `SeededOrder.cs` | A role-named seeder: creates an order through the app's API (`API_URL`, `API_TOKEN`) and later deletes what it created, so a failed creation leaves nothing to delete |
 | `OrdersTests.cs` | One linear test: the order seeded and the screen reached in `[SetUp]`, the order deleted in `[TearDown]` |
 | `GestureExtensions.cs` | `ScrollGesture`, `LongPress`, `Swipe`, `Tap` |
 

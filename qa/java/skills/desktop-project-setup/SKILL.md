@@ -19,7 +19,7 @@ Verified 2026-11-15; the Java pins are those of `mobile-project-setup` and `tool
 | Language | Java toolchain | **21** | 17 minimum on a down-level repo |
 | Appium client | `io.appium:java-client` | **11.0.0** | Needs Appium 3. `Mac2Driver` and `Mac2Options` in `io.appium.java_client.mac`; `WindowsDriver` and `WindowsOptions` in `io.appium.java_client.windows` |
 | Selenium | `org.seleniumhq.selenium:selenium-support` | **4.51.0** | Declared explicitly: java-client 11 no longer pulls it in |
-| Test runner | `org.testng:testng` | **7.12.0** | The assertion library too: `Assert`, and `SoftAssert` with `assertAll()` |
+| Test runner | `org.testng:testng` | **7.12.0** | The assertion library too: `Assert`, and `SoftAssert` with `assertAll()`. Stay on it: 7.13.0 deprecates `Assert` |
 | Style check | Checkstyle | **14.5.0** | The config and the Gradle block are [`lint.md`](../api-project-setup/references/lint.md) of `api-project-setup` |
 | Reporting | `io.qameta.allure:allure-testng` | **3.0.0** | Gradle plugin `io.qameta.allure` 4.3.0 |
 | Appium server | `appium` (npm) | **3.8.0** | Latest is 3.9.1; not moved here. Node 24 (22 maintenance) |

@@ -19,7 +19,7 @@ One pin set. Every Allure coordinate in this skill, and in every Java skill, use
 | `io.qameta.allure` Gradle plugin | **4.3.0** | The first release with Allure Java 3 support (2026-09-17). Its adapter default stays 2.x, so the build opts in with `allureJavaVersion.set("3.0.0")` |
 | Every `io.qameta.allure:allure-*` module (`allure-testng`, `allure-jupiter`, `allure-rest-assured`, `allure-cucumber7-jvm`, …) | **3.0.0** | Java 17+ for the test JVM; TestNG 7.10+. One major per test runtime — the plugin rejects 2.x and 3.x adapters on one classpath |
 | Report generator | **allure2 `allure-commandline` 2.46.1** (Allure Report 2) | `allure.version` in Gradle; `npm i -g allure-commandline@2.46.1` in CI, on a runner with a Java runtime. The same pin as `qa/cicd/ci-conventions` |
-| TestNG | 7.12.0 | |
+| TestNG | 7.12.0 | Stay on it: 7.13.0 deprecates `Assert` |
 
 Checked 2026-10-10: Allure's *Migrating to Allure Java 3* guide says Allure Java 3 results open in Allure Report
 2 and 3 and the file format is unchanged; allure2 2.46.0 renders the run-level errors 3.0 writes. So Java keeps

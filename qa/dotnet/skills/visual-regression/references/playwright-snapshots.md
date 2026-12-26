@@ -394,9 +394,9 @@ container job, so the credential fetch stays on the runner, where the cloud CLI 
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       - name: Fetch test credentials from Key Vault
         run: |
-          echo "BASE_URL=$(az keyvault secret show --vault-name kv-qa --name base-url --query value -o tsv)" >> "$GITHUB_ENV"
-          echo "E2E_USER=$(az keyvault secret show --vault-name kv-qa --name e2e-user --query value -o tsv)" >> "$GITHUB_ENV"
-          PASSWORD=$(az keyvault secret show --vault-name kv-qa --name e2e-password --query value -o tsv)
+          echo "BASE_URL=$(az keyvault secret show --vault-name "kv-qa-$TEST_ENVIRONMENT" --name base-url --query value -o tsv)" >> "$GITHUB_ENV"
+          echo "E2E_USER=$(az keyvault secret show --vault-name "kv-qa-$TEST_ENVIRONMENT" --name e2e-user --query value -o tsv)" >> "$GITHUB_ENV"
+          PASSWORD=$(az keyvault secret show --vault-name "kv-qa-$TEST_ENVIRONMENT" --name e2e-password --query value -o tsv)
           echo "::add-mask::$PASSWORD"
           echo "E2E_PASSWORD=$PASSWORD" >> "$GITHUB_ENV"
       - name: Visual tests in the pinned image
@@ -421,7 +421,8 @@ container job, so the credential fetch stays on the runner, where the cloud CLI 
           retention-days: 30
 ```
 
-- **GitHub Actions** — as above; the job sits in the workflow `qa-dotnet:ci-pipelines` gates to the schedule.
+- **GitHub Actions** — as above; the job sits in the workflow `qa-dotnet:ci-pipelines` gates to the schedule, whose
+  `env` sets `TEST_ENVIRONMENT`, the name that picks the vault.
   A `container:` job would run `azure/login` inside the image, which has no Azure CLI.
 - **Azure Pipelines** — the same `docker run` in a `script` step on the Microsoft-hosted `ubuntu-latest` agent,
   after the `AzureCLI@2` fetch; a secret variable reaches the step only through its `env:` mapping

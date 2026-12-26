@@ -7,10 +7,10 @@
 - **Rules are short, said once, and shown** with a good and a bad example where they are misread.
 - **Every sample obeys the rules**, and a script fails when one does not.
 
-**Status:** every task but `G1` is built: the sample checker, the rule files, the shared text on what is automated, the `test-shapes`, the writers, reviewers and agents, the scaffolds of both stacks, and every
-sample of both stacks: the .NET and the Java baseline are empty (from 266 Java findings). The eval suite is written in `qa/evals/` and has not run.
-Next: `G1`; the user can start the evals now (`qa/evals/README.md`). Unverified: whether agents follow the new text (the metered eval run); the CI recipes on a real GitHub, GitLab or Azure run; the samples against real Stripe, Auth0, LaunchDarkly, SQS or a
-cluster, a real model, a phone, a desktop app, a device cloud, Percy, Applitools or BrowserStack; each task's `As built` lists the rest.
+**Status:** delivered (2026-12-26); all 25 tasks have landed. `qa-dotnet` and `qa-java` teach one standard for a finished test, automate business rules and access only, and have no sample that breaks the
+rules: `python3 tools/qa-sample-lint.py` reports nothing and runs without a baseline. Left for the user: the metered eval run (`qa/evals/README.md`, one case first), then updating both plugins and rerunning
+`/qa-dotnet:rules` and `/qa-java:rules` in each project. Unverified: whether agents follow the new text (that eval run); the CI recipes on a real GitHub, GitLab or Azure run; the samples against real Stripe, Auth0,
+LaunchDarkly, SQS or a cluster, a real model, a phone, a desktop app, a device cloud, Percy, Applitools or BrowserStack; each task's `As built` lists the rest.
 
 **Test design:** none. The plan serves no stories: it changes skill text, agents, manifest entries and repo tools. The
 checks are the sample checker (§6), the shape projects that run against a sample API (§4), and the sweep in `G1`.
@@ -585,6 +585,17 @@ suite projects, so the `var` ban does not reach the application's code.
 - *No shell in a run.* The prompts say that the developer builds. Cost: the agents' own build and test steps are not tested.
 - *No `Agent:` line in the `Q` prompt*, though a real one has it, because a prompt that names the agent does not show that the agent is found.
 
+**D33 — What the sweep changed beyond its list (2026-12-26, G1).**
+- *TestNG assertions stay and TestNG is pinned to 7.12.0*, the owner's answer to O-J2. `qa-java-suite.md` says why, so do the version tables of the scaffolds, and `tools/qa-version-check.py` fails on another TestNG
+  version under `qa/java`. Cost: no newer TestNG, fixes included, until this is decided again.
+- *The baseline options are gone from the code too*, not only from the docs: `--baseline`, `--write-baseline`, `known` in the parser, and their tests. With no baseline they were dead code. §6 describes them as they were.
+- *A seeder deletes what it created* (`deleteCreated`, `DeleteCreatedAsync`), in both mobile suites. A failed creation then leaves nothing to delete. Not the registry of `test-shapes`: its `Runnable` cannot throw the checked
+  exceptions of the Java seeder. Cost: the Java mobile sample still deletes after a failed test, where `qa-java-data.md` asks to keep the data.
+- *The .NET web UI samples had the same fault*, which the task did not name: a probe run showed a failed seed reported twice. `OrdersTests`, `BookingJourneyTests` and `lifecycle.md` register the record in a `TeardownRegistry`, as Java does.
+- *`dotnet-tests.md` of `be-dotnet` was reworded, not changed in meaning.* `master` had taken in the `be-dotnet` plan, and the two versions conflicted. The line on field validation moved and six others are shorter, so that the merge is
+  clean and the merged file stays under 2,500 characters.
+- *Command counts are corrected* in `README.md`, the catalog and `CLAUDE.md`: 83 files and 95 registrations, 17 commands in `qa-dotnet`. They were stale since `/qa-dotnet:e2e-backlog`, and the `:desktop` row was missing.
+
 ## Answered questions (2026-12-26)
 
 **O1 — What should be cleared up? All four:** samples that break the rules, no single picture of a test, rules that are
@@ -606,11 +617,13 @@ chosen: too much in one test.
 
 **O8 — Which Java assertions? TestNG `Assert` and `SoftAssert`.**
 
-## Open questions
+**O-J2 — TestNG 7.13.0 deprecates `Assert`: what now? Keep TestNG assertions and pin 7.12.0** (asked by `G1`; the question is below, D33 says what follows).
+
+## Open questions — none left
 
 **O-J2 — TestNG 7.13.0 deprecates `org.testng.Assert` (found by J2, 2026-12-26; for the owner, before `G1`).** It came out on 2026-12-22. The class is marked `@deprecated`: "TestNG no longer maintains its
 own assertion library. Use a dedicated assertion library such as AssertJ". `SoftAssert` carries no such mark. This is the opposite of O8 and D7. Until it is answered, D7 stands and the suites stay on 7.12.0, where
-nothing is deprecated. The choices: stay on TestNG assertions and pin 7.12.0; stay on them and accept the deprecation warning on newer versions; or go back to AssertJ and undo D7 in the rules, the checker and the samples.
+nothing is deprecated. **Answered 2026-12-26: stay, pinned to 7.12.0.** The choices were: stay on TestNG assertions and pin 7.12.0; stay on them and accept the deprecation warning on newer versions; or go back to AssertJ and undo D7 in the rules, the checker and the samples.
 
 ---
 
@@ -1444,6 +1457,47 @@ report what §2 excludes; D19.
 
 **Not in G1:** starting the evals; updating any project's installed rules.
 
+**As built (2026-12-26):** both baselines are deleted, the lint reports nothing over the whole scope, every row of §1 has its evidence, and the plan is filed; D33.
+- **Proof, the whole set, run twice:** `pytest tools/` `205 passed`; `qa-sample-lint.py` `0 findings`, on `qa/evals` too; `qa-sample-parse.py qa` `1105 samples, 0 failures`; `skill-lint.py` `0 findings`; `plugin-surface-check.py` and
+  `qa-version-check.py` `OK`; `token-audit.py` with its three known violations, none in `qa-*`.
+- **Proof, shapes:** .NET `Passed: 13`, with the leak `Failed: 2, Passed: 11`; Java 13 passed, with the leak 2 failed. In both stacks the two are the no-token walk and the customer walk, and they name `GET /admin/orders/export`.
+- **Proof, scaffolds:** each `*-project-setup` followed step by step for API and UI, and both mobile asset sets: .NET `0 Warning(s), 0 Error(s)` under the analyzer set, Java `BUILD SUCCESSFUL` for `compileTestJava checkstyleTest` in
+  `gradle:9.6.0-jdk21`. The API smoke passes in both. The full Playwright assets of both stacks build too. All six eval scaffolds run.
+- **Given to this task, fixed:** `zap-baseline.py` in `active-scan`; `Performance.enable` at attach in the .NET `cdp.md` (in a Chromium run `LayoutCount` was 200 when enabled before the page opened and 0 after); `kv-qa-$TEST_ENVIRONMENT` in the .NET visual
+  job; four Java list checks with the list in the message; the mobile teardown, run in both stacks against a stub: two orders created, two deleted, and nothing deleted when the creation fails. The two old `token-audit` violations of `qa-java` were gone.
+- **The text sweep.** Gone: `RecurringDeposit`, `Paysafe` (the last one was in `qa-feature-spec-writer.md`), `401 per endpoint` as advice. Only as banned: FluentAssertions, AssertJ, `@Data`, `per changed field`. What stays, with its reason:
+  - `Map<String, Object>`: a library's own contract (capabilities, Kafka and RabbitMQ settings, Percy's options, message arguments, `page.evaluate`) or a counter-example (`verification-queries/SKILL.md:253`).
+  - `src/main/java`: the service's own code (`separate-repo.md`, `api-contract-testing`), the deployed probe, the shared `test-core` library, rule globs, and the sentences that let an existing repository keep it.
+  - `WebDriverManager.Net` in the .NET Selenium skill, for a pinned driver version only.
+- **Evidence for §1**, by row:
+
+| Row | Evidence |
+|---|---|
+| 1 | `automation.md`, `qa-java.md`, "What is automated"; both `writer/SKILL.md`; no "case list per endpoint" left in an agent |
+| 2 | `test-first/SKILL.md:39`; `plan-format.md` §4; `dotnet-tests.md`, `go-tests.md`, `java-tests.md` |
+| 3, 4 | the sweep above; `C04`; Checkstyle's `NoAssertJ` |
+| 5, 6 | the sweep above; `C05`; `qa-java-api.md` |
+| 7 | `C12`; `qa-mobile-java.md:36` writes to `src/test/java` |
+| 8–12 | `C01`, `C02`, `C03`, `C05`, `C09`, `C10`: 0 findings |
+| 13 | `tools/qa-sample-lint.py`, in the checklist of `CONTRIBUTING.md` |
+| 14 | `test-shapes` in both plugins, in the manifest and `docs/skills-catalog.md:83`, loaded by six agents per stack |
+| 15, 16 | "How a test reads" in both core rule files; `C06`, `C07`, `C13` |
+| 17 | the two leak runs above |
+| 18 | the top of `db-verification.md` and of all six `db-testing` skills; `qa-java-data.md` |
+| 19 | no scoped rule file over 2,500 characters, no core file over 6,000 |
+| 20 | `BaseApiClient(headerName, headerValue)` in both `test-shapes` |
+| 21, 22, 23 | "v1 beside v2" in `api-client-writer`; the Playwright and Selenium skills; `gherkin-step-code` and the BDD rule files, in both stacks |
+| 24 | "A private package feed" in both `ci-pipelines`; the environment and tier lists in their GitHub and Azure pages |
+| 25 | `analyzers.md`: StyleCop 1.3.180 and `IDE0008`; the scaffolds build under both |
+| 26 | `README.md` in the four Java `*-project-setup/assets`; `Env.acceptsUntrustedCertificates()` |
+| 27 | `ui-test-author/playwright/references/journey-tests.md` and `BookingJourneyTest.java` |
+| 28 | no trading or card-token text in the .NET API skills |
+| 29 | `qa/evals/`, six cases; not run |
+
+- **Not merged here:** the queue commits and merges. `git merge-tree` against `master` (3bdc793e) is clean, and on the merged tree the tools of the gate were green: `260 passed`, `0 findings`, `OK`.
+- **Found, not fixed:** in the Java `ci-pipelines` a pull request runs every tier, where `ci-conventions` and the .NET pages run `smoke` (T2 saw it, and no task took it up). The frozen TypeScript pages still name `passive-scan.py`. The number `D19` is used twice.
+- **Unverified:** the mobile suites on a device; the UI scaffolds' `LoginTest` and the web UI samples against a real application; an Allure weave on .NET, because `AspectInjector` is off on this machine.
+
 ---
 
 ## Close-out — every task
@@ -1514,64 +1568,4 @@ Run them in dependency order, one session each. No prompt pushes, starts the met
 | user, after E1 | — | the user | E1 | G1 | the metered eval run (D9), by `qa/evals/README.md`: one case first, then all |
 | user, after G1 | — | the user | G1 | none | update both plugins, restart, rerun `/qa-dotnet:rules` and `/qa-java:rules` in each project |
 
-Landed: L1, R2, R1, W1, S1, W2, S2, T1, N1, W3, N2, T2, N3, J1, N4, J2, J3, N5, N6, N7, J4, J5, J6, E1. Live below: G1.
-
----
-
-### G1 — The whole sweep, and filing the plan (general-purpose, docs)
-
-````
-Depends on: E1
-Agent: general-purpose · Stack: docs
-
-You are improving the qa-dotnet and qa-java plugins of this repo, from docs/plans/022-how-tests-are-written.md ("this plan").
-
-Deliverable: Both baselines are deleted, `python3 tools/qa-sample-lint.py` reports nothing over the whole scope, every row of §1 is closed with its evidence, and the plan is filed.
-
-Read, in this order:
-1. this plan, whole
-2. each file named in §1, at the lines its task changed
-3. this plan's "Close-out — every task"
-
-Build:
-- Delete both baselines and the baseline options' use in the docs; from now on the checker runs without one. Add it to the pre-merge list in `CONTRIBUTING.md`.
-- Sweep `qa/dotnet`, `qa/java`, `qa/_shared`, `qa/manual`, `qa/reporting` and `qa/cicd` for: `FluentAssertions`, `assertj`, `@Data`, `Map<String, Object>`, `src/main/java`, `WebDriverManager`, `401 per endpoint`, `per changed field`, `RecurringDeposit`, `Paysafe`. Each is gone, or named as banned, or explained in `As built`.
-- Check every row of §1 against its file. A row without evidence is fixed here.
-- Check the catalog, `README.md` and `marketplace.json` for the two `test-shapes` skills and the counts.
-
-Traps:
-- The open question O-J2 (TestNG 7.13.0 deprecates `Assert`) needs the owner's answer. Put it to them if it is still open, and record the answer; do not choose for them.
-- The Java scaffolds' builds: follow the two `*-project-setup/SKILL.md` step by step in the Gradle image, then `gradle --no-daemon compileTestJava checkstyleTest`; the API one also runs
-  `test` with `API_URL` set, after `HealthTest`'s `"UP"` becomes the sample API's `"up"`. `BaseTest`, `AuthSetup` and `LoginTest` need the four edits of `ui-project-setup`.
-- `skill-lint.py` gives false R13 findings for an asset `README.md` passed by path: run it on folders.
-- `qa/_shared/security-testing/active-scan/SKILL.md:61,64` calls ZAP's script `passive-scan.py`: it is `zap-baseline.py` (found by `N5`). No other task owns that file.
-- `qa/dotnet/skills/network-mocking/references/cdp.md:121` sends `Performance.enable` inside `MetricsAsync`, after the page has rendered, so `LayoutCount < 60` cannot fail (found by `J4`): send it when the session is attached, and say why, as the Java page does.
-- The mobile `OrdersTest` deletes an order that may not have been created: `ui-test-author/appium/assets/OrdersTest.java:46`, and `OrdersTests.cs` in the .NET twin (found by `J5`). The failed setup is then reported twice.
-- `qa/dotnet/skills/visual-regression/references/playwright-snapshots.md:397-399` reads the vault `kv-qa`; since `T1` there is one per environment: `"kv-qa-$TEST_ENVIRONMENT"`, as the Java twin has it (found by `J6`). The frozen
-  TypeScript recipes keep `kv-qa`.
-- The scaffolds of both stacks use Playwright 1.63, whose Chromium 153 does not report WebMCP's `consequentialHint`: a missing Java or .NET test for it is no gap (D28).
-- `src/main/java` stays in `test-quality-check/references/separate-repo.md` (the service's own code) and in `production-uptime-checks` (the probe is a deployed app).
-- Four Java list checks print sizes only (D29); add the list to the message: `file-storage-testing/references/azure-blob.md:515`, `s3.md:551,657`, `messaging-testing/references/kafka.md:430`.
-- Fix by the loop in the plan format: the whole set once, each failure with its narrowest command, then the whole set once more.
-- `backend/java` keeps AssertJ (D7) and `qa/typescript` is frozen: neither is a finding.
-- The .NET shapes build from a copy in the scratchpad, with the files of `analyzers.md` in the folder above, `-p:AspectInjector_Enabled=false`,
-  `API_BASE_URL` and `TEST_ENVIRONMENT=local` set, and `--filter "TestCategory!=database"`. With the leak on, exactly two tests fail.
-- The Java shapes run from a copy too, in `gradle:9.6.0-jdk21`: `gradle --no-daemon test cucumberTest --continue`, with `API_URL=http://host.docker.internal:<port>` and
-  `TEST_ENVIRONMENT=local`, the API started with `--urls http://0.0.0.0:<port>`. 13 pass; with the leak on, exactly two fail. The Playwright assets are flat:
-  put each `.java` at its package path under `src/test/java`, then `compileTestJava`.
-- Four `token-audit` violations predate this plan, one of them in `qa-java`. Fix that one if it lies in a file this plan rewrote; leave the others. On 2026-12-26 there were two in `qa-java`
-  (`failure-injection-testing` and `distributed-app-testing`), both open in a Java task then: fix what is left.
-- `qa/evals/scaffold/` copies `tools/fixtures/qa-sample-api`, the shapes, and the fences of `analyzers.md`, `lint.md`, `trace-context.md` and `trace-links.md`, each found by a text it holds. After a change to one of them, run each
-  `qa/evals/*/scaffold.sh` in an empty folder: it stops with `no fence with …` when a text is gone. `qa/evals` is outside the lint's default scope: `python3 tools/qa-sample-lint.py qa/evals`.
-- `unset BROWSER` before a Playwright .NET run: some agent shells set it to `true`, and every test fails.
-
-Not in this task: starting the evals; updating any project's installed rules.
-
-Gate, the whole set, in this order: `python3 -m pytest tools/ -q`; `python3 tools/qa-sample-lint.py`; `python3 tools/qa-sample-parse.py qa`; both shape projects against the sample API, with and without the leak; both scaffolds' builds; `python3 tools/skill-lint.py`; `python3 tools/plugin-surface-check.py`; `python3 tools/qa-version-check.py`; `python3 tools/token-audit.py --violations-only`; the text sweeps.
-Commands in capitals are defined in this plan's §6. Work that no check covers is reported as unverified. Look up any API,
-version or limit on its official page before you write it.
-
-Commit message: qa: the test samples and rules pass the whole sweep
-
-Close out per the plan's "Close-out — every task" before you stop.
-````
+Landed: L1, R2, R1, W1, S1, W2, S2, T1, N1, W3, N2, T2, N3, J1, N4, J2, J3, N5, N6, N7, J4, J5, J6, E1, G1. All tasks have landed; no prompt blocks remain.

@@ -51,7 +51,7 @@ Paths resolve against `${CLAUDE_PLUGIN_ROOT}/` in an installed plugin (the plugi
 
 | Seam | Means | Example |
 |---|---|---|
-| `public` | What a real user, partner or provider can reach in the deployed environment: the gateway API, the web UI, the mobile app, inbound webhooks signed the way the provider signs them | `POST /payments/webhooks/paysafe` with the sandbox signing key |
+| `public` | What a real user, partner or provider can reach in the deployed environment: the gateway API, the web UI, the mobile app, inbound webhooks signed the way the provider signs them | `POST /payments/webhooks/stripe` with the sandbox signing key |
 | `hook:<name>` | A test-only hook that **already exists in the code** and is meant to be enabled in a test environment | DevTestHarness command, payment TestMode, an admin "run job now" endpoint |
 | `needs-hook:<name>` | The case needs a seam that does not exist yet: a settable clock, a job trigger, fault injection, a bus read | "Advance the retry job's clock by 15 min" |
 
