@@ -9,9 +9,9 @@
 - **The agent decides on facts** (volume, read/write ratio, latency, staleness), can read official documentation, says
   what it assumed and what it did not verify, and has an eval suite that shows whether the plugin helps.
 
-**Status:** `S1`, `S2`, `S3` and `P1` are built: the sample guard, every sample the plugin had, auth and telemetry
-included, from code that compiles, and the index procedure with the missing query shapes. Next: `P2`. Built but
-unverified: the text's claims about .NET 8, 9 and 11, because the samples are compiled on .NET 10 only; and that signals and log lines arrive in Tempo, Prometheus and Loki,
+**Status:** `S1`, `S2`, `S3`, `P1` and `P2` are built: the sample guard, every sample the plugin had, auth and telemetry
+included, from code that compiles, the index procedure with the missing query shapes, and the `caching` skill with its
+rule file. Next: `P3`. Built but unverified: the text's claims about .NET 8, 9 and 11, because the samples are compiled on .NET 10 only; and that signals and log lines arrive in Tempo, Prometheus and Loki,
 because no test runs a Collector. Every finding in §1 marked "run" was reproduced on 2026-12-26 with SDK
 10.0.405, EF Core 10.0.16, Npgsql EF 10.0.4 and PostgreSQL 18; the others are readings of the files.
 
@@ -517,6 +517,20 @@ Server provider. Cost: a sample in `src` cannot call `UseSqlServer`.
 **D21 (2026-12-26, P1) — `SqlBulkCopy` stands in `sql-server.md`, not in `query-shapes.md`.** It follows D11: a task
 needs one engine. `query-shapes.md` links to it. Cost: none beyond the second file D11 already accepts.
 
+**D22 (2026-12-26, P2) — The caching samples have their own small context, not `PaymentDashboard`.** The prompt offered
+that read, but it knows no tenant, so a key with a tenant over it would teach a check the source does not make.
+`Samples.Caching` has a price list per tenant, whose source takes the tenant as an argument. Cost: a fourth context in
+the sample project.
+
+**D23 (2026-12-26, P2) — Invalidate by key; a tag is the exception.** §4.5 allowed both. In `HybridCache` 10.11.1 a
+replica reads a tag's removal time from Redis once and keeps it, so after a tag removal elsewhere it accepts the old
+Redis entry until `Expiration`; a removal by key deletes that entry. Microsoft's page says only that the memory of other
+servers is not affected. 11.1.0 has the same code there. Cost: a group of entries needs its keys listed.
+
+**D24 (2026-12-26, P2) — The promised age is `Expiration`, not `LocalCacheExpiration`.** A fill that read before the
+commit can store the old value after the removal, and a removal can fail with Redis down. The skill therefore states
+two ages: the usual one and the bound. Cost: a stricter promise makes the Redis entry short-lived too.
+
 ---
 
 ## Answered questions (2026-12-26)
@@ -646,6 +660,15 @@ Every task works in this repo, in `docs`, and runs alone: all of them add to the
 - Register the skill in be-dotnet's `skills` in `.claude-plugin/marketplace.json`.
 
 **Not in P2:** Redis operations and data types (`data/redis`); the agent's `Load` cells (R1).
+
+**As built (2026-12-26):**
+- **The skill:** `backend/dotnet/skills/caching/SKILL.md` (14,316 bytes with its frontmatter), registered in `.claude-plugin/marketplace.json`; the diff there is one line. CHECK prints `OK`, BUILD has 0 warnings, LINT is at its baseline.
+- **The rules:** `rules/dotnet-caching.md` (2,100 characters). The rules skill copies every `*.md` beside it, so it is installed without a list; step 5 has its discovery command. `code-review/SKILL.md` names the rule files one by one and gained it too.
+- **The samples:** `src/Samples/Caching/` (D22): `CachedPriceList`, `AddPriceHandler`, `PricingRegistration.AddCaching`, `PublicPrices` (output caching), `ConditionalResults` (`ETag`), `CacheMetrics`. New packages: `Microsoft.Extensions.Caching.Hybrid` 10.11.1, `Microsoft.Extensions.Caching.StackExchangeRedis` 10.0.16, and `Microsoft.AspNetCore.TestHost` 10.0.16 in the tests.
+- **Tests:** 28 unit tests and 1 database test pass in `tests/Samples.Tests/Caching/`. `CachedPriceListTests.Should_LoadOnce_When_ManyCallersArriveTogether` (50 callers, 1 load) and `Should_KeepTenantsApart_When_BothReadTheSameList` prove the deliverable. `ReplicaTests` runs two caches over one shared store: two loads when both miss, and what each replica sees after a removal by key and by tag (D23).
+- **Broken on purpose in a scratch copy**, 12 changes each made a test fail, among them: the key without the tenant, the removal before the save, no local lifetime, no `catch`, no vary-by, no output tag, a source that ignores the tenant.
+- **Checked once against Redis 7 in a container and not kept as a test:** the second replica reused the first one's entry and saw the change only after its own copy; the key is `pricing:v1:tenant:…:price-list`. With an address that does not answer, each miss waited 6 s with StackExchange.Redis' defaults (15 s the first); with the sample's settings 3 s once, then nothing. With a paused Redis a miss took up to 1 s.
+- **Unverified:** no test fails when `AbortOnConnectFail = false` is removed, only the measurement above shows its effect. Output caching on Redis, the order of `UseOutputCache` after authorization, the CDN line and the event counters were read in the documentation or source, not run.
 
 ### P3 — The `performance` skill, and the analyzer rules for it
 
@@ -819,47 +842,7 @@ start.
 | user, after E1 | — | the user | E1 | G1 | the metered eval run (D7): one case first, then all |
 | user, after G1 | — | the user | G1 | none | update the plugin, restart, rerun `/be-dotnet:rules` in each project |
 
-Landed: S1, S2, S3, P1. Live below: P2, P3, A1, A2, A3, R1, R2, E1, G1.
-
-### P2 — The `caching` skill and its rules (general-purpose, docs)
-
-````
-Depends on: P1
-Agent: general-purpose · Stack: docs
-
-You are improving the be-dotnet plugin of this repo, from docs/plans/021-be-dotnet-overhaul.md ("this plan").
-
-Deliverable: `backend/dotnet/skills/caching/SKILL.md` is registered in be-dotnet, `rules/dotnet-caching.md` is installed by the rules skill, and tests prove one fill for concurrent callers and no sharing between tenants.
-
-Read, in this order:
-1. this plan's §4.5, D3, D9
-2. `data/_shared/caching-patterns/SKILL.md`
-3. `backend/go/skills/performance/SKILL.md`, for the house form of a hidden skill
-4. `backend/dotnet/skills/rules/SKILL.md` step 5 and `rules/dotnet-jobs.md`, for the form of a path-scoped rule file
-5. `engineering/writing-for-agents/references/skill-mechanics.md`, sections on hidden skills and rule files
-6. Microsoft's current `HybridCache` page: limits, tags, behaviour across replicas
-
-Build:
-- Write the skill per §4.5 (gaps 18–21) and `rules/dotnet-caching.md`.
-- Give `rules/SKILL.md` step 5 its discovery command.
-- Register the skill in be-dotnet's `skills` in `.claude-plugin/marketplace.json`.
-
-Traps:
-- Stampede protection is per process, not across replicas. Do not promise more.
-- Edit `marketplace.json` with a load-and-dump script in your scratch folder and check the diff is only your lines.
-- "A slow query gets its index first" is taught in `database-code/SKILL.md`, "Every new query names its index": point there. `Samples.Queries.PaymentDashboard` is a read worth caching.
-- A hidden skill sets `disable-model-invocation: true` and has no When to use, Handoffs or Related heading.
-
-Not in this task: Redis operations and data types (`data/redis`); the agent's `Load` cells (R1).
-
-Gate (own tests only, never the unfiltered suite): CHECK on the skill; BUILD; UNIT for `Caching`; LINT.
-CHECK, BUILD, UNIT, DB and LINT are the commands defined in this plan's §3.
-Work that no check covers is reported as unverified. Look up any API, version or limit on its official page before you write it.
-
-Commit message: be-dotnet: caching skill and rules
-
-Close out per the plan's "Close-out — every task" before you stop.
-````
+Landed: S1, S2, S3, P1, P2. Live below: P3, A1, A2, A3, R1, R2, E1, G1.
 
 ### P3 — The `performance` skill, and the analyzer rules for it (general-purpose, docs)
 
@@ -887,6 +870,7 @@ Traps:
 - A number needs its conditions: hardware, row count, warm or cold. Without them leave it out.
 - A new analyzer row will fail samples of S1 to P2. Fix the sample and the text together.
 - Pool size advice is a sum over replicas, not a constant.
+- `caching/SKILL.md` has "Cache at all?" and the Redis timeouts with their measurement: point there for both. `Samples.Caching` came with P2, so the new analyzer rows hit it too.
 
 - `database-code/references/query-shapes.md` already has the plan figures, the `COPY` timing and why retries stop streaming: point there. The worked example here measures something else.
 
@@ -928,7 +912,8 @@ Traps:
 - An allow-list on the host name alone is beaten by a name that resolves to a private address, and by a redirect.
 - The page query is `Samples.Persistence.OrderPages`, with its limit and cursor: the list endpoint calls it.
 - `dotnet-api.md` has about 50 characters left: cut before you add, or use the skill.
-- Building the container in a test is a unit test here; sending a request through it is not (D5).
+- Building the container in a test is a unit test here; sending a request through it is not (D5). `Microsoft.AspNetCore.TestHost` is in the test project for `Samples.Caching.PublicPrices` only: the text still sends such tests to `qa-api-dotnet`.
+- `caching/SKILL.md` has the `304` answer, output caching and its place after authorization: point there. It also says that readiness does not check a Redis used only as a cache, so the health-check sample must agree.
 - `Samples.Auth.Auth0.StockApi` is a small host with validated options, the fallback policy and `/health/live`: the skeleton extends its shape. `AddTelemetry`, `AddStructuredLogging` and `UseRequestLogging` are in `Samples.Telemetry`; call them, do not write them again.
 - `UseExceptionHandler` hides a handled exception from the tracing instrumentation, so the `IExceptionHandler` logs it.
 - The fallback policy covers OpenAPI documents and requests that match no endpoint: say which are public.
@@ -1014,6 +999,7 @@ Traps:
 - `database-code/SKILL.md` has about 590 characters left, and it needs the pointer to your reference file.
 - `tests/Samples.Tests/Queries/PlanCapture.cs` reads the plan of a query, for "the tenant leads each index".
 - A test that computes the expected amount with the same formula proves nothing.
+- `Samples.Caching.PriceListSource` takes the tenant as an argument and filters by hand, because a cache fill serves several requests. A tenant read from the request inside a fill is a leak: say so where the filter is taught, and point to `caching`.
 
 Not in this task: tax or fee rules; exchange-rate sources; a sharded or one-database-per-tenant design (`data-architect`).
 
@@ -1055,7 +1041,7 @@ Traps:
 - Orientation in the agent file names "MediatR handlers and decorators", and its description and title still say 8/9 supported: correct both (D1, D2).
 - A plugin subagent can start another only when `Agent` is in its tools and the depth allows it. Read the page before you write the step, and keep the fallback in §4.10.
 - An agent restates no rule file and no plan protocol (house rule R17).
-- Six guides of one table each. A long guide is not read.
+- Six guides of one table each. A long guide is not read. For "cache or index", `caching/SKILL.md` has the three conditions and the table of layers: the guide decides and points there.
 - Rule files have hard character limits; `dotnet.md` has 161 left after S2. A reason replaces words, it does not only add.
 
 Not in this task: other agents and the template (§6); the audit checklist (R2).
@@ -1094,6 +1080,7 @@ Build:
 Traps:
 - `standards-audit/SKILL.md` and `commands/audit.md` already cite A3 for .NET 8 and 9; row A3 itself, A4's example, B3 and the checklist's version line still have the old facts.
 - `pattern-guide` has worked cards for Strategy, Repository and Handler and one line for ten others; Saga and Outbox are not in it.
+- The rules of `dotnet-caching.md` are a new file since S1, so its rules need rows; "invalidate by key where several replicas run" and "the service answers with Redis down" are not in §4.11's list.
 - Section I and L rows that S3 overtook: I2 does not say that an empty client list must stop the service; L7 asks for a `static readonly` `Meter` while L17 asks for `IMeterFactory`; L9 names the obsolete `RecordException`; L10's evidence searches for `WithSpan`, of a deprecated package.
 - Checklist ids are permanent: append, never renumber or reuse.
 - The section index at the end of the checklist states row counts.
