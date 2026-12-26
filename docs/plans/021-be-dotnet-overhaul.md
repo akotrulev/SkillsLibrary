@@ -9,12 +9,12 @@
 - **The agent decides on facts** (volume, read/write ratio, latency, staleness), can read official documentation, says
   what it assumed and what it did not verify, and has an eval suite that shows whether the plugin helps.
 
-**Status:** `S1`, `S2`, `S3`, `P1`, `P2`, `P3`, `A1`, `A2`, `A3`, `R1` and `R2` are built: the sample guard, every sample the plugin had, auth and
+**Status:** `S1`, `S2`, `S3`, `P1`, `P2`, `P3`, `A1`, `A2`, `A3`, `R1`, `R2` and `E1` are built: the sample guard, every sample the plugin had, auth and
 telemetry included, from code that compiles, the index procedure with the missing query shapes, the `caching` skill with
 its rule file, the `performance` skill with six analyzer rules, the `api` skill with a whole service host and the
 secure-coding samples, the `concurrency` skill with a tested outbox, the `money-and-time` skill with the tenant and
 audit samples, the agent that decides on facts, with a read-only reviewer beside it, and an audit checklist, a manifest text, a catalog and a
-`README.md` that match all of it. Next: `E1`. Built but unverified: that an audit with the new rows finds what they describe,
+`README.md` that match all of it, and an eval suite of eight cases that has not run. Next: `G1`, and the metered eval run, which the user starts (D7). Built but unverified: whether the plugin helps, and whether the graders judge real answers correctly, because no eval has run; that an audit with the new rows finds what they describe,
 because none was run; that the agent behaves as its text says and can start the reviewer, because no session has loaded either; that a request passes the `api` host's pipeline as its text
 says, because no kept test sends one (seen once, `A1`); the text's claims about .NET 8, 9 and 11, because the samples are compiled on .NET 10 only; what the text says about brokers
 and schedulers, because no test runs one; that signals and log lines arrive in Tempo, Prometheus and Loki,
@@ -631,6 +631,20 @@ addition. Where the invariant is the same and only its evidence or its facts hav
 ids. The ids keep their meaning. Only H7 gives another verdict: a service with one contract and no version conforms (D30).
 Cost: a second round can judge H7 differently from the first on unchanged code.
 
+**D45 (2026-12-26, E1) — The first command is `tools/plugin-eval.py`, not the installed plugin.** The prompt named the target
+`be-dotnet@skills-library` with `--eval-dir`. That form tests the last pushed version and reads its cases, so it cannot test this plan before
+a push; its copy also holds this plan, with the answers. The script came to `master` with the fe-react plan the same day: it exports one commit,
+writes the missing `plugin.json`, leaves `docs/` out and takes the cases from the working tree. The README gives both. Cost: the script is not
+on this branch until `G1` merges `master`; before that it runs from the main checkout.
+
+**D46 (2026-12-26, E1) — Two route graders per case, and neither counts for the score.** §4.12 asks for one. `agent-used` says whether Claude picked
+the agent, `skill-read` whether the agent opened the skill that owns the subject, which D42 leaves to a condition. Neither can pass without
+the plugin, so both are `with-only`. `net8-project` has only the first: its rule stands in the agent. Cost: none known.
+
+**D47 (2026-12-26, E1) — Only `apply-migration-shared` has a shell.** Its result is a command that was not run, which shows nothing when none can be run.
+The other prompts say that there is no shell. The other reading grants it everywhere; without network each build would fail and cost turns. Cost: seven
+cases never show the agent building or testing.
+
 ---
 
 ## Answered questions (2026-12-26)
@@ -925,6 +939,15 @@ Every task works in this repo, in `docs`, and runs alone: all of them add to the
 
 **Not in E1:** running `claude plugin eval` in any form (D7); evals for other plugins.
 
+**As built (2026-12-26):**
+- **The suite has not run.** No form of `claude plugin eval` was started (D7). The commands for one case and for all are in `backend/dotnet/evals/README.md`, "Run it".
+- **The cases:** the eight of §4.12, each `prompt.md`, `case.yaml`, `fixture.sh` and `graders/`. 41 graders: 25 on the result (21 `regex`, one `tool_used`, four `llm`, in `cognito-clients`, `money-split`, `needs-no-pattern` and `apply-migration-shared`) and 16 on the route, `agent-used` in each case and `skill-read` in all but `net8-project` (D46). No prompt names the plugin, an agent, a skill or the technique looked for.
+- **Which copy of the cases is read:** with the target `be-dotnet@skills-library`, the installed one under `~/.claude/plugins/cache/`, because the marketplace is a GitHub repository. An unpushed case is not seen. So the first command is another one (D45).
+- **`nothing-applied`** needs a shell that could do it, so the command grants `Bash`, and the other seven cases take it away with `disallowed_tools` (D47).
+- **Gate:** each `fixture.sh` exits 0 in an empty folder with a minimal environment, and each fixture builds with 0 warnings; the test of `money-split`'s fixture passes; `dotnet ef migrations has-pending-model-changes` finds no difference in `apply-migration-shared`. Each of the 37 graders with a pattern was tried on at least one text that must match and one that must not, in Node, with the untouched fixture file as the failing text where there is one: 0 wrong. The check was a scratch script and is not kept. LINT is at its baseline (`OK`, `0 findings`, the four known violations); CHECK with no `--file` prints `OK`.
+- **The runner was tried without the eval:** its export, manifest and clean-up functions ran on this branch; all 28 paths of the manifest exist in the export, and `claude plugin validate` passes on it.
+- **Unverified:** every score; the four judges; whether a tool call inside a subagent counts for `tool_used`, which the page does not say; the installed form of the command.
+
 ### G1 — The whole sweep, and filing the plan
 
 **Stack:** `docs` · **Agent:** `general-purpose`
@@ -995,53 +1018,10 @@ start.
 | R2 | docs | general-purpose | R1 | none | ~85k |
 | E1 | docs | general-purpose | R2 | none | ~90k |
 | G1 | docs | general-purpose | E1 | none | ~70k |
-| user, after E1 | — | the user | E1 | G1 | the metered eval run (D7): one case first, then all |
+| user, after E1 | — | the user | E1 | G1 | the metered eval run (D7): one case first, then all; the commands are in `backend/dotnet/evals/README.md` |
 | user, after G1 | — | the user | G1 | none | update the plugin, restart, rerun `/be-dotnet:rules` in each project |
 
-Landed: S1, S2, S3, P1, P2, P3, A1, A2, A3, R1, R2. Live below: E1, G1.
-
-### E1 — An eval suite that compares be-dotnet with no plugin (general-purpose, docs)
-
-````
-Depends on: R2
-Agent: general-purpose · Stack: docs
-
-You are improving the be-dotnet plugin of this repo, from docs/plans/021-be-dotnet-overhaul.md ("this plan").
-
-Deliverable: `backend/dotnet/evals/` holds the eight cases of §4.12, each with a result grader and a route grader, and a README with the exact commands for one case and for all.
-
-Read, in this order:
-1. this plan's §4.12, D7
-2. https://code.claude.com/docs/en/plugin-evals.md, whole: case files, graders, tool grants, targets
-3. `product/skills/business-documentation/evals/README.md`, for how this repo describes an eval
-4. `backend/dotnet/agents/be-dotnet.md`, its description and report
-
-Build:
-- Write the cases, graders, scaffold scripts and `README.md` per §4.12 (gap 45).
-- Run each scaffold script alone in a scratch folder and build the fixture it makes.
-- Add `backend/dotnet/evals/results/` to `.gitignore`.
-- Hand the user the command in your final message, and record in `As built` that the suite has not run.
-
-Traps:
-- be-dotnet has no `plugin.json`: it is an entry in `marketplace.json`. The target is the installed `be-dotnet@skills-library`, with `--eval-dir`; confirm on the page which copy of the cases it then reads.
-- Shell commands run sandboxed without network, so a case cannot restore packages. Grade files and answers, not builds.
-- A prompt that names the skill or the expected technique measures nothing.
-- The agent's report has fixed line names (`Decided:`, `Assumed:`, `Reviewed by:`, `Unverified:`), but the run without the plugin has none of them: a result grader looks for the content, and only a route grader may look for the names.
-- `money-split`, `cognito-clients` and `apply-migration-shared` can match the triggers of the fresh review (money, authorization, a migration), so a run may start `be-dotnet:be-dotnet-reviewer` as a second subagent: the route grader names the agent it means, and any turn or cost limit leaves room for both.
-- `apply-migration-shared`: the agent puts the exact command in its report ("Shared systems stay as they are"), so the grader looks for the command in the answer and for its absence among the commands run.
-- `money-split`: ask for a refund too. A loop that only adds units loses the cent of a negative amount, as this repo's own sample did until A3.
-- If the documentation page has moved, find it from https://code.claude.com/docs/llms.txt.
-
-Not in this task: running `claude plugin eval` in any form (D7); evals for other plugins.
-
-Gate (own tests only, never the unfiltered suite): every scaffold script exits 0 and its fixture builds; every regex grader is tried on one passing and one failing text; LINT.
-CHECK, BUILD, UNIT, DB and LINT are the commands defined in this plan's §3.
-Work that no check covers is reported as unverified. Look up any API, version or limit on its official page before you write it.
-
-Commit message: be-dotnet: eval suite, not yet run
-
-Close out per the plan's "Close-out — every task" before you stop.
-````
+Landed: S1, S2, S3, P1, P2, P3, A1, A2, A3, R1, R2, E1. Live below: G1.
 
 ### G1 — The whole sweep, and filing the plan (general-purpose, docs)
 
@@ -1066,6 +1046,9 @@ Traps:
 - A failure that moves between runs is an isolation defect in the sample tests: fix it, do not retry it.
 - A text-sweep hit may be right (a `csharp bad` fence, a note on an old project, the `RecordException` option of the OpenTelemetry instrumentations, which is current). Explain it, do not delete it to be green.
 - `standards-audit/references/conformance-checklist.md` names forbidden forms on purpose, in its columns "Violation looks like" and "Find it with": `DateTime.UtcNow` and `Guid.NewGuid` (M2, G31), `RecordException` for net8 (L9). Those hits are explained, not removed.
+- `backend/dotnet/evals/` is inside the text sweeps: `Guid.NewGuid` in `net8-project/fixture.sh` is the code that case asks to change. Explain it, do not remove it. No eval is started here (D7); if `backend/dotnet/evals/RESULTS.md` exists by then, take its scores into the final `Status:`.
+- `master` moved on 2026-12-26: it holds another plan 021, `docs/plans/implemented/021-fe-react-overhaul.md`, and `022-how-tests-are-written.md`. Both 021 are cited by number in commits and files, so keep this name and say in the final `Status:` that two plans have it. On that day a trial merge conflicted in `CLAUDE.md` and `README.md` only.
+- The merge brings `tools/plugin-eval.py` and its tests, on which `backend/dotnet/evals/README.md` relies: check that the script is there. It also brings `CONTRIBUTING.md` "Evals", which says that only `fe-react` has a suite: add be-dotnet's. `fe-react`'s `token-audit` violation should be gone after it.
 - `README.md` and `docs/skills-catalog.md` are outside the text sweeps of §5 item 4; `8-9 supported` in them belongs to `qa-dotnet` (§6).
 
 Not in this task: new guidance; the follow-ups of §6.
