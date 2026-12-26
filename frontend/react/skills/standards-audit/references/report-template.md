@@ -2,6 +2,12 @@
 
 Two skeletons: **Round 1** (Mode A, baseline) and **Round N** (Mode B, re-audit). Fill them literally — the section order, the rollups, and the ID grammar are what make rounds comparable.
 
+**Contents:**
+
+- Round 1 (Mode A — baseline)
+- Round N (Mode B — re-audit)
+- Rules the templates encode
+
 Saved to `docs/audits/<NNN>-fe-react-conformance-r<N>.md`. Never overwrite a previous round.
 
 **ID grammar:** `<SectionLetter><n>` — `B3`, `M1`, `K7`. The number is the **check number** from the checklist, so a finding's ID says exactly which rule it breaks and stays stable forever. If one check produces two genuinely distinct findings, suffix them (`B3a`, `B3b`) rather than inventing a new number.
@@ -21,7 +27,7 @@ Saved to `docs/audits/<NNN>-fe-react-conformance-r<N>.md`. Never overwrite a pre
 | | |
 |---|---|
 | React | <18 \| 19> |
-| Next.js | <14 \| 15 \| n/a (Vite SPA)> |
+| Next.js | <installed version, and whether it meets A6's security floor \| n/a (Vite SPA)> |
 | Render target | <App Router \| Pages Router \| Vite SPA> |
 | React Compiler | <on \| off> |
 | Component library | <shadcn \| Mantine \| MUI \| Chakra \| none> |
@@ -116,7 +122,7 @@ purpose**. Recorded so a later round doesn't re-litigate them — each carries o
 
 | ID | Check | Why | What would settle it |
 |---|---|---|---|
-| K4 | Large lists virtualized | Row counts come from a runtime API | A production data volume figure, or an opt-in run |
+| K4 | More than 200 rendered rows virtualized | The page size comes from a runtime API | The page size in production, or an opt-in run |
 
 ## 11. Handoff
 

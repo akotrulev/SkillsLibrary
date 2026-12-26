@@ -10,7 +10,7 @@ Cross-cutting UI-correctness conventions for **any data-driven web application**
 
 The standards are the fe-react rule files `react.md` and `react-forms.md` (`.claude/rules/fe-react/` in the project, or `frontend/react/skills/rules/` until `/fe-react:rules` installs them); where they disagree with this skill, the rule files win. The sections below are the detail behind them, and own what they leave out: bulk operations, navigation, footers, the modal-or-route choice and the systemic fix.
 
-**Version rule:** the conventions are **version-agnostic** across React 18/19 and Next 14/15; the owning sibling skill carries the version note for a version-sensitive mechanism.
+**Version rule:** the conventions are **version-agnostic**; the owning sibling skill carries the version note for a version-sensitive mechanism.
 
 ## What this skill owns vs. its siblings
 
@@ -71,7 +71,7 @@ Define **one** format per data type app-wide and centralize it (shared `format*`
 - **Deterministic sort, always.** Every list needs a default **server-side** `ORDER BY` with a **unique tiebreaker** (e.g. `createdAt DESC, id`). Without it, edited rows jump position after refetch and **paging duplicates/drops rows**. Wire the default sort through the shared grid config so every page gets it.
 - **Numbers right-align** (integers too, not just decimals).
 - **Cap column widths, truncate long text** (~30 chars + ellipsis) with the full value in a tooltip / detail pane. Never dump a document body, hash, or free-text blob into a cell.
-- **Server-side paging with page-size options** for real datasets — don't load an entire result set into the client for some grids while others page server-side. (Virtualization/perf: [`performance`](../performance/SKILL.md).)
+- **Server-side paging with page-size options** for real datasets — don't load an entire result set into the client for some grids while others page server-side. (Virtualize past 200 rendered rows: [`performance`](../performance/SKILL.md).)
 - **Filter parity:** if shared grids offer per-column filters, hand-written grids must too — especially the columns users most need (a status badge you can't filter by status is a recurring miss).
 - **Consistent sortability within a grid** — mixed sortable/unsortable columns with no rationale reads as broken.
 - **Consistent row→detail affordance** across grids — same view/link everywhere a detail page exists (a real `<Link>`, [`component-writer`](../component-writer/SKILL.md)).
@@ -109,7 +109,7 @@ The highest-severity defect class: an edit that **looks** like it worked and sil
 
 ## 4. State-dependent actions & confirmations
 
-- **Disable, don't hide.** Actions that appear/disappear by state cause blank action cells, layout shift, and hide capability discovery. Render the action **disabled with a why-tooltip** (`title` / an accessible tooltip, `aria-disabled` where a native `disabled` swallows focus).
+- **Disable, don't hide.** Actions that appear/disappear by state cause blank action cells, layout shift, and hide capability discovery. Render the action **disabled with its reason**: `aria-disabled` keeps it focusable, `aria-describedby` points at the reason, and the click handler blocks (`ConfirmButton` in [`component-writer`](../component-writer/SKILL.md)). A native `disabled` with a `title` hides the reason from the keyboard.
 - **Don't swap a control's meaning in place** (one button toggling approve↔unapprove via icon/color). Use two labeled actions or an explicit toggle.
 - **Never render an action the backend will always reject in that state.** Gate enablement from the **same state machine the backend enforces** — a missing gate = renders everywhere = guaranteed rejected clicks.
 - **Every backend-mandated follow-up has a UI affordance.** If the server says "create a new version instead," the UI must offer that path (e.g. "Copy as new version," prefilled, key fields cleared). An error naming an action the UI doesn't offer is a design bug.
@@ -133,7 +133,7 @@ A multi-select or a bulk action in the task → read [`references/bulk-operation
 
 - **One name → one concept.** Two pages with identical titles over different entities must be disambiguated in the **title itself**, not just the nav group above them.
 - **One verb per operation app-wide.** The same corrective concept must not be "Cancel" / "Mark as Failed" / "Disapprove" / "Resolve" on four sibling pages.
-- **A title on every route** — `metadata`/`generateMetadata` (App Router) or `react-helmet` (SPA); browser tabs full of the same generic title are unusable. (This skill mandates the *convention*; [`component-writer`](../component-writer/SKILL.md) *emits* it so pages get it for free.)
+- **A title on every route** — `metadata`/`generateMetadata` (App Router), `<title>` (SPA on React 19) or `react-helmet` (18); browser tabs full of the same generic title are unusable. (This skill mandates the *convention*; [`component-writer`](../component-writer/SKILL.md) *emits* it so pages get it for free.)
 - **One breadcrumb source** — global auto-breadcrumbs *or* per-page bars, never both; segments show friendly names, not raw id URL segments.
 - **Standardize the small stuff once:** one dialog-width scale, one page-header treatment, one date-range-filter component, one filter-trigger label.
 - **Delete dead pages and duplicate routes;** consolidate near-duplicate grids (two tables sharing ~12 fields with drifted column order → one column definition).

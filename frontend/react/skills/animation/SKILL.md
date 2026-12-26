@@ -1,18 +1,18 @@
 ---
 name: animation
-description: Use when animating a React UI (CSS Modules transitions, reduced motion, scroll reveals, exit animations). Triggers "fade elements in on scroll". Not for motion design (motion).
+description: Use when animating a React UI (transitions, scroll reveals, exit and route animations, reduced motion). Triggers "fade elements in on scroll". Not for motion design (motion).
 disable-model-invocation: true
 ---
 
 # React — Motion
 
-Owns the **mechanics** of animating a React UI: how a reveal, transition, exit, or route-to-route motion is actually built. The **taste** — whether a surface should animate at all, and what the orchestrated moment *is* — belongs to [`design/visual-identity`](../../../../design/visual-identity/SKILL.md) ("leverage motion deliberately… an orchestrated moment usually lands harder than scattered effects; extra animation is one of the strongest tells a design is AI-generated"). Decide the intent there; implement it here. The general standards (cleanup, stable keys, `'use client'` on the leaf, reduced motion, `transform`/`opacity` only) are the fe-react rule files `react.md` and `react-styling.md` (`.claude/rules/fe-react/` in the project, or `frontend/react/skills/rules/` until `/fe-react:rules` installs them).
+Owns the **mechanics** of animating a React UI: how a reveal, transition, exit, or route-to-route motion is actually built. The **taste** — whether a surface should animate at all, and what the orchestrated moment *is* — belongs to [`design/visual-identity`](../../../../design/visual-identity/SKILL.md). Decide the intent there; implement it here. The general standards (cleanup, stable keys, `'use client'` on the leaf, reduced motion, `transform`/`opacity` only) are the fe-react rule files `react.md` and `react-styling.md` (`.claude/rules/fe-react/` in the project, or `frontend/react/skills/rules/` until `/fe-react:rules` installs them).
 
-**The motion catalog is not decided here either.** *What* the motion is — the product-wide intensity tier, the preset for each trigger, and its duration, easing, do/don't and teardown obligation — comes from [`design/motion`](../../../../design/motion/SKILL.md), backed by the `design:corpus` corpus, **which is the source of truth for those values.** Take the numbers verbatim; this skill decides only how they are built. The house CSS-first bias below is the preferred technique wherever CSS reaches the same duration, easing and reduced-motion behavior — the tiers it cannot reach (scroll-scrub pinning, shared-element Flip morphs, split-text reveals, pointer-follow) are why the corpus specifies GSAP for the Complex tier.
+**The motion catalog is not decided here either.** *What* the motion is — the product-wide intensity tier, the preset for each trigger, and its duration, easing, do/don't and teardown obligation — comes from [`design/motion`](../../../../design/motion/SKILL.md), backed by the `design:corpus` corpus, **which is the source of truth for those values.** Take the numbers verbatim; this skill decides only how they are built. CSS is preferred wherever it reaches the same duration, easing and reduced-motion behavior; what it cannot reach (scroll-scrub pinning, split-text reveals, pointer-follow) is why the corpus specifies GSAP for the Complex tier.
 
-**House bias: CSS first, a JS animation library only where CSS can't reach.** CSS transitions, keyframes, scroll-driven animations, and view transitions run on the compositor, ship no JS, survive re-renders, and honour `prefers-reduced-motion` with a single media query. React's job is to add/remove a class or mount/unmount a node — the animation itself lives in CSS. Reach for a JS library (`motion` / Framer Motion) only for the things CSS genuinely can't express on its own: **exit animations** (see below — React's headline motion gap), layout/shared-element tweening, gesture-follow, and physics/spring feel.
+**House bias: CSS first, then `<ViewTransition>`, a JS animation library last.** CSS transitions, keyframes and scroll-driven animations run on the compositor, ship no JS and survive re-renders. React's `<ViewTransition>` covers what CSS alone cannot: an element that leaves, one that turns into another, a route change. Reach for a JS library (`motion`) only for gesture-follow, spring physics, layout tweening that must be interruptible, or exit animations below React 19.3.
 
-**Version rule.** CSS transitions/keyframes, `prefers-reduced-motion`, `animation-timeline: view()`, and the browser `@view-transition` rule are **framework-version-agnostic** (React 18/19, Next 14/15 identical — they're browser capabilities, not React APIs). The one React-version-sensitive piece is the **`<ViewTransition>` component**: it ships on React's **experimental/canary** channel (and Next's `experimental.viewTransition`), *not* stable React 19.0 — treat it as opt-in-experimental, and use the browser-native `document.startViewTransition` + CSS `@view-transition` (stable everywhere) or `motion` (production-ready) as the default route-transition path. `animation-timeline: view()` is broadly available across engines as of late 2025, with the IntersectionObserver hook as the fallback for older targets.
+**Version rule.** CSS transitions, keyframes and scroll-driven animations are browser capabilities, the same in every React major. **`<ViewTransition>` and `addTransitionType` are stable since React 19.3** ([post](https://react.dev/blog/2026/09/09/react-19-3)); Next.js 16 runs them with **no configuration**, so add no `experimental.viewTransition` flag. On React 19.2 or 18 use `motion` for exits. `animation-timeline` has worked in the latest version of every browser engine only since October 2026, so it always sits in `@supports`.
 
 ## The technique decision
 
@@ -23,174 +23,301 @@ What triggers the motion?
   A one-shot entrance sequence when a list first renders
     → CSS @keyframes + animation, staggered via animation-delay from a --i index. No JS.
   The element scrolling into the viewport
-    → CSS animation-timeline: view()  (declarative, compositor, auto reduced-motion)
-      └ target browser lacks it, or entering must run JS? → IntersectionObserver hook
-  An element LEAVING the DOM (exit / list removal / route content swap)
-    → React unmounts it immediately — CSS alone can't animate a gone node.
-      Use `motion` <AnimatePresence>, or the View Transitions API.
+    → CSS animation-timeline: view()  (declarative, compositor), inside @supports
+      └ entering must run JS? → IntersectionObserver hook
+  An element LEAVING the DOM (exit / list removal), or one that becomes another
+    → React removes the node at once — CSS alone can't animate a gone node.
+      React 19.3+ → <ViewTransition>. Older → `motion` <AnimatePresence>.
   Navigating between routes/pages
-    → CSS @view-transition (stable) + optionally React <ViewTransition> (experimental)
-  Physics, gesture-follow, shared-element layout tween, spring feel
-    → `motion` (Framer Motion), in a 'use client' component
+    → <ViewTransition> in the App Router; CSS @view-transition for full page loads
+  Physics, gesture-follow, interruptible layout tween, spring feel
+    → `motion`, in a 'use client' component
 ```
 
 | Technique | JS lib? | Use for | Cost |
 |---|---|---|---|
 | **CSS transition** | No | State-class flips, hover/press, show (mount) | ~none; the default |
 | **CSS `@keyframes` + `animation-delay`** | No | One-shot entrance / staggered reveals | Runs on mount regardless of viewport |
-| **CSS `animation-timeline: view()`** | No | Scroll-triggered reveals (opacity/transform) | Browser-support floor; hook fallback for old targets |
-| **IntersectionObserver hook** | No lib (built-in) | Scroll trigger on old browsers, or when entering must run JS (lazy-load, analytics) | `useEffect` + ref + `disconnect()` cleanup |
-| **`@view-transition` (CSS)** | No | Cross-document / route crossfade | Opt-in CSS; degrades to instant swap |
-| **`motion` (`AnimatePresence`)** | Yes | **Exit animations**, layout/shared-element, gesture, spring | Client bundle; `'use client'` |
-| **React `<ViewTransition>`** | Built-in (experimental) | Enter/exit/shared under `startTransition`/Suspense | Experimental channel only |
+| **CSS `animation-timeline: view()`** | No | Scroll-triggered reveals (opacity/transform) | `@supports`; without it the content is simply there |
+| **IntersectionObserver hook** | No lib (built-in) | Entering the viewport must run JS (load the next page, analytics) | `useEffect` + ref + `disconnect()` cleanup |
+| **React `<ViewTransition>`** | Built-in (19.3+) | Enter/exit/shared/route, under a transition, Suspense or `useDeferredValue` | Unsupported browsers swap at once |
+| **`@view-transition` (CSS)** | No | Crossfade between full page loads | Does nothing on a `<Link>` navigation |
+| **`motion`** | Yes | Gesture, spring, interruptible layout, exits below 19.3 | Client bundle; `'use client'` |
 
 ## `prefers-reduced-motion` is a hard floor, not a nicety
 
-Every animation this skill produces must degrade to *no motion* (or a near-instant opacity change) when the user asks for it. This is a WCAG 2.3.3 obligation and a `design/visual-identity` quality-floor rule. The CSS techniques handle it for you when you author them correctly; the JS-library path you must guard yourself.
+Every animation this skill produces must degrade to *no motion* (or a near-instant opacity change) when the user asks for it (WCAG 2.3.3, and a `design/visual-identity` quality-floor rule). **Nothing does it for you**: not the browser for a scroll-driven animation or a view transition, not React for `<ViewTransition>`, not `motion` by default. Every technique carries its own guard:
 
-- **Author transitions/keyframes as opt-*in* motion, gated by a media query** — so the reduced-motion path is the element's resting state and needs no override:
+| Technique | Guard |
+|---|---|
+| Transition, `@keyframes`, `animation-timeline` | written inside `@media (prefers-reduced-motion: no-preference)`; the resting state outside needs no override |
+| `<ViewTransition>` | your classes inside `no-preference`, **and** the `reduce` block below, because the browser's own crossfade and movement run without any CSS of yours |
+| `@view-transition` | the rule itself inside `no-preference` |
+| `motion` | `<MotionConfig reducedMotion="user">` at the top of the animated island: it drops transforms and keeps opacity |
+| JS that scrolls or moves something | read `matchMedia('(prefers-reduced-motion: reduce)')` when it runs |
 
 ```css
-.card { opacity: 1; }
-
-@media (prefers-reduced-motion: no-preference) {
-  .card {
-    opacity: 0;
-    animation: rise .5s ease-out forwards;
+/* src/app/globals.css, once per app that uses view transitions */
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation-duration: 0s !important;
+    animation-delay: 0s !important;
   }
 }
-@keyframes rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
 ```
 
-- **`animation-timeline: view()`** and the **View Transitions API** both suppress motion automatically under `prefers-reduced-motion: reduce` — but still wrap any *large* transform in the `no-preference` guard, because "reduced" means *less*, not necessarily *none*, and a big slide can trigger vestibular issues even when the browser keeps a crossfade.
-- **For the `motion` library, read the preference and disable animation** — the hook `useReducedMotion()` returns the user's setting; branch the `animate`/`transition` props (or pass a near-zero duration) so a JS animation can't bypass the floor. A `motion` animation with no reduced-motion branch fails WCAG.
-- **Never** ship an animation whose only reduced-motion handling is a check you forgot to add. If the motion lives in CSS, the media query is the guarantee.
+An entrance keeps the visible state as the resting one, so an element is never stuck hidden:
+
+```css
+@keyframes rise {
+  from { opacity: 0; transform: translateY(12px); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .card { animation: rise .5s ease-out both; }
+}
+```
 
 ## Staggered entrance reveals — CSS only
 
 A page-load sequence is the highest-value motion and needs **zero JS**: one keyframe, and an incrementing `animation-delay` per item. Drive the delay from the map index with a CSS custom property so it works for any `.map()` without per-item classes:
 
 ```tsx
-<ul>
-  {items.map((item, i) => (
-    <li key={item.id} className={styles.reveal} style={{ '--i': i } as React.CSSProperties}>
-      {item.name}
-    </li>
-  ))}
-</ul>
+import type { CSSProperties } from 'react';
+import styles from './ItemList.module.css';
+
+export function ItemList({ items }: { items: readonly { id: string; name: string }[] }) {
+  return (
+    <ul>
+      {items.map((item, index) => (
+        <li key={item.id} className={styles.reveal} style={{ '--i': index } as CSSProperties}>
+          {item.name}
+        </li>
+      ))}
+    </ul>
+  );
+}
 ```
 ```css
 @media (prefers-reduced-motion: no-preference) {
   .reveal {
-    opacity: 0;
-    animation: rise .45s ease-out forwards;
+    animation: rise .45s ease-out both;
     animation-delay: calc(min(var(--i), 8) * 60ms);
   }
 }
 ```
 
-- **`key` is the stable domain id, not the array index** — the index only feeds the *visual* delay via `--i`; using it as `key` is the re-render bug [`performance`](../performance/SKILL.md) and the FE React code rules forbid.
+- **`key` is the stable domain id, not the array index** — the index only feeds the *visual* delay via `--i`; using it as `key` is the re-render bug the core rules forbid.
 - **Cap the stagger.** Beyond ~8–10 items the tail feels sluggish — the `min(var(--i), 8)` clamp keeps late rows from lagging.
 - A `@keyframes` entrance fires on **mount regardless of viewport**; if items are below the fold, use the scroll technique so the reveal happens when they're actually seen.
+- `@keyframes` names are local to a CSS Module: `rise` is declared in the same file that uses it.
 - Keep the keyframe animating **`opacity`/`transform` only** — animating layout properties (`height`, `top`, `margin`, `width`) causes reflow jank on every frame.
 
 ## Scroll-triggered reveals
 
-**Prefer CSS scroll-driven animations** — declarative, compositor-run, auto reduced-motion, no cleanup, and they work inside a Server Component (no `'use client'`):
+**Prefer CSS scroll-driven animations** — declarative, compositor-run, no cleanup, and they work inside a Server Component (no `'use client'`):
 
 ```css
 @media (prefers-reduced-motion: no-preference) {
-  .onScroll {
-    animation: rise linear both;
-    animation-timeline: view();
-    animation-range: entry 0% entry 40%;
+  @supports (animation-timeline: view()) {
+    .onScroll {
+      animation: rise linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 40%;
+    }
   }
 }
 ```
 
-**Fallback / callback path — an IntersectionObserver hook.** In React this is *not* an interop hop (there's no interop barrier — [`basics`](../basics/SKILL.md)); it's a plain `useEffect` + `ref`, which means it forces the component to `'use client'`. Use it only when the target browser lacks scroll-driven animations, or when entering the viewport must run **JS** (lazy-load the next page, fire an analytics beacon). Always disconnect on cleanup:
+**`animation-timeline` comes after the `animation` shorthand**, which resets it. In the other order the element animates on load instead of on scroll.
+
+**When entering the viewport must run JS** (load the next page, fire an analytics beacon), use an IntersectionObserver hook in a `'use client'` component:
 
 ```tsx
-'use client';
+// src/hooks/useInView.ts
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
+
 export function useInView<T extends Element>(onEnter?: () => void) {
   const ref = useRef<T>(null);
   const [inView, setInView] = useState(false);
+  const enter = useEffectEvent(() => {
+    setInView(true);
+    onEnter?.();
+  });
+
   useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { setInView(true); return; }
-    const io = new IntersectionObserver(([entry]) => {
-      if (entry.isIntersecting) { setInView(true); onEnter?.(); io.unobserve(el); }
-    }, { threshold: 0.2 });
-    io.observe(el);
-    return () => io.disconnect();
-  }, [onEnter]);
+    const element = ref.current;
+    if (!element) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      observer.disconnect();
+      enter();
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
   return { ref, inView };
 }
 ```
 
-- **The `return () => io.disconnect()` is not optional** — a listener/observer without cleanup is the same leak-across-navigation the FE React code rules and [`realtime`](../realtime/SKILL.md) warn about; React runs effect cleanup on unmount and on every dep change.
-- Guard the JS path with the same reduced-motion check (shown above) so it matches the CSS floor — reduced-motion users get the content revealed immediately, not held below the fold.
+- `useEffectEvent` needs React 19.2. On 18, keep the callback in a ref that an effect updates.
+- **Disconnect in the cleanup**: an observer that outlives the component is the same leak [`realtime`](../realtime/SKILL.md) warns about.
+- **Hide nothing on `inView` alone.** Content that starts at `opacity: 0` stays invisible when the script fails and for reduced motion; put the hidden state inside the `no-preference` query.
 
 ## Exit animations — React's headline motion gap
 
-This is the one thing CSS **cannot** do alone in React, and the most common motion mistake. When you remove an item from state, React unmounts its node **synchronously** — it's gone from the DOM before any CSS transition can play. A CSS exit animation on an unmounting element simply never runs.
+This is the one thing CSS **cannot** do alone in React, and the most common motion mistake. When you remove an item from state, React removes its node in the same commit — it's gone from the DOM before any CSS transition can play.
 
-Two correct resolutions:
-
-1. **`motion` (`AnimatePresence`)** — the production default. It keeps the exiting node mounted until its `exit` animation finishes, then removes it. Client-only:
+**React 19.3+: `<ViewTransition>`.** The browser snapshots before and after and animates the difference:
 
 ```tsx
+// src/features/notes/NoteList.tsx
 'use client';
-import { AnimatePresence, motion } from 'motion/react';
+import { startTransition, useState, ViewTransition } from 'react';
 
-<AnimatePresence>
-  {items.map((item) => (
-    <motion.li key={item.id}
-      initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }}>
-      {item.name}
-    </motion.li>
-  ))}
-</AnimatePresence>
-```
+type Note = { id: string; text: string };
 
-2. **The View Transitions API** — for enter/exit under a `startTransition` (React `<ViewTransition>`, experimental) or a route swap (`@view-transition`, stable). The browser snapshots before/after and tweens the difference, so a removed element can fade out via `::view-transition-old`.
+export function NoteList({ initialNotes }: { initialNotes: readonly Note[] }) {
+  const [notes, setNotes] = useState(initialNotes);
 
-- **`key` on the animating element must be the stable domain id** — `AnimatePresence` tracks presence by `key`; an index key makes exit animations play on the wrong item.
-- Don't hand-roll a "delay unmount with a `setTimeout`" — it's the bug `AnimatePresence` exists to solve, and it leaks timers.
+  function dismiss(id: string) {
+    startTransition(() => setNotes((current) => current.filter((note) => note.id !== id)));
+  }
 
-## Route / page transitions
-
-- **Stable path — CSS `@view-transition`.** For MPA-style cross-document navigation, opt in with one rule in `globals.css` (a document-level concern, not a CSS Module); the browser crossfades old→new and honours `prefers-reduced-motion` for free:
-
-```css
-@view-transition { navigation: auto; }
-
-@media (prefers-reduced-motion: no-preference) {
-  ::view-transition-old(root) { animation: fade-out .2s ease both; }
-  ::view-transition-new(root) { animation: fade-in  .2s ease both; }
+  return (
+    <ul data-testid="Notes.List">
+      {notes.map((note) => (
+        <ViewTransition key={note.id} exit="note-exit">
+          <li>
+            {note.text}
+            <button type="button" onClick={() => dismiss(note.id)} data-testid="Notes.List.Dismiss">
+              Dismiss {note.text}
+            </button>
+          </li>
+        </ViewTransition>
+      ))}
+    </ul>
+  );
 }
 ```
 
-- **App Router client navigation** doesn't reload the document, so `@view-transition`'s `navigation: auto` doesn't fire on `<Link>` clicks. For animated client-side route transitions use **React's `<ViewTransition>`** (wrap the animating region; drive the swap through `startTransition`) behind Next's `experimental.viewTransition` flag — treat it as experimental — or `motion` keyed on `usePathname()`. See the bundled seed [`frontend/react/bundled/view-transitions`](../../bundled/view-transitions/SKILL.md) for the full pattern catalogue (shared element, Suspense reveal, list reorder, directional nav).
-- **Shared-element** transitions: give the source and destination elements the same `view-transition-name` (CSS) or the same `name` prop (`<ViewTransition name="...">`); the browser tweens between them across the swap.
-- If the browser lacks the API, navigation still works — it swaps instantly. **No JS fallback needed**; the motion is pure enhancement.
+```css
+/* src/app/globals.css */
+@keyframes fade-out { to { opacity: 0; } }
+
+@media (prefers-reduced-motion: no-preference) {
+  ::view-transition-old(.note-exit) { animation: fade-out .2s ease both; }
+}
+```
+
+- **It runs only for a transition**: `startTransition`, a Suspense reveal or `useDeferredValue`. A plain `setNotes` removes the item with no animation.
+- **`<ViewTransition>` sits outside the element**, with no DOM node between it and the component that comes or goes; inside the `<li>` its `enter` and `exit` never fire.
+- **`key` is the stable domain id**, and a `name` for a shared element is unique in the whole app (`order-${id}`).
+- The classes are global (`::view-transition-*` hangs on the document), so they live in `globals.css`, not in a CSS Module.
+
+**Below 19.3: `motion`.** `AnimatePresence` keeps the leaving node mounted until its `exit` has finished:
+
+```tsx
+// src/features/notes/NoteList.tsx
+'use client';
+import { AnimatePresence, motion, MotionConfig } from 'motion/react';
+
+type Note = { id: string; text: string };
+
+export function NoteList({ notes }: { notes: readonly Note[] }) {
+  return (
+    <MotionConfig reducedMotion="user">
+      <ul data-testid="Notes.List">
+        <AnimatePresence>
+          {notes.map((note) => (
+            <motion.li
+              key={note.id}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+            >
+              {note.text}
+            </motion.li>
+          ))}
+        </AnimatePresence>
+      </ul>
+    </MotionConfig>
+  );
+}
+```
+
+Don't hand-roll a "delay unmount with a `setTimeout`": it leaks timers.
+
+## Route / page transitions
+
+**App Router: `<ViewTransition>`.** `<Link>`, `router.push` and `router.replace` are transitions, so one around the page's content animates by itself. For a direction, name the kind of navigation on the link and match it in the page:
+
+```tsx
+<Link href={`/orders/${order.id}`} transitionTypes={['nav-forward']} data-testid="Orders.Grid.Row.Open">
+  {order.reference}
+</Link>
+```
+
+```tsx
+// src/app/orders/[id]/page.tsx
+import { ViewTransition } from 'react';
+import { OrderDetail } from '@/features/orders';
+
+export default function OrderPage({ params }: PageProps<'/orders/[id]'>) {
+  return (
+    <ViewTransition
+      default="none"
+      enter={{ 'nav-forward': 'slide-in', default: 'none' }}
+      exit={{ 'nav-back': 'slide-out', default: 'none' }}
+    >
+      <OrderDetail params={params} />
+    </ViewTransition>
+  );
+}
+```
+
+```css
+/* src/app/globals.css */
+@keyframes slide-in { from { opacity: 0; transform: translateX(24px); } }
+@keyframes slide-out { to { opacity: 0; transform: translateX(24px); } }
+
+@media (prefers-reduced-motion: no-preference) {
+  ::view-transition-new(.slide-in) { animation: slide-in .2s ease both; }
+  ::view-transition-old(.slide-out) { animation: slide-out .2s ease both; }
+}
+```
+
+- `default="none"` keeps every other update on the page still.
+- **The browser's Back and Forward buttons play no animation**, so a direction must never carry meaning by itself.
+- **Shared element:** the same `name` on both pages (`<ViewTransition name={`order-${id}`}>`) morphs one into the other.
+- The pattern catalogue (Suspense reveal, list reorder, directional nav) is in [`frontend/react/bundled/view-transitions`](../../bundled/view-transitions/SKILL.md). Its advice to install a canary React outside Next.js predates 19.3.
+
+**Full page loads** (a multi-page site, not `<Link>`): one rule, itself inside the guard.
+
+```css
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto; }
+}
+```
+
+A browser without the API swaps at once. **No JS fallback is needed.**
 
 ## When is motion worth a JS library?
 
-Almost never for entrance/scroll/route cases — CSS covers them and ships no JS. Pay for `motion` only when:
-- you need an **exit animation** (the CSS-can't case), **or**
-- the motion is **layout/shared-element tweening** (an item reflows to a new position and should slide, not jump — `motion`'s `layout` prop), **or**
-- it's fundamentally **imperative** — gesture-follow, drag, spring physics, scroll-linked parallax with JS values.
+Almost never for entrance, scroll, exit or route cases. Pay for `motion` only when:
+- the motion is **imperative** — gesture-follow, drag, spring physics, parallax with JS values, **or**
+- a **layout tween must be interruptible** — the user can act again before it ends (`motion`'s `layout` prop), **or**
+- the project is **below React 19.3** and needs an exit animation.
 
 Anything using `motion` is a **Client Component** (`'use client'`) and adds to the bundle — keep it at the leaf, not the layout ([`performance`](../performance/SKILL.md): push client boundaries down). A whole page wrapped in `motion` to fade one card in is the wrong layer — move it to a CSS keyframe.
 
 ## Validation
 
-- Toggle OS **Reduce Motion** on → every reveal/transition drops to instant (or a bare crossfade); nothing slides, bounces, or is held below the fold; `motion` components render at rest.
-- Reload a page with a staggered entrance → items rise in sequence, the tail isn't sluggish, no layout shift while they animate.
-- Scroll a long page → below-the-fold sections reveal as they enter, not all at once on load.
-- Remove a list item → it animates **out** (doesn't vanish); the remaining items reflow smoothly.
-- Navigate between routes → the transition plays where wired; on a browser without the API it swaps instantly with no error.
-- DevTools Performance → animated frames stay on the compositor (no purple "Layout" bars per frame).
-- Unmount a component using the IntersectionObserver hook → no leaked observer (cleanup ran).
+- **Every animation has its guard.** `git grep -nE 'animation(-timeline)?:|@view-transition|transition:' -- '*.css'`: each hit sits inside a `no-preference` query, or changes only colour or opacity. An app with a `<ViewTransition>` has the `reduce` block in `globals.css`, and every `motion` island has `<MotionConfig reducedMotion="user">`.
+- **Only `opacity` and `transform`** in the keyframes: no `height`, `width`, `top` or `margin`.
+- **Each `animation-timeline` follows its `animation` shorthand** and sits in `@supports`.
+- **Tests:** a dismissed item leaves the list and the others stay; the observer hook, with `IntersectionObserver` stubbed, calls back once and disconnects on entering and on unmount.
+- How it looks, whether it is smooth, and the behaviour with Reduce Motion switched on in the system are **unverified** unless an end-to-end test emulates them.

@@ -6,9 +6,7 @@ disable-model-invocation: true
 
 # React — Component & Pure-Logic Testing (Vitest + React Testing Library)
 
-Owns **every dev-side test in the app**, at two altitudes: **component tests** (it renders → RTL) and **pure-logic tests** (it doesn't render → plain Vitest, no RTL). The split is mechanical — *does the unit need a renderer?* — and both live in the same project, runner and config.
-
-Owns **dev-side component tests**: render a React component in isolation, drive it as a user would, and assert on the rendered output and behavior. This is the unit layer under the component — it runs headless in a simulated DOM (jsdom/happy-dom), with no real browser and no real backend. **Boundary:** end-to-end user journeys, real navigation, real network, and cross-page flows belong to the `qa-ui-<stack>` peer (`qa-ui-dotnet` by default; Playwright). If a test needs a running app and a real browser, it is not a Vitest component test.
+Owns **every dev-side test in the app**: **component tests** (it renders → RTL, in a simulated DOM, with no real browser or backend) and **pure-logic tests** (it doesn't render → plain Vitest, no RTL). The split is mechanical — *does the unit need a renderer?* — and both share one project, runner and config. **Boundary:** end-to-end user journeys, real navigation, real network, and cross-page flows belong to the `qa-ui-<stack>` peer (`qa-ui-dotnet` by default; Playwright). If a test needs a running app and a real browser, it is not a Vitest component test.
 
 **Guiding principle (RTL):** test components **the way users interact with them** — query by role and accessible name, drive with `userEvent`, assert on visible behavior — **not** implementation details (state internals, instance methods, class names). If a refactor that preserves behavior breaks the test, the test was coupled to implementation.
 
@@ -40,6 +38,8 @@ React 19 idioms are primary; React 18 equivalents are tagged fallbacks (not obso
 | Static markup, no branches | No | Nothing — skip it |
 | Real navigation / real HTTP / full journey | No | Belongs to the `qa-ui-<stack>` peer (`qa-ui-dotnet` by default) |
 
+**Read [`references/accessibility-checks.md`](references/accessibility-checks.md) when the change adds or edits a form, a dialog, a menu, a data region or a shared component**: axe runs in its component tests.
+
 ## Setup (project)
 
 Install: `vitest @testing-library/react @testing-library/jest-dom @testing-library/user-event jsdom` (or `happy-dom` — faster, lighter in CI). Add `@vitejs/plugin-react`.
@@ -51,6 +51,7 @@ import react from '@vitejs/plugin-react';
 
 export default defineConfig({
   plugins: [react()],
+  resolve: { tsconfigPaths: true }, // the @/* alias
   test: {
     environment: 'jsdom',        // or 'happy-dom'
     globals: true,               // describe/it/expect without imports
@@ -63,7 +64,8 @@ export default defineConfig({
 // vitest.setup.ts
 import '@testing-library/jest-dom/vitest';  // toBeInTheDocument, toBeDisabled, …
 import { cleanup } from '@testing-library/react';
-import { afterEach } from 'vitest';
+import { afterEach, vi } from 'vitest';
+vi.mock('server-only', () => ({})); // the package throws outside a server build
 afterEach(cleanup);                // RTL auto-cleanup if globals; explicit is safe
 ```
 
@@ -121,7 +123,7 @@ it('renders the failed state when the fetch rejects', async () => {
 
 - **Mock the module boundary**, not React internals. Fake the client/service/fetch the component depends on — don't reconstruct the whole app graph.
 - **Network:** for anything beyond a trivial mock, prefer **MSW** (Mock Service Worker) — it intercepts at the network layer so the component's real fetch code runs. Reserve `vi.fn()` stubs for a single call.
-- `vi.clearAllMocks()` in `beforeEach` (or `restoreMocks: true` in config). Reset timers with `vi.useRealTimers()` if a test faked them.
+- Reset between tests: `vi.clearAllMocks()` in `beforeEach`, `vi.useRealTimers()` where a test faked them.
 
 ## Custom hooks
 
@@ -169,13 +171,13 @@ A React app is not only components. These units carry real rules, are the cheape
 | Unit (and the skill that produces it) | Test it? | What to assert |
 |---|---|---|
 | **Zod schema** (`forms`) | **Yes** | Accept case; reject case + `issues[].path` and `code` — never the human message (localizable, version-dependent) |
-| **Extracted async fetch function** (`data-fetching`, the async-RSC workaround) | **Yes** | Success maps to the shape the component expects; a non-OK response becomes the failed state, not `undefined` |
+| **Extracted async fetch function** (`data-fetching`, the async-RSC workaround) | **Yes** | Success returns the parsed data; a refused response and a drifted body each throw `AppError` with their own `details` |
 | **Formatter / mapper** (currency, date, unit, DTO→view-model) | **Yes** | Boundaries, the rounding rule, the empty/null input |
 | **Zustand store logic** (`state-management`) | **Yes** | Action → new state; a derived selector; that no server data lives in it |
 | **URL-as-state serializer** (`state-management`, `routing`) | **Yes** | Round-trip: state → search params → state; unknown params ignored |
 | **Breakpoint TS mirror** (`responsive-design`) | **Yes** | The mirror matches the token source — this is the test that catches drift |
 | **i18n message helper / plural rule** (`languages`) | **Yes** | Each plural category; a missing key fails loudly rather than rendering the key |
-| **`middleware.ts` predicate / route matcher** (`routing`) | **Yes** | Which paths match, which don't — extract the predicate out of the middleware body first |
+| **`proxy.ts`** (`routing`) | **Yes** | Which paths pass, redirect or answer 401: call `proxy` with a `NextRequest` |
 | **Error→UI mapper** (`error-handling`) | **Yes** | Each error class maps to its user-facing state; unknown errors map to the generic one **without leaking `error.message`** |
 | Type-only module, barrel re-export, constants | **No** | No runtime behavior |
 | A thin wrapper that only forwards to the library | **No** | You'd be testing MUI/Next |
@@ -184,7 +186,6 @@ A React app is not only components. These units carry real rules, are the cheape
 
 - **`*.test.ts` for pure logic, `*.test.tsx` for components** — the extension is the signal, and the repo's audit greps rely on it (`standards-audit` §O).
 - Colocated beside the unit, same as component tests. Same runner, same config, no separate project.
-- Import the function directly. If you need `render()` or a provider wrapper, it's a component test — move it to `.tsx` and use RTL.
 - The rule file `react-tests.md` applies unchanged: one behavior per test, `it.each` instead of loops, no `any`, fakes over `vi.mock`, `findBy*` never needed here.
 
 ### The browser seams
@@ -212,18 +213,20 @@ it.each([
 ```
 
 ```ts
-// src/features/orders/get-orders.test.ts — the extracted async-RSC fetch
-it('should map a failed response to the failed state', async () => {
-  const fetchImpl = vi.fn().mockResolvedValue(new Response('nope', { status: 500 }));
+// src/features/orders/data.test.ts — the read behind an async Server Component
+import { getOrders } from './data';
 
-  const result = await getOrders({ fetchImpl });
+it('should throw the status when the API refuses', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ title: 'Down' }, { status: 503 })));
 
-  expect(result.status).toBe('failed');   // never undefined, never a thrown raw message
+  await expect(getOrders()).rejects.toMatchObject({ name: 'AppError', details: { code: 'http', status: 503 } });
 });
 ```
+
+A data function throws; it never returns a failed status. `AppError` is [`data-fetching`](../data-fetching/SKILL.md)'s, and the route's boundary or the query turns it into the failed state. A drifted body is `code: 'contract'`.
 
 **Money is integer minor units, never a float** — `0.1 + 0.2 !== 0.3`, and a test whose expected value is `0.30000000000000004` is a design finding, not a test to adjust.
 
 ### Mutation grading
 
-Whether these assertions actually catch faults is a mutation-score question, and **StrykerJS has no skill in this library yet** — no TypeScript mutation-testing skill exists; the siblings `qa-java:test-quality-check` (PIT) and `qa-dotnet:test-quality-check` (Stryker.NET) do. Until it lands, treat mutation grading as unavailable on this stack rather than substituting a coverage number.
+Whether these assertions catch faults is a mutation-score question, and no skill in this library covers StrykerJS yet: treat mutation grading as unavailable on this stack rather than substituting a coverage number.

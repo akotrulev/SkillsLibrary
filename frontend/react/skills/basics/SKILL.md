@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # React Design Patterns — Reference
 
-Conceptual reference for React 19 on Next.js App Router (RSC) — the primary target — with a Vite SPA fallback lane noted where it diverges. Covers the Server/Client component split and the `'use client'` boundary, hooks and the lifecycle they replace, the React 19 additions (`use()`, Actions, `useActionState`, `useOptimistic`, `ref` as a prop), Context vs stores, Suspense/streaming, and the "wait, is this running on the server or in the browser?" surprises that come with RSC.
+Conceptual reference for React 19 on the Next.js 16 App Router, with the Vite SPA lane noted where it diverges.
 
 ## Version applicability
 
@@ -19,10 +19,10 @@ React 19 idioms are the primary recipes; React 18 equivalents are kept as explic
 | Form submit + pending + result | `<form action={fn}>` + `useActionState` | controlled `onSubmit` + manual `isPending` state |
 | Optimistic UI | `useOptimistic` | manual "pending" copy of state + rollback |
 | Document metadata | `<title>`/`<meta>`/`<link>` hoist from anywhere in the tree | `react-helmet` / Next `metadata` API only |
-| Memoization | React Compiler auto-memoizes; hand `useMemo`/`useCallback` only where it can't | manual `useMemo`/`useCallback`/`React.memo` |
+| Memoization | with the React Compiler on, nothing by hand; it is opt-in, so check the config | manual `useMemo`/`useCallback`/`React.memo` |
 | Context provider | `<Ctx>` (provider shorthand) | `<Ctx.Provider>` |
 
-Next.js: 15 (App Router, async request APIs, `cache` semantics) is primary; 14 is the tagged fallback. The Pages Router is legacy — the App Router recipes below assume `app/`.
+Next.js: **16** is the target, and it needs React 19, so React 18 means the Vite lane. An older Next goes to [`migration`](../migration/SKILL.md) first. The Pages Router is legacy: the App Router recipes below assume `app/`.
 
 ## The rendering model — Server vs Client Components
 
@@ -37,8 +37,6 @@ On the App Router, **components are Server Components by default.** They run on 
 | Secrets / DB / server-only deps | Yes | **Never** — it ships to the client |
 | Ships JS to the browser | No | Yes |
 
-**The mental shift:** you are not building a client app backed by a server; you are building a **server app with selective client interactivity**.
-
 ### The `'use client'` boundary — push it to the leaves
 
 `'use client'` marks where the client bundle *begins*: the file and its whole import subtree become client code. So:
@@ -48,9 +46,27 @@ On the App Router, **components are Server Components by default.** They run on 
 - **A Client Component cannot `import` a Server Component** (that would ship server code). Instead pass server-rendered output *through* it as `children` (or any prop): `<ClientShell>{<ServerContent/>}</ClientShell>`. The client wrapper renders the server-provided node without importing it.
 - **Defensive `'use client'` everywhere is the classic anti-pattern** — teams creep the whole tree client and end up with a bigger bundle than the old Pages Router. Default server; opt in per leaf.
 
+### Caching in Next 16 — two models, one switch
+
+`cacheComponents` in `next.config.ts` decides which one the app uses. `create-next-app` turns it on; an upgraded app usually has it off. **Read the config before you write a fetch.** In both models `fetch` is not cached unless you say so.
+
+| | `cacheComponents: true` | `cacheComponents` off |
+|---|---|---|
+| Unit of caching | a function, component or page with `'use cache'` | a `fetch`, or the whole route |
+| Lifetime | `cacheLife('hours')` inside the scope | `next: { revalidate: 3600 }`, or `export const revalidate` |
+| Tag | `cacheTag('orders')` inside the scope | `next: { tags: ['orders'] }` |
+| Data without a cache mark | fetched per request, inside `<Suspense>`, or the build fails | fetched once at build, unless the route reads the request |
+| Reading `cookies()`, `headers()`, `searchParams` | only that `<Suspense>` boundary is per-request; the rest is a static shell | the whole route becomes per-request |
+| Inside the cached scope | arguments are the key; no `cookies()` or `headers()`: read them outside and pass the value in | `unstable_cache` for what is not a `fetch` |
+| Route exports `dynamic`, `revalidate`, `fetchCache`, `dynamicParams`, `runtime` | not supported: remove them | valid |
+| Where entries live | the memory of one instance, unless a cache handler is configured | the Data Cache, which outlives a deploy |
+| Leaving a route | hidden with its state kept, not unmounted | unmounted |
+
+Invalidation is the same in both: `updateTag(tag)` in a Server Action when the user must see their own write, otherwise `revalidateTag(tag, 'max')`. [`data-fetching`](../data-fetching/SKILL.md) owns the recipes.
+
 ### Vite SPA fallback lane
 
-Without RSC, **every** component is a client component and there is no server body-`await`; data comes from hooks (TanStack Query / `use()` on a cached promise) and the root is `createRoot(...).render(<App/>)`. The "push the boundary to the leaves" rule still buys you code-splitting via `lazy`, but the server/client *type* distinction disappears. Skills tag Vite-specific guidance explicitly.
+Without RSC, **every** component is a client component: no body `await`, data comes from hooks (TanStack Query), and code is split with `lazy`. Skills tag Vite-specific guidance.
 
 ## Component composition
 
@@ -82,10 +98,7 @@ The through-line: **domain knowledge and data ownership climb as you go up; a le
 
 ### Naming
 
-- **Atom/molecule names describe the control, not the domain**: `CurrencyInput`, `SearchBox`, `Pagination`, `Badge` — never `OrderSearchBox` (that coupling makes it a one-use organism).
-- **Organism names name the domain concept**: `OrderTable`, `CustomerCard`, `CheckoutSummary`.
-- **Page/route names match the route**; templates name the arrangement (`TwoPaneLayout`, `AppShell`).
-- One name → one concept across the app (the IA rule [`ui-rules`](../ui-rules/SKILL.md) enforces app-wide).
+An atom or molecule is named for the control (`CurrencyInput`, never `OrderSearchBox`), an organism for the domain concept (`OrderTable`), a page for its route, a template for the arrangement (`AppShell`). One name means one concept across the app.
 
 ### Prop-drilling limits — when to stop passing props down
 
@@ -96,7 +109,7 @@ The through-line: **domain knowledge and data ownership climb as you go up; a le
 | Shared across routes / unrelated subtrees | a **store** (Zustand) — see [`state-management`](../state-management/SKILL.md) |
 | Server data needed deep | fetch in the RSC and pass as props, or a **TanStack Query** hook at the point of use — never drill fetched data through 5 layers |
 
-Rule of thumb: **drill props, Context cross-cutting client state, store shared client state, and fetch server state where it's used.** If you're drilling the same value past three components, promote it to a Context or store. If you're drilling a *callback* up through layers, the event probably belongs on a store the interested components subscribe to directly.
+A value that passes through three components moves to a Context or a store.
 
 ### When a component owns state
 
@@ -104,7 +117,7 @@ Default: components are **controlled** — value in via props, changes out via a
 
 ### Composition over configuration
 
-Prefer composing small components (pass `children`/slot props) over one component with 20 boolean props and mode flags. A `Card` with `header`/`children`/`footer` slots beats a `Card` with `showHeader`/`headerText`/`showFooter` booleans — the global "composition over inheritance/configuration" rule applied to the render tree, and what keeps atoms/molecules domain-free (they expose slots; the organism fills them). See `frontend/react/bundled/composition-patterns` for the deep treatment (compound components, explicit variants over booleans).
+Prefer small components with `children` and slot props over one component with 20 booleans: a `Card` with `header` / `children` / `footer` slots beats `showHeader` / `headerText` / `showFooter`. The slots also keep atoms and molecules domain-free, because the organism fills them. See `frontend/react/bundled/composition-patterns` for compound components and explicit variants.
 
 ## Hooks — the lifecycle, and the rules
 
@@ -112,7 +125,7 @@ There is no `OnInitialized`/`OnAfterRender` ladder; effects and derived values r
 
 - **`useState`** — one or two scalar values. **`useReducer`** — multiple related fields with non-trivial transitions (makes the transitions explicit).
 - **`useEffect`** — synchronize with an *external* system (subscriptions, a non-React widget, the URL, a browser API). **It is not for deriving state from props** — compute that during render. Most "sync two states with an effect" code is a bug; the value should be derived or lifted. Every effect that subscribes **must** return a cleanup that unsubscribes.
-- **`useMemo`/`useCallback`** — with the **React Compiler** on (default in new Next 15 apps), most memoization is automatic; add them by hand only where the compiler can't (a value passed to a non-React API, a measured hot path). Don't scatter them preemptively.
+- **`useMemo`/`useCallback`** — the **React Compiler** is opt-in: `reactCompiler: true` in `next.config.ts`, or its Babel preset in `vite.config.ts`. With it on, write neither, Context values included. With it off, use them only where a memoized consumer skips work.
 - **`useRef`** — mutable value that doesn't trigger re-render (a DOM node, a timer id, the latest value for an event handler).
 - **Rules of hooks:** call them unconditionally at the top level of a component/hook — **except `use()`**, which may be called conditionally, in loops, and inside `if`.
 - **`useDeferredValue` / `useTransition`** — keep the UI responsive during expensive updates (mark a state change non-urgent; show the old value while the new one computes). See [`performance`](../performance/SKILL.md).
@@ -137,18 +150,15 @@ One provider, many consumers:
 
 ```tsx
 'use client';
-import { createContext, use, useMemo, useState, type ReactNode } from 'react';
+import { createContext, use, useState, type ReactNode } from 'react';
 
 type Theme = { mode: 'light' | 'dark'; toggle: () => void };
 const ThemeContext = createContext<Theme | null>(null);
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [mode, setMode] = useState<'light' | 'dark'>('light');
-  const value = useMemo<Theme>(
-    () => ({ mode, toggle: () => setMode(m => (m === 'light' ? 'dark' : 'light')) }),
-    [mode],
-  );
-  return <ThemeContext value={value}>{children}</ThemeContext>;
+  const toggle = () => setMode((current) => (current === 'light' ? 'dark' : 'light'));
+  return <ThemeContext value={{ mode, toggle }}>{children}</ThemeContext>;
 }
 
 export function useTheme() {
@@ -158,7 +168,7 @@ export function useTheme() {
 }
 ```
 
-`<ThemeContext value>` is the React 19 provider shorthand. Rules: **memoize the value** (stable identity), **throw on use-outside-provider**, and **split read/write Contexts** when write churn would re-render read-only consumers ([`state-management`](../state-management/SKILL.md) shows the split). Don't cascade a 30-field "page model" — one Context per concern.
+`<ThemeContext value>` is the React 19 provider shorthand. Rules: **give the value a stable identity** (the Compiler does it, as here; with the Compiler off, wrap the value in `useMemo`), **throw on use-outside-provider**, and **split read/write Contexts** when write churn would re-render read-only consumers ([`state-management`](../state-management/SKILL.md) shows the split). Don't cascade a 30-field "page model" — one Context per concern.
 
 ## Hydration & the double-render trap
 

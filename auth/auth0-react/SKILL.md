@@ -6,361 +6,103 @@ disable-model-invocation: true
 
 # Auth — Auth0 in React
 
-Wires Auth0 into a React 19/18 + TypeScript app. **Pick the lane by render target — this is the first decision, and it is not a preference:**
+Wires Auth0 into a React + TypeScript app. **The render target picks the lane; it is not a preference:**
 
-| Render target | SDK | Where the session lives |
-|---|---|---|
-| **Next.js App Router** (primary) | **`@auth0/nextjs-auth0`** | Encrypted **HTTP-only cookie**, read on the server |
-| **Vite / CRA SPA** (fallback) | **`@auth0/auth0-react`** | In-memory in the browser, refresh-token rotation |
+| Render target | SDK | Where the session lives | Read |
+|---|---|---|---|
+| **Next.js App Router** | `@auth0/nextjs-auth0` 4 | An encrypted, HTTP-only cookie, read on the server | [`references/app-router.md`](references/app-router.md), when the project has `next` in `package.json` |
+| **Vite SPA** | `@auth0/auth0-react` 2 | In memory in the browser, with refresh-token rotation | [`references/spa.md`](references/spa.md), for every other app |
 
-The App Router lane is **not** the SPA lane with extra steps. A Server Component cannot call a React hook, so `useAuth0()` is unreachable from the majority of an App Router app — using the SPA SDK there forces `'use client'` across your whole tree and gives up server-side session checks. Read [The Next.js App Router lane](#the-nextjs-app-router-lane) for that path; the sections after it are the SPA pattern.
+The SPA SDK does not work on the App Router: a Server Component cannot call `useAuth0()`, so the whole tree becomes client code and the server cannot check the session.
 
-## Stack (SPA lane)
+**Both lanes also need [`references/session-recovery.md`](references/session-recovery.md)**: what happens when a session ends while someone is working. Read it before the first call to the API is written.
 
-- **React 19/18 + TypeScript (strict)**
-- **`@auth0/auth0-react`** (the official SPA SDK)
-- Authorization Code + PKCE (no client secret in the browser)
-- Refresh token rotation enabled in the Auth0 SPA Application
-- **Next.js App Router → use the `@auth0/nextjs-auth0` lane below instead**
+Tokens, tenants, Actions and OIDC itself are [`_shared/auth0-concepts`](../_shared/auth0-concepts/SKILL.md)'s.
 
 ## Inputs needed
 
-1. **Auth0 tenant domain** + **SPA Application client_id** + **API audience** (per env, injected at build time as env vars)
-2. **Callback / logout URLs** registered in the Auth0 SPA Application
-3. **Backend API** the SPA will call (its audience + the scopes/permissions it needs)
-4. **Organization model** — single tenant or org-scoped sign-in
+1. **Tenant domain**, **client id** and **API audience** for each environment
+2. **Callback and logout URLs**, registered in the Auth0 application
+3. **The API** the app calls, and the permissions it checks
+4. **Organizations**: one tenant for all, or a sign-in per organization
 
-## Setup
+## When a session ends
 
-### Install
+A 401 in the middle of work must not cost the user their work. The order, in both lanes:
 
-```bash
-pnpm add @auth0/auth0-react
-```
+1. **Silent refresh**, once, forced.
+2. **One replay** of the same request.
+3. **Sign in in place**: a dialog over the page opens the login in its own window; the request is then sent again. The form, the filters and the scroll position stay.
+4. **Redirect last**: at the first entry to a private page, or when the user picks it in the dialog.
 
-### Env vars (Vite example)
+| | Next.js | Vite SPA |
+|---|---|---|
+| Refresh | `proxy.ts`, where the renewed cookie can be written | `getAccessTokenSilently({ cacheMode: 'off' })` |
+| The 401 reaches the page as | JSON from `/api`, or `signed-out` from a Server Action | an `AppError` with status 401 |
+| Login window | `/auth/login` in a window that reports back on a `BroadcastChannel` | `loginWithPopup` |
+| First entry | the proxy redirects with `returnTo` | `RequireAuth` calls `loginWithRedirect` with `returnTo` |
 
-```ini
-# .env.local — never committed
-VITE_AUTH0_DOMAIN=yourco-dev.eu.auth0.com
-VITE_AUTH0_CLIENT_ID=...
-VITE_AUTH0_AUDIENCE=https://api.yourco.com
-```
-
-For Next.js with the SPA pattern, prefix with `NEXT_PUBLIC_` so they're available client-side. **Never** put a client secret in front-end env vars — SPA Applications don't have one (PKCE replaces it).
-
-### Provider
-
-```tsx
-// src/auth/Auth0ProviderWithNavigate.tsx
-import { Auth0Provider, type AppState } from '@auth0/auth0-react';
-import { type ReactNode } from 'react';
-import { useNavigate } from 'react-router-dom';
-
-export function Auth0ProviderWithNavigate({ children }: { children: ReactNode }) {
-  const navigate = useNavigate();
-
-  const onRedirectCallback = (appState?: AppState) => {
-    navigate(appState?.returnTo ?? window.location.pathname);
-  };
-
-  return (
-    <Auth0Provider
-      domain={import.meta.env.VITE_AUTH0_DOMAIN!}
-      clientId={import.meta.env.VITE_AUTH0_CLIENT_ID!}
-      authorizationParams={{
-        redirect_uri: window.location.origin + '/callback',
-        audience: import.meta.env.VITE_AUTH0_AUDIENCE,
-        scope: 'openid profile email offline_access',
-      }}
-      cacheLocation="memory"             // 'localstorage' only if you really need cross-tab persistence
-      useRefreshTokens={true}
-      onRedirectCallback={onRedirectCallback}
-    >
-      {children}
-    </Auth0Provider>
-  );
-}
-```
-
-Wrap your app once:
-
-```tsx
-// src/main.tsx
-import { BrowserRouter } from 'react-router-dom';
-import { Auth0ProviderWithNavigate } from './auth/Auth0ProviderWithNavigate';
-
-createRoot(document.getElementById('root')!).render(
-  <BrowserRouter>
-    <Auth0ProviderWithNavigate>
-      <App />
-    </Auth0ProviderWithNavigate>
-  </BrowserRouter>
-);
-```
-
-`cacheLocation: 'memory'` is the safer default (tokens cleared on tab close). Use `'localstorage'` only when cross-tab persistence is a real requirement and you've reasoned about XSS exposure.
-
-### Login / logout
-
-```tsx
-import { useAuth0 } from '@auth0/auth0-react';
-
-export function AuthControls() {
-  const { isAuthenticated, isLoading, loginWithRedirect, logout, user } = useAuth0();
-
-  if (isLoading) return null;
-
-  return isAuthenticated ? (
-    <>
-      <span>{user?.name}</span>
-      <button onClick={() => logout({ logoutParams: { returnTo: window.location.origin } })}>Sign out</button>
-    </>
-  ) : (
-    <button onClick={() => loginWithRedirect({ appState: { returnTo: window.location.pathname } })}>Sign in</button>
-  );
-}
-```
-
-`appState.returnTo` rides through the redirect and is restored by `onRedirectCallback` so the user lands back on the page they tried to visit.
-
-### Protected routes
-
-```tsx
-import { withAuthenticationRequired } from '@auth0/auth0-react';
-
-export const Protected = withAuthenticationRequired(Component, {
-  onRedirecting: () => <LoadingScreen />,
-});
-
-// Or with react-router v6
-<Route path="/dashboard" element={<Protected />} />
-```
-
-For per-permission gates (RBAC), read the access token's `permissions` claim and conditionally render. Don't try to gate at the route level using "do I have permission X" — the backend is the enforcer; the UI is a hint.
-
-### Calling the API
-
-```tsx
-// src/api/useApi.ts
-import { useAuth0 } from '@auth0/auth0-react';
-import { useCallback } from 'react';
-
-export function useApi() {
-  const { getAccessTokenSilently } = useAuth0();
-
-  return useCallback(async <T,>(input: RequestInfo, init: RequestInit = {}): Promise<T> => {
-    const token = await getAccessTokenSilently();
-    const res = await fetch(input, {
-      ...init,
-      headers: { ...init.headers, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    });
-    if (!res.ok) throw new Error(`API ${res.status}`);
-    return res.json() as Promise<T>;
-  }, [getAccessTokenSilently]);
-}
-```
-
-Usage with TanStack Query:
-
-```tsx
-const api = useApi();
-const { data: orders } = useQuery({
-  queryKey: ['orders'],
-  queryFn: () => api<Order[]>('/api/orders'),
-});
-```
-
-`getAccessTokenSilently` handles refresh transparently; if refresh fails (revoked, expired beyond refresh), it throws.
-
-**What happens next is a UX decision, and redirecting straight to `loginWithRedirect` is the wrong default** — it unmounts the app and destroys any unsaved work on screen. The recovery ladder (single-flight refresh → replay the original request once → **re-authenticate in place** via a modal/`loginWithPopup` → redirect only from a surface with nothing to lose, and only with `returnTo` the exact route) is owned by `frontend/react/skills/error-handling`. This skill owns the token mechanics; that one owns what the user sees. Note also that a **403 must not run this ladder** — it is a permission outcome, not an expired session.
-
-### Reading custom claims & permissions
-
-```tsx
-const { user, getIdTokenClaims } = useAuth0();
-const claims = await getIdTokenClaims();
-const tenantId = claims?.['https://yourco.com/tenant_id'] as string | undefined;
-```
-
-The full namespaced URI is required; un-namespaced custom claims are dropped by Auth0.
-
-### Organizations
-
-```tsx
-loginWithRedirect({
-  authorizationParams: {
-    organization: orgId,                          // ID, e.g. org_abc123
-    invitation: invitationId,                     // for invitation-accept flow
-    redirect_uri: window.location.origin + '/callback',
-  },
-});
-```
-
-For multi-org users, present a tenant picker and pass the chosen org_id to the next `loginWithRedirect`.
-
-## Auth0 dashboard settings (matching this skill)
-
-- **Allowed Callback URLs**: `http://localhost:5173/callback`, `https://app.yourco.com/callback`, ...
-- **Allowed Logout URLs**: `http://localhost:5173`, `https://app.yourco.com`, ...
-- **Allowed Web Origins**: same set (required for silent auth iframes)
-- **Application Type**: Single Page Application
-- **Grant Types**: Authorization Code + Refresh Token (enable both)
-- **Refresh Token Rotation**: ON, with **Absolute Lifetime** + **Inactivity Lifetime** set
-- **Refresh Token Reuse Detection**: ON
-- API → **Add Permissions in the Access Token**: ON (for RBAC)
+**A 403 never starts this.** The user is signed in and may not do it: say so on the page.
 
 ## Rules
 
-- Authorization Code + PKCE only; never Implicit Flow
-- Refresh tokens enabled with rotation + reuse detection — the SDK handles the rest
-- `cacheLocation: 'memory'` by default; document the threat model if switching to `'localstorage'`
-- Backend remains the enforcer for permissions — the SPA hides UI affordances but never relies on the client for authorization
-- Access tokens are short-lived; let `getAccessTokenSilently` refresh — don't cache outside the SDK
-- All Auth0-related env vars are public-prefixed (`VITE_*` / `NEXT_PUBLIC_*`) — never expose a client secret (SPAs don't have one)
-- The redirect handler restores `appState.returnTo` so deep links work
-- Logout calls `/v2/logout` via the SDK so the Auth0 SSO session is cleared, not just the local cache
-- Custom claims read via full namespaced URI
-- Errors from `getAccessTokenSilently` (e.g., `login_required`) trigger `loginWithRedirect` — don't swallow
+- **Authorization Code with PKCE.** Never the Implicit Flow, never a client secret in a browser bundle. No name that starts with `VITE_` or `NEXT_PUBLIC_` holds a secret.
+- **The API decides.** A hidden button or a gated route is a hint. On Next.js every page, action and handler that returns private data checks the session itself, not only the proxy. *blocker*
+- **One `proxy.ts`**, [`fe-react:routing`](../../frontend/react/skills/routing/SKILL.md)'s, with Auth0 composed in it. When its response is merged into another one, **copy the cookies with `cookies.set`, never the headers**: `x-middleware-next` among them lets a refused request through. *blocker*
+- **With `cacheComponents`, the session is read inside `<Suspense>`**, or the segment exports `instant = false`. At the top of a page it fails the build.
+- **Every call has a time limit and a schema.** `requestJson` does both ([`fe-react:data-fetching`](../../frontend/react/skills/data-fetching/SKILL.md)); a cast does neither.
+- **A return path goes through `safeReturnPath`** ([`fe-react:routing`](../../frontend/react/skills/routing/SKILL.md)). A check with `startsWith` lets another site in.
+- **Logout clears what belongs to the user, then leaves**: the query cache and stored keys (`clearUserData()`), the service worker's caches (`clearWorkerCaches()`, where there is one), then Auth0's logout, which also ends the single sign-on session.
+- **Another account in the login window is a logout**, not a recovery: the first user's data goes, and nothing is replayed.
+- **The SDK owns the tokens.** No copy in `localStorage`, no own call to `/oauth/token`, no second refresh lock. Tokens stay in memory in the SPA; another choice is written down with its reason.
+- **On Next.js the access token never reaches the browser.** Fetch on the server and pass data as props.
+- **Send the access token, never the ID token**, with an `audience`: without it the token is opaque and the API cannot check it.
+- **Custom claims carry their full name** (`https://yourco.com/tenant_id`). On Next.js `beforeSessionSaved` has to keep them.
+- **One Auth0 tenant per environment.**
+
+## Auth0 dashboard settings
+
+| Setting | Next.js | Vite SPA |
+|---|---|---|
+| Application type | Regular Web Application | Single Page Application |
+| Allowed Callback URLs | `<app>/auth/callback` | `<app>/callback` and `<app>` |
+| Allowed Logout URLs | `<app>` | `<app>` |
+| Allowed Web Origins | not needed | `<app>`, for the silent request and the login window |
+| Grant types | Authorization Code, Refresh Token | the same |
+| Refresh token rotation and reuse detection | on, with absolute and inactivity lifetimes | the same |
+| API: allow offline access | on | on |
+| API: add permissions in the access token | on, for role checks in the API | the same |
+
+`<app>` is each environment's own address, `http://localhost:3000` or `http://localhost:5173` included in the development tenant only.
 
 ## What NOT to do
 
-- No client secret in the front-end bundle (SPAs don't have one)
-- No storing access tokens in `localStorage` manually — the SDK manages storage; cross-tab persistence is a config setting
-- No "is the user an admin" check that determines whether the dangerous action is executed in code path — the backend authorizes
-- No bypassing `@auth0/auth0-react` to call `/oauth/token` directly from the SPA
-- No long-lived access tokens (raise refresh lifetimes, not access token lifetimes)
-- No reading the ID Token to send to the API (use the access token)
-- No un-namespaced custom claims (`tenant_id` raw — Auth0 strips them)
-- No `audience` left off `authorizationParams` — produces an opaque token your API can't validate
-- No mixing tenants across environments (`yourco.com` for dev and prod) — separate Auth0 tenant per env
+- No `loginWithRedirect` from an error handler, an interceptor or a failed `getAccessTokenSilently`: it unmounts the page with the unsaved work in it.
+- No `withAuthenticationRequired` around a page people type in. It redirects as soon as a silent refresh fails.
+- No spinner for the whole app on `isLoading`. It is true again while the login window is open.
+- No `try/catch` as the test of `loginWithPopup`: it does not reject when the window is closed.
+- No `auth0.middleware` exported as the proxy: it mounts the login routes and leaves every page open.
+- No `<Link>` or `router.push` to `/auth/login`: it is a server route, so a plain `<a href>`.
+- No longer-lived access tokens to avoid refreshing. Raise the refresh token's lifetime.
 
 ## Generation steps
 
-1. Confirm tenant domain (per env), SPA client_id, API audience, callback URLs, organization model.
-2. Register the URLs in the Auth0 SPA Application; enable refresh tokens + rotation + reuse detection.
-3. Install `@auth0/auth0-react`; create `Auth0ProviderWithNavigate.tsx` and wrap `<App />`.
-4. Add `AuthControls` (sign in / sign out) + `withAuthenticationRequired` for protected routes.
-5. Create `useApi()` (or equivalent) that injects the access token into every outbound call.
-6. Smoke flow: visit a protected route while signed out, get redirected to Auth0, sign in, land back on the page, make an authenticated API call, sign out, confirm the SSO session is cleared.
+1. Confirm the inputs above, for every environment.
+2. List the dashboard settings for the owner, or set them where the project manages its tenant as code.
+3. Read the lane's reference and write its files. Merge with the project's own `proxy.ts`, router and `env.ts`.
+4. Write the recovery from `session-recovery.md`, and send every API call through it.
+5. Wire the logout, with everything the app stores about the user.
+6. Copy the tests of both references and make them pass.
 
-## The Next.js App Router lane
+## Validation
 
-`@auth0/nextjs-auth0` v4. The session is an **encrypted HTTP-only cookie** the server reads — so a Server Component, a Server Action, a route handler, and middleware can all check auth without shipping a token to the browser.
+Done when every line holds. What a test cannot reach is reported as unverified, not looked at in a browser.
 
-### 1. Environment
-
-```bash
-# .env.local — NONE of these are NEXT_PUBLIC_; they must stay server-side
-AUTH0_SECRET=            # openssl rand -hex 32 — encrypts the session cookie
-APP_BASE_URL=http://localhost:3000
-AUTH0_DOMAIN=your-tenant.eu.auth0.com
-AUTH0_CLIENT_ID=
-AUTH0_CLIENT_SECRET=     # this is a REGULAR WEB APPLICATION in Auth0, not a SPA
-AUTH0_AUDIENCE=          # your API identifier, if you call a protected API
-```
-
-The Auth0 application type is **Regular Web Application** here, not SPA — the code exchange happens server-side with a client secret. Callback URL `http://localhost:3000/auth/callback`, logout URL `http://localhost:3000`. Per the global rules: secrets come from the environment + a secret store, never from committed files.
-
-### 2. The client + middleware
-
-```ts
-// src/lib/auth0.ts
-import { Auth0Client } from '@auth0/nextjs-auth0/server';
-
-export const auth0 = new Auth0Client({
-  authorizationParameters: {
-    scope: 'openid profile email',
-    audience: process.env.AUTH0_AUDIENCE,   // required to get an API access token
-  },
-});
-```
-
-```ts
-// middleware.ts  (project root)
-import type { NextRequest } from 'next/server';
-import { auth0 } from './src/lib/auth0';
-
-export async function middleware(request: NextRequest) {
-  return await auth0.middleware(request);   // mounts /auth/login, /auth/logout, /auth/callback
-}
-
-export const config = {
-  matcher: ['/((?!_next/static|_next/image|favicon.ico).*)'],
-};
-```
-
-The middleware mounts the auth routes **and** rolls the session cookie — it is required, not optional. See [`fe-react:routing`](../../frontend/react/skills/routing/SKILL.md) for the `matcher` rules.
-
-### 3. Reading the session
-
-```tsx
-// A Server Component — no hook, no 'use client'
-import { auth0 } from '@/lib/auth0';
-
-export default async function Page() {
-  const session = await auth0.getSession();
-  if (!session) return <a href="/auth/login">Sign in</a>;
-  return <p>Hello {session.user.name}</p>;
-}
-```
-
-```tsx
-// A Client Component that needs the user
-'use client';
-import { useUser } from '@auth0/nextjs-auth0';
-
-export function UserMenu() {
-  const { user, isLoading } = useUser();
-  if (isLoading) return <Spinner />;
-  return user ? <SignOut /> : <a href="/auth/login">Sign in</a>;
-}
-```
-
-Wrap the app in `<Auth0Provider>` (from `@auth0/nextjs-auth0`) in the root layout only if you use `useUser()`. **Login and logout are plain anchors to `/auth/login` and `/auth/logout`** — real navigations to server routes, not `router.push`.
-
-### 4. Protecting a route
-
-```tsx
-// Gate where the data is returned — middleware alone is not authorization
-import { redirect } from 'next/navigation';
-import { auth0 } from '@/lib/auth0';
-
-export default async function AdminPage() {
-  const session = await auth0.getSession();
-  if (!session) redirect('/auth/login');
-  if (!session.user['https://acme.com/roles']?.includes('admin')) redirect('/403');
-  return <Admin />;
-}
-```
-
-Namespaced custom claims (`https://acme.com/roles`) come from an Auth0 Action — see `auth/_shared/auth0-concepts`.
-
-### 5. Calling a protected API
-
-```ts
-// Server-side: get the access token and forward it
-import { auth0 } from '@/lib/auth0';
-
-export async function getOrders() {
-  const { token } = await auth0.getAccessToken();
-  const res = await fetch(`${process.env.API_URL}/orders`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!res.ok) throw new Error(`Orders failed: ${res.status}`);
-  return res.json();
-}
-```
-
-Fetch on the **server** and pass serializable data down as props. Sending the access token to the browser so a Client Component can call the API defeats the point of the cookie-based session.
-
-### App Router anti-patterns
-
-| Anti-pattern | Why it's wrong | Do instead |
-|---|---|---|
-| `@auth0/auth0-react` in an App Router app | Hooks can't run in Server Components; forces `'use client'` everywhere | `@auth0/nextjs-auth0` |
-| `NEXT_PUBLIC_AUTH0_CLIENT_SECRET` | Ships the secret to every browser | Server-only env vars |
-| Middleware as the only auth check | Coarse and bypassable — it sees a cookie, not your rules | Re-check in the RSC / Action / handler that returns data |
-| `router.push('/auth/login')` | Client-side push to a server route | A real `<a href="/auth/login">` |
-| Access token handed to the client | Cookie-session model exists to avoid that | Fetch server-side, pass data as props |
-| Skipping `audience` | You get an opaque token, not a JWT your API can validate | Set `audience` in `authorizationParameters` |
+- The build and the type check pass. On Next.js the build proves that no page reads the session outside `<Suspense>`.
+- The ladder is tested: refresh and replay, the dialog after a second 401, no fourth send, and nothing of it on a 403.
+- A test types into a form, ends the session, signs in again and finds the text still there.
+- A test signs in as someone else and finds no replay.
+- A visitor's private page redirects once, with the full return path; a failed login does not redirect again.
+- The proxy is tested without a session (redirect for a page, 401 in JSON for `/api`), with one, and with a refresh that is refused.
+- A test of the logout button proves that the stored data goes before the navigation.
+- Reported as unverified: a real login, the login window in Safari and Firefox, and the end of the single sign-on session. They need the tenant and belong to the `qa-ui-<stack>` peer.

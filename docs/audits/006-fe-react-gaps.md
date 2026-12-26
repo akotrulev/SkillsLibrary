@@ -5,7 +5,7 @@
 **Compared with:** the plugin's own rules, the current Next.js / React / library documentation, `engineering/writing-for-agents`,
 and Anthropic's guidance on skills, subagents, prompting and memory (Sources).
 **Method:** read-only, by reading. No sample was compiled or run, and no agent run was observed.
-**Fix plan:** `docs/plans/021-fe-react-overhaul.md`. The last column names the task or decision that closes each finding.
+**Fix plan:** `docs/plans/implemented/021-fe-react-overhaul.md`. The last column names the task or decision that closes each finding.
 
 **Result: 77 findings — 1 blocker, 50 major, 26 minor.**
 
