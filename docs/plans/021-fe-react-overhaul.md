@@ -4,7 +4,7 @@
 Next.js 16 only, its samples compile and follow its own rules, performance is decided at design time from a rule file with numbers,
 the agent's instructions are shorter and checkable, and an eval suite shows whether any of it helps.
 
-**Status:** Not started. The owner answered every open question on 2026-12-26 (Answered questions). Next: E1 and R1, which run side by side.
+**Status:** Built: E1, R1, P1, N1, N2, C1, C2 and T1 (2026-12-26). Next: A1, then M1 beside E2, then G1. What each task could not check is under **Unverified** in its As built note.
 **Unverified until E2:** that the plugin writes better React than no plugin, before or after this plan.
 
 **Metered:** E1 and E2 each start one `claude plugin eval` run on the owner's subscription, capped at **$25** by the tool's list-price
@@ -362,6 +362,21 @@ response; Serwist's `defaultCache` stores every `/api` GET. The worker is built 
 **D42 (2026-12-26, C2) — Money has a table for currencies where `Intl` and the API disagree.** F35's divisor is `maximumFractionDigits`. Node 22 answers 0 for HUF, IDR, IQD and about 14 more whose
 ISO 4217 minor unit has two or three digits, so an API that sends ISO minor units would be shown 100 times too high. Cost: a project lists the exceptions it sells in.
 
+**D43 (2026-12-26, T1) — The accessibility check calls `axe-core` through one house function, without a matcher package.** The plan said to use the axe matcher for Vitest. `vitest-axe` has had no release since January 2025, and its types and those of
+`@chialab/vitest-axe` do not fit Vitest 5: the tests run, `tsc` rejects `toHaveNoViolations`. Cost: ten lines per project. A project that has a matcher keeps it.
+
+**D44 (2026-12-26, T1) — Streamed model text is rendered by `react-markdown` without HTML or images; `RichText` stays for stored HTML.** The plan named `RichText` for both. It imports `server-only`, so a client component cannot use it. Links still pass
+`safeHref`, and show their host. Cost: 37 KB gzipped, so the panel loads when it opens.
+
+**D45 (2026-12-26, T1) — A retry keeps the finished tool calls and sends the conversation again; it does not call `regenerate()`.** A call whose result never arrived may have run, and the browser cannot tell. The server therefore runs a changing tool once per
+user message. Cost: the guarantee depends on the server half, which `ai-chat.md` can only state.
+
+**D46 (2026-12-26, T1) — A client report carries `digest` and `correlationId`, not a trace id of the page.** The plan said "with the release id and trace". Next can put the page's trace in a `<meta>` tag only through `experimental.clientTraceMetadata`, which its
+documentation does not mention. Cost: an error with neither id is found by release, path and time only.
+
+**D47 (2026-12-26, T1) — The report endpoint asks for no session.** §4 starts every handler with authentication. An error on the sign-in page must arrive too. Cost: anyone can post to it, so it takes same-origin requests of at most 10 KB, parses them, and needs a
+rate limit at the gateway.
+
 ## Answered questions (2026-12-26)
 
 - **O1 — Which Next.js versions?** 16 only (D1).
@@ -666,6 +681,25 @@ ISO 4217 minor unit has two or three digits, so an API that sends ISO minor unit
 - Each parent stays under 16,000 characters; `error-handling` and `component-testing` are near it.
 - **Not in T1:** charts, rich text, cookie consent, undo, print styles, command palette, Storybook (D19).
 
+**As built (2026-12-26):**
+- **Four references, each behind one condition in its parent.** Parents after the change: `component-testing` 15.9k characters, `realtime` 15.8k, `forms` 15.2k, `error-handling` 15.1k. Three descriptions name the new topic.
+- **`accessibility-checks.md`**: `accessibilityViolations` in `src/test/`, on `axe-core` alone (D43); one check per state, not per component.
+- **`ai-chat.md`**: `openStream`, `useAssistant`, `withoutUnfinishedEnd`, `finishedSentences`, `AnswerAnnouncer`, `ModelText`, `AssistantPanel`, on `ai` 7 and `@ai-sdk/react` 4 (D44, D45). It has a table of what the route
+  handler must do, for the `ai-typescript` agent.
+- **`file-uploads.md`**: `putFile` (`XMLHttpRequest`, a failure after 30 s without progress), `uploadAttachment`, `useAttachments`, `AttachmentsField`, the two route handlers and `typeFromBytes`. The form submits the id of a checked file.
+- **`error-reporting.md`**: `report`, `reportVital`, `withoutPersonalData`, `pathPattern`, `ClientReportSchema`, `src/instrumentation-client.ts`, `WebVitals`, `POST /api/client-reports` (D46, D47).
+- **`component-testing`**: `getOrders` throws, and its test expects `AppError` with `details.code` and `details.status` (F55). The setup gained the `@/*` alias and the `server-only` stub, without which the samples do not start;
+  its `middleware.ts` row is `proxy.ts`. `error-handling/references/validation.md` no longer names `onRecoverableError`: Next and React send a repaired hydration mismatch to the window's `error` event.
+- **Facts from packages and pages:** `productionBrowserSourceMaps` set by hand together with Sentry on Turbopack leaves the maps public; `useChat` reports a stop as `ready`, like a finished answer; `regenerate()` deletes
+  finished tool calls; fake timers hang axe, and every later check in the file then fails; the client reads `process.env.NEXT_DEPLOYMENT_ID` as the id of its own build.
+- **Checked** outside the repo, with the samples extracted from the finished files. Next.js 16.5.3 with `cacheComponents` and the Compiler, React 19.3.1, Vitest 5.1: `tsc --noEmit`, `eslint src` with R1's config, `pnpm build`, 75 tests.
+  A build with maps on wrote 13 `.map` files and the reference's two commands left none; with maps off, 0. The release id and the scrubbed path are in the built chunk, and Zod is not.
+- **Gate:** `plugin-surface-check` OK; `skill-lint` 0 findings; `token-audit` lists only `qa-java`, `product` and `be-java`.
+- **Unverified:** no server, browser, bucket, model or error tool ran. Not seen: a real upload with its CORS and CSP, a drop from the desktop, a screen reader reading the sentences, a Stop reaching the model's provider, a report in a log
+  store, readable stacks in Sentry. The Sentry lines come from its documentation, and the S3 size limit from a search summary. The Vite forms are prose, apart from the `web-vitals` calls, which were type-checked. The happy-dom line is from an old
+  README; a small check passed on happy-dom 21.
+- **For G1:** `/api/client-reports` has to be public in `routing/references/proxy.md`'s `PUBLIC_PATHS`; `error-reporting.md` says so, and the sample there does not list it.
+
 ### A1 — the agent, the commands, the review and the audit
 
 **Stack:** `docs` · **Agent:** `general-purpose`
@@ -798,55 +832,9 @@ their files do not overlap. T1 waits for N2 and C2, A1 for all of them. Then M1 
 | G1 | `docs` | `general-purpose` | M1, E2 | — | ~95k |
 | — | update the plugin and run `/fe-react:rules` in each React project | **the user** | G1 | — | — |
 
-Landed: R1, E1, P1, N1, N2, C1 and C2 (2026-12-26). The other five prompts are live.
+Landed: R1, E1, P1, N1, N2, C1, C2 and T1 (2026-12-26). The other four prompts are live.
 
 ---
-
-### T1 — accessibility checks, AI chat, file uploads and error reporting (general-purpose, docs)
-
-````
-Depends on: N2, C2
-Agent: general-purpose · Stack: docs
-
-Task T1 of docs/plans/021-fe-react-overhaul.md, in the SkillsLibrary repo. `R/` in the plan means `frontend/react/skills/`.
-
-Deliverable: Four references exist and their samples pass tests: `R/component-testing/references/accessibility-checks.md`, `R/realtime/references/ai-chat.md`, `R/forms/references/file-uploads.md`, `R/error-handling/references/error-reporting.md`; each parent skill points at its reference with one visible condition.
-
-Read, in this order:
-1. `CLAUDE.md`.
-2. `docs/plans/021-fe-react-overhaul.md`: §2, §4, §7, D10, D17, D19, task T1, and the As built notes of N2 and C2.
-3. `docs/audits/006-fe-react-gaps.md`: F10, F43, F55, F74, F75.
-4. `component-testing`, `realtime`, `forms` and `error-handling` in `frontend/react/skills/`, as N2 and C2 left them.
-5. the current pages of the axe matcher for Vitest, the Vercel AI SDK's React hooks, and Next's source-map setting.
-6. In the plan, "Close-out — every task".
-
-Do:
-- **`accessibility-checks.md`** (F74): axe inside Vitest component tests, which component gets one, and what it cannot see (contrast, focus order), which stays with the QA scan. The `accessibility` skill's Validation section already lists the keyboard, focus and name checks: point at it.
-- **`ai-chat.md`** (F74): the stream read through the project's own route handler; states for waiting, streaming, stopped and failed; stop through `AbortController`; retry without repeating a tool's side effect; announcements by sentence, not by token; model text sanitised and its links checked with `RichText` and `safeHref` from `project-setup/references/security.md`; no key in the browser. `realtime`'s `keepConnected` is for a channel that stays open, not for one answer: do not wrap the chat in it. A 401 before the stream starts goes through `withSession` (`auth/auth0-react/references/session-recovery.md`). The server side belongs to the `ai-typescript` agent.
-- **`file-uploads.md`** (F75): signed URL, progress, cancel, retry, size and type checks on both sides, and drag and drop with a button and keyboard path. It replaces the `## File uploads` paragraph of `forms`, which becomes a pointer; that paragraph's `z.instanceof(FileList)` fails on the server, where `FileList` does not exist.
-- **`error-reporting.md`** (F10, F43, F74): client errors and `web-vitals` sent to the server with the release id and trace; source maps uploaded to the error tool and not served publicly; personal data removed first. It defines `report(error: unknown)` in `src/lib/report.ts`, which `error-handling`'s samples already import, and replaces that skill's paragraph "Report what boundaries cannot see" with a pointer. The server half exists: `project-setup/references/telemetry.md` logs `digest` in `onRequestError`, so the client report carries the same `digest`.
-- **`component-testing`** (F55, D17): the `getOrders` sample throws, and the test asserts the thrown type: `AppError` from `data-fetching/references/request-helper.md`, on `details.code` and `details.status`.
-- Each parent stays under 16,000 characters; the audit counts the body without its frontmatter. `forms` and `error-handling` have about 770 left each, `realtime` about 350, `component-testing` 26: move text to its new reference first.
-- Not in this task: charts, rich text, cookie consent, undo, print styles, command palette, Storybook (D19).
-
-Traps:
-- `fetch` reports no upload progress in every browser; check before choosing it over `XMLHttpRequest`.
-- A live region updated per token is unusable with a screen reader.
-- A type check on the file name or the browser's MIME type is not a security check; the server decides.
-- Outside Vercel, `@vercel/otel` sends `traceparent` to `http://localhost` only; any other service must be in `propagateContextUrls`.
-- Both CSP forms set `connect-src 'self'`: an upload to a signed URL or a report to an outside error tool needs its origin added there. Say so in the reference.
-- Another task may be editing other `fe-react` files beside you: a finding in a file outside your list is theirs. Point at another skill's `SKILL.md`, never at a reference file that does not exist yet.
-
-Gate, own tests only:
-  python3 tools/plugin-surface-check.py
-  python3 tools/skill-lint.py frontend/react auth/auth0-react
-  python3 tools/token-audit.py --violations-only
-  §7's type-check, and the tests of the samples with logic, over the samples this task changed
-A size warning for another plugin (`product`, `be-java`) was there before this plan.
-
-Commit: `feat(fe-react): accessibility checks, AI chat, uploads and error reporting`.
-Close out per the plan's "Close-out — every task" before you stop.
-````
 
 ### A1 — the agent, the commands, the review and the audit (general-purpose, docs)
 
@@ -860,21 +848,21 @@ Deliverable: `frontend/react/agents/fe-react.md` states §5 in at most 14,000 ch
 
 Read, in this order:
 1. `CLAUDE.md`.
-2. `docs/plans/021-fe-react-overhaul.md`: §2–§5, D1–D24, task A1, and the As built notes of R1, P1, N1, N2, C1, C2 and T1.
+2. `docs/plans/021-fe-react-overhaul.md`: §2–§5, the decisions, task A1, and the As built notes of R1, P1, N1, N2, C1, C2 and T1.
 3. `docs/audits/006-fe-react-gaps.md`: F4, F10, F16, F19, F49, F52, F59–F69, F71–F73, F76, F77.
 4. `engineering/writing-for-agents/SKILL.md` and its `references/skill-mechanics.md`, `.skill-template/agent.md`.
 5. the agent, both commands, `code-review`, `standards-audit` with its two references, and `frontend/react/skills/rules/`.
 6. In the plan, "Close-out — every task".
 
 Do:
-- **The agent**: all of §5 (F16, F62, F64–F68, F71, F72, F76). Update the majors, and add T1's four references, the new performance references, `data-fetching/references/{request-helper,query-client-and-hydration,composing-calls}.md`, `state-management/references/zustand-store.md`, `routing/references/proxy.md`, `project-setup/references/security.md` and `telemetry.md`, and C2's `data-grid/references/house-grid.md`, `installable-offline-app/references/service-worker.md`, `realtime/references/{websocket,connection-tests}.md` and `auth/auth0-react/references/{app-router,spa,session-recovery}.md` to the Load cells with visible conditions.
+- **The agent**: all of §5 (F16, F62, F64–F68, F71, F72, F76). Update the majors, and add T1's four references (`component-testing/references/accessibility-checks.md`, `realtime/references/ai-chat.md`, `forms/references/file-uploads.md`, `error-handling/references/error-reporting.md`), the new performance references, `data-fetching/references/{request-helper,query-client-and-hydration,composing-calls}.md`, `state-management/references/zustand-store.md`, `routing/references/proxy.md`, `project-setup/references/security.md` and `telemetry.md`, and C2's `data-grid/references/house-grid.md`, `installable-offline-app/references/service-worker.md`, `realtime/references/{websocket,connection-tests}.md` and `auth/auth0-react/references/{app-router,spa,session-recovery}.md` to the Load cells with visible conditions.
 - **Role and description** (F77, D6): keep the senior React developer role. The description, at most 360 characters, says to use it for any React change, with two triggers and its siblings. E1 measured the old one: on "add a contact form" and "add an orders table" Claude picked the agent in 0 of 4 runs.
 - **Tools** (F62, F73): add `WebFetch`; keep of the browser tools only navigate, snapshot, click and type, for reproducing a defect.
 - **Names** (F60, D24): one line mapping the five folders to their slash names.
 - **Examples** (F69): one filled-in decision record and one filled-in report, for a single small route, in `<example>` tags.
 - **Read-only rules** (F63, D20): the audit command loses `Edit` if the documentation confirms that a command may state `disallowed-tools`; step 4 ends on a `git diff --name-only` that lists no file a `Q` task wrote.
 - **`code-review`** (F52, D14): the bundled rules explain a finding and never add one; verify each finding in the code before reporting it. Its sample row on `CartContext.tsx` asks for `useMemo`, which holds only with the Compiler off (D9).
-- **`standards-audit`** (F4, F19, F52, F59): checks for §3, §4 and the version floor, appended without renumbering; the CSP check accepts either form of D32, the return-path check follows D31; B2, K4, K5, M4 and J18 agree with the decisions; the template gets a contents list. H7 follows the guard table of `animation` (nothing stops by itself under reduced motion), I4 names the component library's base instead of Radix, and a blocked action follows D37. Lens Q follows D41 (no `defaultCache`, no Lighthouse), R follows D39 and D40, and the row-id check follows D7. S13 honours the conditional rows of `react-lint.md` (Compiler off, Next.js, TanStack Query), and the boundary check follows D25.
+- **`standards-audit`** (F4, F19, F52, F59): checks for §3, §4 and the version floor, appended without renumbering; the CSP check accepts either form of D32, the return-path check follows D31; B2, K4, K5, M4 and J18 agree with the decisions; the template gets a contents list. H7 follows the guard table of `animation` (nothing stops by itself under reduced motion), I4 names the component library's base instead of Radix, and a blocked action follows D37. Lens Q follows D41 (no `defaultCache`, no Lighthouse), R follows D39 and D40, and the row-id check follows D7. A route handler without authentication is a finding except `/api/client-reports` (D47), and public `.map` files in `.next/static` are one. S13 honours the conditional rows of `react-lint.md` (Compiler off, Next.js, TanStack Query), and the boundary check follows D25.
 - **Manifest** (F10, D23): register `./frontend/_shared/product-analytics` in `fe-react`, hidden, with `name: product-analytics` and a description in the house shape; the agent loads it for analytics events.
 - Not in this task: the catalog, `README.md` and the plugin's description (M1).
 
@@ -1002,7 +990,7 @@ Do:
 
 Traps:
 - A `git grep` hit can be a correct sentence that says what not to do: read the line before changing it.
-- `routing/references/proxy.md` lacks two additions that `auth/auth0-react/references/app-router.md` states (C2's note "For G1"): add them there and run that file's tests again.
+- `routing/references/proxy.md` lacks two additions that `auth/auth0-react/references/app-router.md` states (C2's note "For G1"): add them there, add `/api/client-reports` to its `PUBLIC_PATHS` (T1's note "For G1"), and run that file's tests again.
 - The audit file records what was found on 2026-12-26; do not edit its findings.
 - Merge the default branch before deleting your prompt.
 

@@ -28,7 +28,7 @@ Each line is one scenario and the one state a test observes after it. The first 
 
 ## End-to-end tests, unverified until they run
 
-- Force a client error → the report reaches the server log or Sentry with the correlation id; force a hydration mismatch → `onRecoverableError` reports it.
+- Force a client error, then a hydration mismatch → each report reaches the server log or the error tool with its release id.
 - Block the third-party hosts at the network level → the app renders, flags take their defaults, the map region shows its failed body, and no analytics `Notifications.Error` appears.
 - Simulate a deploy across an open tab → one reload lands on the new build with no loop, and a tab with unsaved work shows the prompt instead.
 - Drop the network → the offline banner appears and the live region shows "reconnecting"; restore → both clear.

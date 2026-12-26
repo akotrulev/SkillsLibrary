@@ -1,6 +1,6 @@
 ---
 name: error-handling
-description: Use when a React failure must not blank the screen (error boundaries, safe retries, failed regions, 401 recovery). Triggers "an error blanks my app". Not for producing the error (data-fetching).
+description: Use when a React failure must not blank the screen (error boundaries, retries, failed regions, 401) or report itself. Triggers "an error blanks my app". Not for producing the error (data-fetching).
 disable-model-invocation: true
 ---
 
@@ -111,7 +111,7 @@ retryDelay: (attempt, error) => toAppError(error).details.retryAfterMs ?? Math.m
 - **Stop retrying at some point, and say so.** After *k* consecutive failures for one key (3 by default), switch that region to manual-only: *"We've stopped retrying automatically."* with a Retry button, and stop re-notifying. A polling query left retrying through an outage hammers a service that is already down.
 - **Server-side / RSC / Server Actions:** wrap the outbound call in a small retry-with-backoff helper for idempotent reads, and let the failure throw to the nearest boundary. A Server Action returns it as a typed result.
 
-**Report what boundaries cannot see.** Capture a hydration mismatch ([`basics`](../basics/SKILL.md) owns the causes) with the root `onRecoverableError`. Send an unhandled client error to **Sentry** (or a rate-limited `POST /api/client-errors`) from `global-error.tsx`, the boundary `onError` and a top-level `window.onerror`/`onunhandledrejection` handler, with the correlation id, so it lands in the same logs and OTel as the server (`observability/opentelemetry-node`, external).
+**Report what boundaries cannot see.** An error in a handler or a promise, and a hydration mismatch, reach the server only if the app sends them. **Read [`references/error-reporting.md`](references/error-reporting.md) when `src/lib/report.ts` is missing, or when the task sets up client error reports, `web-vitals` or source maps**: it defines the `report` used above.
 
 ---
 

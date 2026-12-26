@@ -1,6 +1,6 @@
 ---
 name: forms
-description: Use when building or fixing a React form (React Hook Form + Zod, Server Actions, server-error mapping, wizards). Triggers "build a form for X", "validate with Zod". Not for state (state-management).
+description: Use when building or fixing a React form (React Hook Form + Zod, Server Actions, server errors, wizards) or a file upload. Triggers "build a form for X". Not for state (state-management).
 disable-model-invocation: true
 ---
 
@@ -310,7 +310,7 @@ Hold the accumulated state in a parent, validate per step, advance only when the
 
 ## File uploads
 
-`<input type="file" multiple accept=".pdf,.png">` — RHF handles the `FileList`; validate with Zod (`z.instanceof(FileList)` + a `.refine` for size/MIME). For large files, request a **signed URL server-side** (S3 presigned / Azure Blob SAS) and upload straight from the browser, submitting only metadata through the form — keeps the server out of the bandwidth path.
+The form submits the id of a file that is already uploaded and checked, never the file. **Read [`references/file-uploads.md`](references/file-uploads.md) when a form or page takes a file**: signed URL, progress, cancel, retry, drag and drop with a keyboard path, and the server's own check.
 
 ## Rules
 

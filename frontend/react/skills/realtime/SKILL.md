@@ -1,6 +1,6 @@
 ---
 name: realtime
-description: Use when a React surface needs live server-pushed data (SSE, WebSocket hooks with reconnect, live handoff). Triggers "push updates to the UI". Not for request/response fetching (data-fetching).
+description: Use when a React surface needs live server-pushed data (SSE, WebSocket with reconnect) or a streamed AI chat. Triggers "push updates to the UI". Not for request/response fetching (data-fetching).
 disable-model-invocation: true
 ---
 
@@ -28,7 +28,8 @@ There is no server-push equivalent of Blazor's circuit here: a **Server Componen
 | Need | Channel |
 |---|---|
 | Server → client only (dashboards, tickers, notifications, progress) | **SSE**: plain HTTP, no extra infrastructure, and the browser retries a dropped connection |
-| Bidirectional (chat, collaborative editing, games, client→server signalling) | **WebSocket** |
+| Bidirectional (chat between people, collaborative editing, games, client→server signalling) | **WebSocket** |
+| An answer that a model streams (AI chat) | neither: one request with a streamed response. **Read [`references/ai-chat.md`](references/ai-chat.md)**; the rest of this skill does not apply |
 | A managed realtime backend already in play (Pusher, Ably, Supabase Realtime, socket.io) | its SDK — same client-island + cleanup rules apply |
 
 Default to **SSE** for one-directional push — it's the lightest thing that works and survives proxies. Reach for WebSocket only when the client must send too.
