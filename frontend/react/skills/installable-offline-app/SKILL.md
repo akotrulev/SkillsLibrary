@@ -8,19 +8,20 @@ disable-model-invocation: true
 
 Owns making a React app **installable** (a PWA the OS treats like a native app) and **offline-capable** (it loads and runs with no network). These are two goals: a manifest gets you installable, a service worker gets you offline, and *real* offline for dynamic data takes more than the shell cache.
 
-**Tooling.** On **Next.js (primary)** use **Serwist** (`@serwist/next`) — the actively-maintained successor to the abandoned `next-pwa`, built on Google's Workbox, and the approach the Next.js docs point to. On the **Vite SPA fallback** use **`vite-plugin-pwa`** (also Workbox-based). Both generate the service worker, inject a content-hashed **precache manifest**, and register it. Don't hand-write a service worker from scratch — you'll re-implement Workbox's cache-versioning and update lifecycle badly.
+**Tooling.** Next.js: **Serwist** (`@serwist/next` with `@serwist/cli`). Vite: **`vite-plugin-pwa`**. Both build on Workbox's model: a worker with a content-hashed **precache manifest** injected at build time. Never hand-write a worker or its asset list. An older project may carry `next-pwa`, which is abandoned.
 
-**Hard scope: what "offline" means depends on the render strategy.** A page that is **statically rendered** (SSG) or a **client-rendered SPA shell** can be precached and served offline. A page that is **dynamically server-rendered per request** (RSC that hits a DB/API on every load, `dynamic = 'force-dynamic'`, or Server Actions) **cannot run offline** — there's no server to render it. So an offline-capable app is built from static/client-rendered routes plus a client data cache; the parts that must be dynamic show an offline state, not a working page ([`project-setup`](../project-setup/SKILL.md) owns the per-route render-strategy call — the App Router analog of Blazor's "offline is WASM, not Server").
+**What can work offline.** Static pages and a client-rendered shell can. A page rendered per request and a Server Action cannot: no server is there to run them, so they show the offline page. [`project-setup`](../project-setup/SKILL.md) owns the render strategy per route.
 
-**Version rule.** The service-worker contract (precache manifest, cache-first, the update lifecycle) is a **browser/Workbox** concern — identical across React 18/19 and Next 14/15. Serwist replaces `next-pwa` specifically because `next-pwa` stalled on newer Next versions; on a brownfield project you may find `@ducanh2912/next-pwa` (a maintained fork) — prefer Serwist for new work. `manifest.ts` (typed, file-convention) is App-Router-native; a static `manifest.webmanifest` works everywhere.
+**The one security rule.** A browser is shared more often than an account. **The worker never stores a response that belongs to a signed-in user**, and logout clears what it did store.
 
 ## Installable: the web app manifest
 
-On the App Router, prefer the typed **`app/manifest.ts`** file convention (Next generates `/manifest.webmanifest` and links it); on Vite, a static `public/manifest.webmanifest` linked from `index.html`. Installability needs a manifest, HTTPS, and a registered service worker.
+On the App Router use the typed **`app/manifest.ts`** (Next serves it as `/manifest.webmanifest` and links it); on Vite, `vite-plugin-pwa` writes it from its `manifest` option. **Installing needs the manifest and HTTPS.** It needs no service worker, so an app that only wants an icon on the home screen stops here.
 
 ```ts
-// app/manifest.ts
+// src/app/manifest.ts
 import type { MetadataRoute } from 'next';
+
 export default function manifest(): MetadataRoute.Manifest {
   return {
     name: 'Contoso Field Ops',
@@ -41,37 +42,21 @@ export default function manifest(): MetadataRoute.Manifest {
 - Ship a **maskable** icon so Android doesn't letterbox your logo; `theme_color` should match your top bar (cross-check [`styling`](../styling/SKILL.md) tokens / dark mode).
 - Icon/OG asset craft (sizes, safe zones) is [`design/iconography`](../../../../design/iconography/SKILL.md)'s domain — reuse it, don't re-derive. The manifest `theme_color` and the `<meta name="theme-color">` (from [`seo`](../seo/SKILL.md) metadata) should agree.
 
-## Offline: the service worker (Serwist)
+## Offline: the service worker
 
-Serwist wires the SW at build time. Configure the plugin, write a tiny SW entry that consumes the injected precache manifest, and **disable it in development** (a caching SW in `next dev` serves stale everything):
+**[`references/service-worker.md`](references/service-worker.md) has the files for both lanes, with their tests. Read it when you add a worker or change what one stores.** What they decide:
 
-```ts
-// next.config.mjs
-import withSerwistInit from '@serwist/next';
-const withSerwist = withSerwistInit({
-  swSrc: 'app/sw.ts',
-  swDest: 'public/sw.js',
-  disable: process.env.NODE_ENV === 'development',   // ← the dev no-op, on purpose
-});
-export default withSerwist({ /* next config */ });
-```
-```ts
-// app/sw.ts — consumes the build-injected precache list
-import { defaultCache } from '@serwist/next/worker';
-import { Serwist } from 'serwist';
-const serwist = new Serwist({
-  precacheEntries: self.__SW_MANIFEST,   // content-hashed asset list, injected at build
-  skipWaiting: false,                    // ← DON'T auto-skip; prompt instead (see below)
-  clientsClaim: true,
-  navigationPreload: true,
-  runtimeCaching: defaultCache,          // sensible Workbox strategies for Next assets
-});
-serwist.addEventListeners();
-```
+| Request | What the worker does |
+|---|---|
+| Hashed scripts, styles and fonts, `public/`, the offline page | Precached at install; a new build replaces them |
+| A page navigation | Network only; the precached `/offline` page when that fails |
+| A listed **public** GET (`/api/catalog`) | Network first, the stored copy when offline, only if the server answered `Cache-Control: public` |
+| Everything else, including every other `/api` call | Not touched |
 
-- At build, Serwist injects **`self.__SW_MANIFEST`** — every precacheable static asset with a **content hash**, so a new deploy = new hashes = the worker knows exactly what changed. Never hand-maintain this list.
-- **Offline works only in a built app** (`next build && next start`), not `next dev`. `disable` is deliberately on in development so every change shows immediately.
-- The default strategy is **cache-first** for the precached shell (immutable, hashed assets) and **runtime caching** (`runtimeCaching`) for everything else — great for the shell, deliberately *wrong* as a default for live data (below).
+- **The list is an allowlist.** Serwist's `defaultCache` stores every same-origin page and `/api` GET for a day, so the next person at that browser can read the last one's orders. Do not use it in an app with a login.
+- **The response must say `public`.** A listed path whose response is `private`, `no-store` or says nothing is not stored. The list is a promise, the header is the proof.
+- **Off in development.** A worker in `next dev` serves yesterday's code. Offline works in a built app only.
+- **`proxy.ts` must let `/sw.js`, `/offline` and the icons through** ([`routing`](../routing/SKILL.md)). A redirect to the sign-in page breaks the registration, and precaching it stores the sign-in page as the offline page.
 
 ## The update problem — why "I redeployed and nothing changed"
 
@@ -79,10 +64,10 @@ This is the single most-reported PWA behavior, so encode it explicitly. A new se
 
 Two acceptable resolutions — pick one and implement it, don't leave it to chance:
 
-1. **Prompt the user (recommended).** Keep `skipWaiting: false`; register a listener for a waiting worker, show a non-blocking "A new version is available — Reload" toast, and on click `postMessage({type:'SKIP_WAITING'})` → the worker calls `self.skipWaiting()` → reload. Best UX; the user isn't surprised by a mid-session swap. `vite-plugin-pwa`'s `useRegisterSW` hook and Serwist both expose the waiting-worker signal.
+1. **Prompt the user (recommended).** Keep `skipWaiting: false`, show "A new version is available" when a worker waits, and on the click let it take over and reload. The user picks the moment, so no typed text is lost. `UpdatePrompt` in the reference does this.
 2. **Auto-update on next launch.** Accept that updates land on the next cold start (all tabs closed). Simpler, but a long-lived tab can run a stale build for days — document that trade-off.
 
-**Share one affordance with version skew.** A non-PWA app has the same problem without a service worker — a tab open across a deploy hits `ChunkLoadError` on the next lazy route ([`error-handling`](../error-handling/SKILL.md) owns that recovery: `deploymentId`, a once-only guarded reload, the same "A new version is available — Reload" prompt). Wire **one** update prompt for the user, fed by whichever signal fires; two competing "new version" messages is a bug.
+**One prompt for both causes.** A tab open across a deploy can also fail to load a chunk, with or without a worker ([`error-handling`](../error-handling/SKILL.md) owns that recovery). Show the same prompt for both signals.
 
 Never pretend a redeploy is instantly live for installed users. If a change is **critical** (a broken API contract), you need the prompt path plus a server-side version check that forces it.
 
@@ -90,64 +75,71 @@ Never pretend a redeploy is instantly live for installed users. If a change is *
 
 The service worker precaches the **app shell** offline; it does **nothing** for your API/RSC data by default. A cache-first shell over a dead API is a UI that loads and then shows errors everywhere. Real offline is a deliberate data strategy:
 
-- **Read data:** add a **runtime caching** route for your API (`NetworkFirst` for freshness-sensitive reads, `StaleWhileRevalidate` for a dashboard) in `runtimeCaching`, or persist to **IndexedDB** and read from it when `!navigator.onLine`. Choose a policy per endpoint. **RSC/Server-Component data won't be there offline** — those routes must be static or the data must be client-fetched (TanStack Query) so the SW/IndexedDB can cache it. This is the App Router's version of Blazor's "the template caches the shell, not your data".
-- **Write data:** you can't POST offline. **Queue** the intent locally (IndexedDB, or Workbox **Background Sync** where supported) and replay it on reconnect. Show the user their write is *pending*, not *done*.
+- **Public read data** (a catalogue, opening hours): a line in the worker's allowlist.
+- **A user's own data offline is a product decision, not a cache setting.** It leaves that data on the device. Where the product wants it, store it in **IndexedDB** under the user's id, name each record that is kept, show its age, and delete it at logout. Data fetched by a Server Component cannot be read this way; fetch it on the client ([`data-fetching`](../data-fetching/SKILL.md)).
+- **Write data:** you can't POST offline. **Queue** the intent in IndexedDB under the user's id and replay it on reconnect, with an idempotency key so a replay that already arrived does nothing. Show the user their write is *pending*, not *done*.
 - **Conflicts:** replayed writes can clash with server state — carry the optimistic-concurrency token ([`data-fetching`](../data-fetching/SKILL.md)) so a stale write is rejected, not silently lost.
 - Be honest about scope: full offline-first (local-first sync) is a large commitment. Many apps only need the **shell installable + graceful read-only offline** — say which you're building.
 
 ## Offline UX
 
-- Detect with `navigator.onLine` + the `online`/`offline` events in a small client hook (`useEffect` + listener, cleaned up on unmount — the FE React cleanup rule):
+```ts
+// src/lib/use-online.ts
+import { useSyncExternalStore } from 'react';
 
-```tsx
-'use client';
-export function useOnline() {
-  const [online, setOnline] = useState(true);   // assume online for SSR; correct on mount
-  useEffect(() => {
-    const up = () => setOnline(true), down = () => setOnline(false);
-    setOnline(navigator.onLine);
-    window.addEventListener('online', up); window.addEventListener('offline', down);
-    return () => { window.removeEventListener('online', up); window.removeEventListener('offline', down); };
-  }, []);
-  return online;
+function subscribe(onChange: () => void) {
+  window.addEventListener('online', onChange);
+  window.addEventListener('offline', onChange);
+  return () => {
+    window.removeEventListener('online', onChange);
+    window.removeEventListener('offline', onChange);
+  };
+}
+
+/** `false` is certain. `true` only means a network exists, not that the server can be reached. */
+export function useOnline(): boolean {
+  return useSyncExternalStore(subscribe, () => navigator.onLine, () => true);
 }
 ```
 
+- **The third argument is the server's answer.** The server has no `navigator`, and without this value the render fails there. React hydrates with `true` and corrects it right after.
+- **`true` does not prove a connection** (a hotel's sign-in page also counts). A failed request decides what a region shows; this hook only drives the banner and the labels.
 - Show a persistent **offline banner** so the user knows why writes are deferred — this pairs with [`error-handling`](../error-handling/SKILL.md)'s three-state/failed-region work: an offline read served from cache is a *loaded* state, a blocked write is a *deferred* state, neither is a blank screen.
-- **Initialize `online` to `true` for SSR and correct it on mount** — reading `navigator` during render crashes on the server and causes a hydration mismatch ([`basics`](../basics/SKILL.md)).
 - Disable or re-label actions that require the network (a queued "Save" reads "Will sync when online"), consistent with [`ui-rules`](../ui-rules/SKILL.md) disable-don't-hide + label-persists rules.
 
 ## Rules
 
 The general standards are the fe-react rule files (`react.md`, `react-data.md`). Read the project's copies in `.claude/rules/fe-react/`, or the plugin's in `frontend/react/skills/rules/` when the project has not installed them (`/fe-react:rules` does). These are the PWA-specific ones:
 
-- **Offline needs a cacheable render strategy** — static/client-rendered routes precache; per-request dynamic RSC/Server Actions can't run offline. Put offline surfaces on static/client routes.
-- **Serwist on Next.js, vite-plugin-pwa on Vite** — don't hand-roll a service worker; both are Workbox-based and inject a content-hashed precache manifest.
-- **Disable the SW in development** — a caching worker in `next dev` serves stale; offline only works in a built app.
-- **Ship the maskable icon + full manifest** (`app/manifest.ts`); installability needs manifest + HTTPS + a registered worker.
-- **Handle the update lifecycle explicitly** — keep `skipWaiting: false` and prompt, *or* document next-launch update; a refresh alone won't update a waiting worker.
-- **The SW caches the shell, not your data** — add `runtimeCaching`/IndexedDB per endpoint; RSC data must be static or client-fetched to be cacheable.
-- **Queue offline writes**, mark them pending, replay on reconnect with a concurrency token.
-- **Surface connectivity** — offline banner, deferred-action labels; `useOnline` initialized `true` for SSR; never a silent failure.
-- **Watch payload size** — precaching a bloated bundle makes first install slow ([`performance`](../performance/SKILL.md)).
+- **Nothing of a signed-in user goes into the worker's caches.** An allowlist of public paths, plus `Cache-Control: public` on the response. *blocker*
+- **Logout calls `clearWorkerCaches()`** beside `clearUserData()` ([`data-fetching`](../data-fetching/SKILL.md)), waits for it, and then leaves with a full document load. Unsent queued writes are shown first: send, or discard.
+- **Offline pages are static or client-rendered.** Everything else shows the offline page.
+- **Serwist on Next.js, `vite-plugin-pwa` on Vite.** No hand-written worker.
+- **The worker is off in development.**
+- **The update is a decision**: a prompt with `skipWaiting: false`, or the next launch, written down.
+- **Queued writes say pending**, carry an idempotency key and a concurrency token, and replay on reconnect.
+- **`useOnline` is `useSyncExternalStore` with a server snapshot.**
+- **Precache little**: every entry is downloaded at the first visit ([`performance`](../performance/SKILL.md)).
 
 ## What NOT to do
 
-- No offline promises on a per-request dynamic route — there's no server to render it offline.
-- No caching service worker running in `next dev` — you'll chase phantom stale-cache bugs; keep `disable` on.
-- No hand-written service worker maintaining its own asset list — use the injected `__SW_MANIFEST`.
-- No `skipWaiting: true` without a user prompt — it swaps the app mid-session under the user's feet.
-- No "redeploy = instantly updated" assumption — implement the skip-waiting prompt or document next-launch behavior.
-- No cache-first over live API data without a freshness policy — users see stale or broken data.
-- No offline write that reports success — mark it pending until it actually syncs.
-- No manifest without a maskable icon + `theme_color` — poor install presentation.
+- No `defaultCache` in an app with a login, and no rule that stores "every GET".
+- No offline promise on a page rendered per request.
+- No `skipWaiting: true` without a prompt: it swaps the code under an open form.
+- No reload when the connection returns (`reloadOnOnline`): it throws away what the user typed while offline.
+- No "redeployed, so everyone has it".
+- No offline write that reports success.
+- No manifest without a maskable icon and `theme_color`.
 
 ## Validation
 
-- Build (`next build && next start`), install the app, go fully offline → it launches and the shell renders (no browser dino).
-- Offline read of a cached endpoint → data shows (from runtime cache/IndexedDB), clearly marked if stale; an uncached/dynamic route degrades to a friendly offline state, not a crash.
-- Make a write offline → it's queued and labeled pending; reconnect → it replays and reconciles (concurrency token honored).
-- Deploy a new build, reload once → you correctly see *either* the update prompt *or* the documented next-launch behavior — never a silent stale app with no path forward.
-- `next dev` → DevTools shows **no** controlling service worker (dev disable held); production shows the Serwist worker controlling the page.
-- Lighthouse PWA audit passes (manifest, installable, offline start).
-- No hydration warning from the offline banner (SSR default held).
+Done when every line holds. What a test cannot reach is reported as unverified, not looked at in a browser.
+
+- The production build passes and writes the worker; its precache list holds `/offline` and no page of the signed-in area.
+- The cache rule is tested: a public response of a listed path is stored; a `private` one, one without the header, a failed one and an unlisted path are not.
+- `clearWorkerCaches` is tested: the stored data goes, the precache stays. A test of the logout button proves that it runs before the navigation.
+- `useOnline` is tested for both events, and rendered with `renderToString` for the server's value.
+- `UpdatePrompt` is tested with a fake worker: hidden, shown on `waiting`, and the reload only after the click.
+- The proxy's test lets `/sw.js`, `/offline` and the icons through without a session.
+- A queued write is tested: pending while offline, sent once after the reconnect, and a stale token shows the conflict.
+- Reported as unverified, for the `qa-ui-<stack>` peer: installing on a device, opening with no network, and the prompt after a real deploy.

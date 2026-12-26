@@ -2,7 +2,9 @@
 
 *Deep dive for [`fe-react:error-handling`](../SKILL.md). Read it when verifying a change to error handling: writing the tests, or a review pass.*
 
-Each line is one scenario and the one state a test observes after it. Done when every line holds.
+Each line is one scenario and the one state a test observes after it. The first list is component tests with a stubbed network (Vitest + RTL). The second needs a real browser, a deploy or a second tab: hand it to the `qa-ui-<stack>` peer and report it as unverified. Never open the app to look.
+
+## Component tests
 
 - Throw in a feature component → its boundary's `Orders.Error` renders friendly text with a `Ref:` id, and the page around it stays interactive.
 - Make a fetch 500 → `Orders.Error` shows inside the rows area, not a blank grid; `Orders.Error.Retry` recovers on the next success.
@@ -21,9 +23,13 @@ Each line is one scenario and the one state a test observes after it. Done when 
 - Return 503 from every endpoint → `Notifications.Region` holds at most 3 entries plus one "+N more", auto-retry stops after *k* attempts, and each region offers its Retry button.
 - Leave a tab backgrounded past `staleTime` and return → a refetch request fires and the rows show the new data.
 - Empty each way (no records, no filter, filtered out) → three distinct messages, each with its action.
+- Fail a server read → `error.tsx` shows, and its button calls `retry`, not `reset`.
+- Expire the session mid-form, then save → one refresh fires across all in-flight calls, the save replays, and the typed values are still there; make the refresh fail → the re-auth appears in place; a 403 shows permission-denied and leaves the session untouched.
+
+## End-to-end tests, unverified until they run
+
 - Force a client error → the report reaches the server log or Sentry with the correlation id; force a hydration mismatch → `onRecoverableError` reports it.
 - Block the third-party hosts at the network level → the app renders, flags take their defaults, the map region shows its failed body, and no analytics `Notifications.Error` appears.
 - Simulate a deploy across an open tab → one reload lands on the new build with no loop, and a tab with unsaved work shows the prompt instead.
-- Expire the session mid-form, then save → one refresh fires across all in-flight calls, the save replays, and the typed values are still there; make the refresh fail → the re-auth appears in place; a 403 shows permission-denied and leaves the session untouched.
 - Drop the network → the offline banner appears and the live region shows "reconnecting"; restore → both clear.
 - Delete a record in another tab, then act on its detail page → "no longer exists" with a way out, and the list no longer shows the row.

@@ -11,33 +11,41 @@ Owns **how a React app adapts to viewport width**: the breakpoint contract, the 
 elements **aligned with each other when a breakpoint flips**. [`styling`](../styling/SKILL.md) owns the CSS
 mechanics this rides on (CSS Modules, tokens, mobile-first); this skill owns the responsive *strategy and layout*.
 
-**Version rule:** everything here is CSS/markup-level and identical across React 18/19 and Next 14/15. The one
-version-sensitive edge is the **RSC/SSR caveat** (below): a JS breakpoint hook must run in a Client Component and
-guard against the server↔client hydration mismatch — the React analog of Blazor's static-SSR-knows-no-viewport rule.
+**Version rule:** everything here is CSS/markup-level and identical across React majors. Two edges are version-sensitive: **Tailwind 4
+holds the breakpoints in CSS** (`@theme`), where Tailwind 3 had `theme.screens`; and the **RSC/SSR caveat** (below): a JS
+breakpoint hook runs in a Client Component and must not cause a hydration mismatch.
 
 ## The breakpoint contract — one definition, three consumers
 
 Breakpoints are a **contract**, not a per-file choice. Define them **once**, and make every consumer read that
 one source: your CSS, your TS (when client components branch on width), and the QA suite.
 
+On the Tailwind lane the contract is the `--breakpoint-*` variables. The defaults (`sm` 40rem, `md` 48rem, `lg` 64rem, `xl` 80rem, `2xl` 96rem) need no code. Write only what differs:
+
 ```css
-/* globals.css — with the design tokens (styling skill). Media queries can't read var(), so these are
-   the DOCUMENTED source of truth; the values are repeated in queries but never invented per file. */
-:root { --bp-sm: 640px; --bp-md: 768px; --bp-lg: 1024px; --bp-xl: 1280px; }
+/* src/app/globals.css */
+@theme static {
+  --breakpoint-3xl: 120rem;
+  --breakpoint-2xl: initial;
+}
 ```
 
+`3xl:` now exists as a prefix and `2xl:` does not. Keep the unit `rem`, like the defaults: with mixed units the generated queries can sort in the wrong order.
+
 ```ts
-// breakpoints.ts — the TS mirror, for client components and shared with the QA suite
+// src/lib/breakpoints.ts: the pixel mirror, for client components and the QA suite
 export const breakpoints = { sm: 640, md: 768, lg: 1024, xl: 1280 } as const;
+
+export const minWidth = (name: keyof typeof breakpoints) => `(min-width: ${breakpoints[name] / 16}rem)`;
 ```
 
 Rules:
-- **Adopt ONE breakpoint set and mirror it everywhere.** On the default Tailwind lane that set is
-  `theme.screens` in your CSS (`sm 640 / md 768 / lg 1024 / xl 1280 / 2xl 1536`) — the utilities' prefixes
-  and your `breakpoints.ts` mirror read from it. On a CSS-in-JS library, adopt **ITS** values wholesale —
-  MUI's `theme.breakpoints.values` (`xs 0 / sm 600 / md 900 / lg 1200 / xl 1536`), Mantine's
-  `theme.breakpoints`, Chakra's tokens. Either way you never introduce a second set. Two breakpoint
-  systems in one app = permanent near-boundary misalignment. When there's no library, the block above is the set.
+- **Adopt ONE breakpoint set and mirror it everywhere.** On the Tailwind lane it is `@theme`, read by the utilities'
+  prefixes and by your own CSS: `@variant md { … }`, or `@media (width >= theme(--breakpoint-md))`; a CSS Module needs
+  `@reference "../../app/globals.css";` at its top for either. On a CSS-in-JS library, adopt **ITS** values wholesale —
+  MUI's `theme.breakpoints.values` (`xs 0 / sm 600 / md 900 / lg 1200 / xl 1536`), Mantine's `theme.breakpoints`
+  (`sm` 48em / `md` 62em / `lg` 75em), Chakra's tokens. Either way you never introduce a second set. With neither, write
+  the four values above in plain media queries; a media query cannot read `var()`.
 - **Breakpoints are content-driven, few, and named** — add one where the *layout* breaks, not per device
   ("tablet"). 3–4 is the norm; a 5th needs a reason.
 - **Mobile-first `min-width` queries only** (per [`styling`](../styling/SKILL.md)); mixing `min-` and
@@ -68,11 +76,11 @@ Component must adapt to its CONTAINER (card in sidebar vs main)? → container q
 | **Container queries** (`container-type: inline-size`) | Reusable components that must adapt to *where they sit* | Page-level layout (viewport queries) |
 
 Prefer **intrinsically responsive** CSS that needs no breakpoint at all — it can't misalign at a boundary, and it
-works in a Server Component with zero JS:
+works in a Server Component with zero JS (`min(16rem, 100%)` keeps a narrow container from overflowing):
 
 ```css
 /* ProductGrid.module.css — reflows 4→3→2→1 with zero media queries, no JS */
-.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: var(--space-4); }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); gap: calc(var(--spacing) * 4); }
 ```
 
 ## Cross-breakpoint alignment — one grid owns the layout
@@ -83,7 +91,7 @@ media queries** instead of one parent owning the geometry. The fix is structural
 - **One grid container per region owns columns and gaps; children only span tracks.** When the breakpoint flips,
   the *container's* `grid-template-columns` changes once and every child reflows together — nothing can drift.
 - **Shared edges come from shared tracks/tokens**, never per-child margins tuned per breakpoint. Gutters are
-  `gap: var(--space-*)` on the container; a child with its own `margin-left` compensation is the smell.
+  `gap-4` or a token on the container; a child with its own `margin-left` compensation is the smell.
 - **Never reposition siblings independently at a breakpoint** (`.a { margin-top: 12px }` at `md` to "line up"
   with `.b`). If two elements must stay aligned, put them in the same grid and let `grid-row`/`grid-column`
   express it.
@@ -97,11 +105,11 @@ media queries** instead of one parent owning the geometry. The fix is structural
 | Pattern | Recipe |
 |---|---|
 | **Nav collapse** (full bar ⇄ hamburger/drawer) | The **hamburger is a small-screen affordance, not a default** — show top-level items as a visible horizontal bar wherever there's room ([`ui-rules`](../ui-rules/SKILL.md): don't hide nav when you can show it), collapse to the drawer only **below** the nav breakpoint. Prefer a **CSS visibility swap** (both variants in markup, media query flips them) so it works in a Server Component with no JS; the drawer open state is the only `'use client'` part. Library: MUI `Drawer` + `useMediaQuery`, Mantine `Burger` + `Drawer`. |
-| **Sticky header** | `position: sticky; top: 0` (pure CSS, SSR-safe) improves reach to nav/actions on long pages; keep it **short**, optionally shrink on scroll (an `IntersectionObserver` in a `'use client'` component, listener cleaned up in the effect's return). Don't make it so tall it eats the mobile viewport. |
+| **Sticky header** | `position: sticky; top: 0` (pure CSS, SSR-safe) improves reach to nav/actions on long pages; keep it **short**, optionally shrink on scroll (an `IntersectionObserver` in a `'use client'` component, observer disconnected in the effect's return). Don't make it so tall it eats the mobile viewport. |
 | **Table → cards** on narrow | Prefer one structure restyled with CSS (grid-areas per row); a genuinely different mobile DOM is a per-surface decision — mind duplicate-content cost. Library grids: hide low-value columns first per breakpoint ([`ui-rules`](../ui-rules/SKILL.md) owns which columns matter). |
 | **Sidebar → drawer / stacked** | Grid container swaps `grid-template-areas` at the breakpoint; the sidebar component itself is unchanged. |
 | **Form density** | Multi-column library/CSS grid collapsing to one column; labels stay above inputs at all widths (no layout-dependent label position). |
-| **Images/media** | Next `<Image>` with `sizes` (or `max-width: 100%; height: auto` for plain `<img>`); weight/`srcset` → [`performance`](../performance/SKILL.md). |
+| **Images/media** | The box is this skill's: `max-width: 100%; height: auto`, or a grid track. `sizes`, `srcset`, formats, weight and priority → [`performance`](../performance/SKILL.md). `sizes` must state the same breakpoints as the layout. |
 
 ## JS breakpoint logic, SSR and hydration — the React-specific caveat
 
@@ -112,23 +120,41 @@ hooks** — MUI `useMediaQuery`, Mantine `useMatches`/`use-media-query`, or your
 - **Server Components / SSR know nothing about the viewport.** They render once on the server with no window. Any
   width-dependent branching must be **pure CSS** on a server-rendered surface, or gated to run after mount in a
   Client Component. A `useMediaQuery` called during SSR returns its default (usually `false`) on the server.
-- **Hydration mismatch.** If the server renders the `false` branch and the client's first render (before effects
-  run) disagrees, React logs a hydration mismatch and may flash the wrong variant. Fixes: prefer the **CSS
-  visibility swap** (no JS, no mismatch); or in MUI set `useMediaQuery(query, { defaultMatches, ssrMatchMedia })`
-  / render the width-dependent region only after a mount guard (`useState(false)` → `useEffect(() => setMounted(true))`),
-  accepting a one-frame mobile-first default. Pick the **mobile-first default variant** for the server render.
+- **Hydration mismatch.** If the server renders the `false` branch and the client's first render disagrees, React reports
+  a mismatch and may flash the wrong variant. Prefer the **CSS visibility swap** (no JS, no mismatch). Otherwise read the
+  query through `useSyncExternalStore`, whose server snapshot is also what hydration uses. No mount guard and no
+  `setState` in an effect is needed:
+
+  ```ts
+  // src/hooks/useMediaQuery.ts
+  import { useSyncExternalStore } from 'react';
+
+  export function useMediaQuery(query: string): boolean {
+    return useSyncExternalStore(
+      (onChange) => {
+        const list = window.matchMedia(query);
+        list.addEventListener('change', onChange);
+        return () => list.removeEventListener('change', onChange);
+      },
+      () => window.matchMedia(query).matches,
+      () => false,
+    );
+  }
+  ```
+
+  Call it as `useMediaQuery(minWidth('md'))`: a `rem` query follows the user's font size, as the CSS does. The server
+  renders `false`, so `false` is the **mobile variant**, and a desktop shows it for a moment. On MUI use its
+  `useMediaQuery(query, { defaultMatches, ssrMatchMedia })`.
 - **CSS-swap duplicates DOM; JS-swap runs only after mount.** Duplicate both variants in markup (CSS swap) when
   the region is small (nav links); for big surfaces (two table layouts) prefer one restyled structure, and only
   reach for a JS swap in an already-`'use client'` surface.
-- **Clean up `matchMedia` listeners** in the effect's return — a resize/`matchMedia` listener leaking across
-  navigations is a classic memory leak ([`performance`](../performance/SKILL.md)); the library hooks do this for you.
 
 ## The QA handshake
 
 The qa peer skill `qa/typescript/skills/responsive-testing` boundary-tests (bp−1/bp) whatever this skill defines.
 Make that possible:
 
-- **Publish the breakpoint contract** — the token block + `breakpoints.ts` mirror above is exactly what the QA
+- **Publish the breakpoint contract** — the `breakpoints.ts` mirror above is exactly what the QA
   suite imports (or reads from `theme.breakpoints.values`); changing a breakpoint without telling QA breaks the
   boundary matrix, so it lives in one reviewed place.
 - **Both variants of a swap carry stable, variant-suffixed testids** (`Nav.Desktop` / `Nav.Hamburger`) — per
@@ -142,17 +168,19 @@ The standards this skill's output must meet are the fe-react rule file `react-st
 
 Beyond the rule files, this skill's own rules:
 
-- **One breakpoint set app-wide**, documented as CSS vars + a TS mirror; with a library, *its* values are the set — never a second system beside it.
+- **One breakpoint set app-wide**, held in `@theme` + a TS mirror; with a library, *its* values are the set — never a second system beside it.
 - **Never `min-` + `max-` on one boundary**; no desktop-first `max-width` cascade bolted onto a mobile-first codebase.
 - **One grid container owns each region's geometry** — children span tracks, never self-position per breakpoint; no per-sibling margin tuning to re-align.
-- **Server-rendered surfaces are CSS-responsive only**; JS breakpoint hooks only when the DOM must differ, in `'use client'`, with a hydration-safe mobile-first default (or `ssrMatchMedia`) and cleaned-up listeners.
+- **Server-rendered surfaces are CSS-responsive only**; JS breakpoint hooks only when the DOM must differ, in `'use client'`, with a hydration-safe mobile-first default (or `ssrMatchMedia`).
 - **Variant swaps: both variants testid-labeled**; no duplicated full-page DOM variants for big surfaces.
 - **No fixed dimensions on content regions**; images responsive (`sizes` / `max-width: 100%`).
 
 ## Validation
 
-- Resize from 320px to 4k: no horizontal scrollbar at any width; every swap flips exactly at its documented
-  boundary (check bp−1/bp by hand — QA automates it).
-- Grep modules for `@media` width values → only the documented set appears.
-- View a server-rendered page with JS disabled → layout still correct at mobile and desktop widths.
-- A `useMediaQuery`-branching client component → no hydration-mismatch warning, no wrong-variant flash on load.
+- `git grep -nE '@media[^{]*[0-9](px|rem|em)' -- '*.css'` finds only the documented widths, and every value in
+  `breakpoints.ts` is its `--breakpoint-*` times 16.
+- A test of the JS branch, with `matchMedia` stubbed: the server render is the mobile variant, it hydrates with no
+  recoverable error, it follows a change, and it removes its listener on unmount.
+- Both variants of every swap are in the rendered markup with their test ids.
+- Overflow from 320px up, the swap at bp−1 and bp, and the layout without JavaScript need a real browser: they are the QA
+  suite's boundary tests, and until those ran they are reported as **unverified**.

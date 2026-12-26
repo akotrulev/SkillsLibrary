@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Adds and audits `data-testid` attributes on React components so automated UI suites target the app by stable, intention-revealing locators. This is the dev-side half of a loop QA owns: `qa/typescript/skills/page-objects-from-url` locates **data-testid-first** and files a `missing-testids.md` report for elements that lack one — this skill consumes that report.
 
-**Version rule:** version-agnostic across React 18/19 and Next 14/15 — a `data-testid` is a plain JSX attribute and behaves identically in Server and Client Components. The only React-specific note: an RSC can carry testids on presentational markup, but the elements a test actually *drives* (click/type) live under a `'use client'` boundary — tag both.
+**Version rule:** none. A `data-testid` is a plain JSX attribute and behaves the same on every React version, in Server and Client Components. The only React-specific note: an RSC can carry testids on presentational markup, but the elements a test actually *drives* (click/type) live under a `'use client'` boundary — tag both.
 
 ## Output format
 
@@ -35,10 +35,10 @@ This matrix is the companion to [`component-library`](../component-library/SKILL
 | **MUI** | ✅ forwarded to the rendered root on most components | Use `slotProps` to reach an internal element — e.g. `<TextField slotProps={{ htmlInput: { 'data-testid': 'Login.EmailField' } }} />`, `slotProps={{ root: { 'data-testid': '…' } }}`. MUI X `DataGrid` root takes `data-testid` inline; cells are addressed by column/row. |
 | **Mantine** | ✅ forwarded to the rendered root (Mantine spreads rest props) | Rare; when a portal/inner element is the target, use the component's `*Props` escape hatch (e.g. `inputProps`) |
 | **Chakra UI v3** | ✅ forwarded to the rendered root | Compound components: put the attribute on the **specific part** — `<Dialog.Content data-testid="…">`, `<Table.Row data-testid="…">` |
-| **shadcn/ui** | ✅ trivial — the component source is yours; add it directly on the JSX, or thread a `testId` prop | Add directly on the underlying Radix/primitive element in your copied source |
+| **shadcn/ui** | ✅ trivial — the component source is yours; add it directly on the JSX, or thread a `testId` prop | Add directly on the underlying primitive (Base UI or Radix) in your copied source |
 | **none (headless)** | ✅ trivial — it's your JSX | Your primitives take a `testId` prop and compose suffixes (Rule 4) |
 
-After tagging a library control the first time, **verify in the rendered DOM** that the attribute landed on a sensible element — some components forward to an outer wrapper rather than the interactive leaf; tests must know which.
+After tagging a library control the first time, **write a component test** that finds the id and acts on the element: some components forward the attribute to an outer wrapper rather than to the interactive leaf, and a test must know which.
 
 ### 2. Naming: `PageOrComponent.ElementType[.Qualifier]`
 
@@ -128,7 +128,13 @@ Skip:
 
 ### 6. List rows: hardcoded static parent locator
 
-Components rendered repeatedly inside a list **must not** accept a per-row testid prop. The parent locator is a hardcoded `const`, and child elements namespace under it. Tests address individual rows **by index** over the shared selector — never by embedding the row's id/key.
+Components rendered repeatedly inside a list **must not** accept a per-row testid prop. The parent locator is a hardcoded `const`, and child elements namespace under it. **Every row carries the same id** (`Orders.Grid.Row`), and a test finds one by the text a user would read:
+
+```tsx
+const row = screen.getAllByTestId('Orders.Grid.Row').find((candidate) => within(candidate).queryByText('ORD-1002'));
+```
+
+An end-to-end test filters the same set by text. So a row needs one visible value that is unique, such as a reference or an email; where it has none, that is a gap in the screen for the user too. A position is not a way to find a row: it changes with the sort.
 
 ```tsx
 // SchedulerRow.tsx
@@ -145,7 +151,7 @@ export function SchedulerRow({ model }: { model: SchedulerInfo }) {
 }
 ```
 
-The React key still uses the **stable domain id** (`key={model.id}` at the call site) — the key and the testid are different concerns: the key must be unique per row, the testid must be **static** so tests can select the set. Never put `model.id` into the locator.
+The React key still uses the **stable domain id** (`key={model.id}` at the call site) — the key and the testid are different concerns: the key must be unique per row, the testid must be **static** so tests can select the set. An id, a GUID or a state value in the locator ties the test to one environment's data.
 
 When the same role renders twice in one row, distinguish by sub-namespace: `SymbolListItem.ChangePercent` vs `SymbolListItem.AfterHours.ChangePercent`. For one-off composites (a page header, a summary card), a screen-scoped parent is fine: `Order.Header`, with `Order.Header.Reference`, `Order.Header.Total`.
 

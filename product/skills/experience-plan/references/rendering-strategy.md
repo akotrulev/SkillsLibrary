@@ -70,9 +70,9 @@ The large stores all do this: eBay streams SSR with partial hydration ([async fr
 
 | Mode | Next.js App Router | Vite SPA | Blazor Web App (.NET 8+) |
 |---|---|---|---|
-| `ssg` | Server Component, static (default); `generateStaticParams` for dynamic segments | pre-render plugin only | no built-in SSG — static SSR + output caching stands in |
-| `isr` | `export const revalidate = <s>`, or tag revalidation | n/a | static SSR + `@attribute [OutputCache(Duration = <s>)]`, `app.UseOutputCache()` |
-| `ssr` | request APIs (`cookies()`, `headers()`, `searchParams`) or `dynamic = 'force-dynamic'` | not built in | static SSR (the default render mode) |
+| `ssg` | **`cacheComponents` on:** a page that reads no request data, its data in `'use cache'` with `cacheLife('max')`. **Off:** a static Server Component. Both: `generateStaticParams` for dynamic segments | pre-render plugin only | no built-in SSG — static SSR + output caching stands in |
+| `isr` | **`cacheComponents` on:** `'use cache'` with `cacheLife('hours')` (or `cacheLife({ revalidate: <s>, expire: <longer> })`) and `cacheTag(…)`. **Off:** `export const revalidate = <s>`, or tag revalidation | n/a | static SSR + `@attribute [OutputCache(Duration = <s>)]`, `app.UseOutputCache()` |
+| `ssr` | **`cacheComponents` on:** request data read inside `<Suspense>`, with the rest a static shell; `export const instant = false` when the whole page must wait. **Off:** request APIs (`cookies()`, `headers()`, `searchParams`) or `dynamic = 'force-dynamic'` | not built in | static SSR (the default render mode) |
 | `ssr-streaming` | `<Suspense>` boundary or `loading.tsx` around the slow section | n/a | `@attribute [StreamRendering]` (net9+; `[StreamRendering(true)]` on net8) |
 | `csr` | a `'use client'` route with client-only data, behind its own route group | the default | `InteractiveWebAssembly` with `prerender: false` |
 | island | a `'use client'` leaf inside a server route | n/a | per-component `@rendermode InteractiveServer` / `InteractiveWebAssembly` / `InteractiveAuto` |
