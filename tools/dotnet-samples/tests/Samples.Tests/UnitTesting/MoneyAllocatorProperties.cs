@@ -1,11 +1,11 @@
 using CsCheck;
-using Samples.UnitTesting;
+using Samples.MoneyAndTime;
 
 namespace Samples.Tests.UnitTesting;
 
 public sealed class MoneyAllocatorProperties
 {
-    private static readonly Gen<long> AmountMinor = Gen.Long[1, 100_000_000];
+    private static readonly Gen<long> AmountMinor = Gen.Long[-100_000_000, 100_000_000];
     private static readonly Gen<int> Parts = Gen.Int[1, 50];
 
     [Test]

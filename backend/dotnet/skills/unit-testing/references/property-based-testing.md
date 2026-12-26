@@ -35,7 +35,7 @@ ordinary NUnit `[Test]`.
 Compose a `Gen<T>` from primitives with LINQ; there are no `Arb` classes and no hand-written shrinkers.
 
 ```csharp
-private static readonly Gen<long> AmountMinor = Gen.Long[1, 100_000_000];
+private static readonly Gen<long> AmountMinor = Gen.Long[-100_000_000, 100_000_000];
 private static readonly Gen<int> Parts = Gen.Int[1, 50];
 ```
 

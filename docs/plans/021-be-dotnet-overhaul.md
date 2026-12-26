@@ -9,13 +9,15 @@
 - **The agent decides on facts** (volume, read/write ratio, latency, staleness), can read official documentation, says
   what it assumed and what it did not verify, and has an eval suite that shows whether the plugin helps.
 
-**Status:** `S1`, `S2`, `S3`, `P1`, `P2`, `P3`, `A1` and `A2` are built: the sample guard, every sample the plugin had, auth and
+**Status:** `S1`, `S2`, `S3`, `P1`, `P2`, `P3`, `A1`, `A2` and `A3` are built: the sample guard, every sample the plugin had, auth and
 telemetry included, from code that compiles, the index procedure with the missing query shapes, the `caching` skill with
 its rule file, the `performance` skill with six analyzer rules, the `api` skill with a whole service host and the
-secure-coding samples, and the `concurrency` skill with a tested outbox. Next: `A3`. Built but unverified: that a request passes the `api` host's pipeline as its text
+secure-coding samples, the `concurrency` skill with a tested outbox, and the `money-and-time` skill with the tenant and
+audit samples. Next: `R1`. Built but unverified: that a request passes the `api` host's pipeline as its text
 says, because no kept test sends one (seen once, `A1`); the text's claims about .NET 8, 9 and 11, because the samples are compiled on .NET 10 only; what the text says about brokers
-and schedulers, because no test runs one; and that signals and log lines arrive in Tempo, Prometheus and Loki,
-because no test runs a Collector. Every finding in §1 marked "run" was reproduced on 2026-12-26 with SDK
+and schedulers, because no test runs one; that signals and log lines arrive in Tempo, Prometheus and Loki,
+because no test runs a Collector; and what the text says about container images without time zone data and about
+PgBouncer, because neither was run. Every finding in §1 marked "run" was reproduced on 2026-12-26 with SDK
 10.0.405, EF Core 10.0.16, Npgsql EF 10.0.4 and PostgreSQL 18; the others are readings of the files.
 
 **Test design:** none. The plan serves no stories: it changes skill text, one agent, manifest entries and repo tools.
@@ -413,6 +415,9 @@ its pytest file covers each branch of its matching.
 - **Shared files that S3 found out of date** (2026-12-26): `auth/_shared/auth0-concepts` says Auth0 drops every custom
   claim without a namespace, while Auth0 now allows them and drops only a colliding name; `logs-traces-setup` has no
   `logs` pipeline in its Collector sample and names the deprecated `Serilog.Enrichers.Span` (D16, D17).
+- **Two sentences in `data/postgresql/references/security.md`** (2026-12-26, A3): it says that a policy without `WITH CHECK`
+  lets a tenant insert rows of another, while PostgreSQL applies `USING` to writes as well when a policy for all commands
+  has no `WITH CHECK`; and that `current_setting(…, true)` "fails open", while a `NULL` comparison returns no rows.
 - **Three ideas from `docs/audits/005-be-dotnet-vs-production-backend.md`** that it deferred: precedence resolver,
   functional-core calculation, critical-path escalation in review.
 
@@ -575,6 +580,27 @@ stores no key, and `api` says what to add.
 **D34 (2026-12-26, A2) — One resilience extension with one budget (2 s, 4.5 s, 5 s) for the three sample clients.** The
 other choice was a budget per client. Cost: a project with a slow service sets numbers of its own. The two token
 clients have the handler inside the token handler, so a token is fetched once for a call and not for each attempt.
+
+**D35 (2026-12-26, A3) — `Money` holds whole minor units (`long`), with `Amount` as a `decimal` view.** §4.9 says "over
+`decimal`". The other samples, `PlacedOrder` and the quotes hold minor units, and `data/_shared/schema-design` asks for
+`bigint`. An amount the currency cannot express then cannot exist. Rates stay `decimal` with a precision per column. Cost:
+sums need `checked`, and a project with `decimal` amounts reads one paragraph on what stays the same.
+
+**D36 (2026-12-26, A3) — One rounding method without a mode parameter.** The mode is named once, inside `Money.Rounded`; a
+second rule is a second method. The other reading passes the mode at each call, as `be-go` does. `CurrencyRounding`
+(always two decimals) is gone, and `unit-testing` shows `Money.Rounded` in its place. Cost: none known.
+
+**D37 (2026-12-26, A3) — The tenant is also checked on writes.** §4.9 asks for a filter. Tried in a scratch copy: with the
+filter alone, `Update` on an entity built with another tenant's id took that row over. So the tenant is a concurrency
+token and a `SaveChanges` guard refuses foreign rows. Cost: one more interceptor and one more condition in each `UPDATE`.
+
+**D38 (2026-12-26, A3) — Row-level security gets its tenant when a connection opens, not in each transaction.**
+`data/postgresql` uses `SET LOCAL`, which would put every read into a transaction. Npgsql resets the connection before its
+next user, and a test shows it. Cost: this form does not work behind PgBouncer in transaction mode, which the text says.
+
+**D39 (2026-12-26, A3) — A skipped time moves forward and a repeated one is the first.** §4.9 left it open.
+`TimeZoneInfo.IsInvalidTime` missed gaps (Asunción, Windhoek), so the sample compares offsets of instants instead. Cost: a
+product that wants the second 03:30 says so.
 
 ---
 
@@ -797,6 +823,16 @@ Every task works in this repo, in `docs`, and runs alone: all of them add to the
 
 **Not in A3:** tax or fee rules; exchange-rate sources; a sharded or one-database-per-tenant design (`data-architect`).
 
+**As built (2026-12-26):**
+- **The files:** `backend/dotnet/skills/money-and-time/SKILL.md` (about 15,900 of 16,000 characters), registered in `.claude-plugin/marketplace.json` with one line, and `backend/dotnet/skills/database-code/references/tenancy-and-audit.md`. CHECK prints `OK` on both and on the eight other files whose text changed, BUILD has 0 warnings, LINT is at its baseline.
+- **The samples:** `src/Samples/MoneyAndTime/` (`Money`, `Currency`, `MoneyAllocator`, `Discount`, `MoneyBody`, `MoneyColumns`, `ZoneTimes`, `BusinessCalendar`, `SalesReport`) and `src/Samples/Tenancy/` (`CallerScope`, `CallerMiddleware`, `TenantIdentity`, `TenantGuard`, `TenantConnection`, `TenantPolicies`, `AuditInterceptor`, `AuditFields`, `SupplierWriter`, `SupplierArchiving`). No new package.
+- **The deliverable's tests:** `MoneyTests.Should_GiveTheFirstPartTheCent_When_AEuroIsSplitInThree`, `DiscountTests.Should_LoseNoCent_When_TenPercentOf999IsSpreadOverThreeLines`; `TenantDatabaseTests.Should_ShowOnlyTheOwnRows_When_ATenantReads` and `Should_ShowOnlyTheOwnRows_When_TheQueryForgetsEveryFilter` (row-level security); `AuditDatabaseTests.Should_KeepNoChange_When_TheAuditRowCannotBeWritten` and its reverse. `MoneyAndTime` has 79 unit and 2 database tests, `Tenancy` 9 and 26, on PostgreSQL 18; all pass.
+- **A defect found:** `MoneyAllocator` lost a cent when a negative amount was split (`-100` in three gave `-99`), and its property test generated only positive amounts. Both are fixed, and the class moved to `Samples.MoneyAndTime`.
+- **Broken on purpose in a scratch copy:** 54 changes. 49 made a test fail and 2 did not compile (a filter removed, made again as a filter that is always true: caught). Two survivors, `TenantGuard` for changed and deleted rows, got a test that now catches them. The last, `FORCE ROW LEVEL SECURITY`, stays: the owner in the container is a superuser, which no policy stops.
+- **Time zones:** `ZoneTimes.InstantOf` agreed with Python's `zoneinfo` in 194,446 cases, around every change of every zone from 2005 to 2029 (scratch program, not kept).
+- **Pointers** to the two files were added in `database-code/SKILL.md` (now 157 characters below its limit), `query-shapes.md`, `concurrency`, `outbox-and-messaging.md`, `api` and `auth0`. No rule file changed.
+- **Unverified:** container images without time zone data, PgBouncer, a trigger instead of the interceptor, SQL Server, a data migration under `FORCE`, and EF Core before 10 were read in documentation, not run. The middleware is tested as a class; its place in the pipeline is not.
+
 ### R1 — The agent decides on facts, says what it assumed, and gets a second reader
 
 **Stack:** `docs` · **Agent:** `general-purpose`
@@ -914,50 +950,7 @@ start.
 | user, after E1 | — | the user | E1 | G1 | the metered eval run (D7): one case first, then all |
 | user, after G1 | — | the user | G1 | none | update the plugin, restart, rerun `/be-dotnet:rules` in each project |
 
-Landed: S1, S2, S3, P1, P2, P3, A1, A2. Live below: A3, R1, R2, E1, G1.
-
-### A3 — Money, time zones, tenants and the audit trail (general-purpose, docs)
-
-````
-Depends on: A2
-Agent: general-purpose · Stack: docs
-
-You are improving the be-dotnet plugin of this repo, from docs/plans/021-be-dotnet-overhaul.md ("this plan").
-
-Deliverable: `backend/dotnet/skills/money-and-time/` is registered, `database-code/references/tenancy-and-audit.md` exists, and tests prove that a split loses no cent and that one tenant cannot read another's rows.
-
-Read, in this order:
-1. this plan's §4.9
-2. `backend/go/skills/money/SKILL.md`, for the shape
-3. `backend/dotnet/skills/rules/dotnet.md` and `dotnet-contracts.md`, the money and time rules
-4. `backend/dotnet/skills/database-code/references/query-shapes.md`, the query filter sample
-
-Build:
-- Write both files per §4.9 (gaps 59, 60, 62).
-- Tests with literal expected values: rounding at the midpoint, a three-way split, both daylight-saving changes, the audit row in the same transaction.
-
-Traps:
-- `Samples.UnitTesting` already has `MoneyAllocator` (equal split of minor units) and `CurrencyRounding`, shown in `unit-testing` and its property-test reference. Reuse them, or move them and update those fences.
-- `Math.Round` uses banker's rounding by default: name the mode every time.
-- `query-shapes.md` shows a named filter (`Samples.Queries.BillingFilters`) and says that raw SQL and `COPY` know no filters and that `IgnoreQueryFilters()` without a name drops the tenant's too. Point there. A filter in an `IEntityTypeConfiguration` reads the tenant through a context field: see Microsoft's query filter page.
-- `database-code/SKILL.md` has about 290 characters left, and it needs the pointer to your reference file.
-- For the audit row in the same transaction, `Samples.Concurrency.BookSeatHandler` adds the outbox row in one `SaveChangesAsync`, and `Samples.Tests.Persistence.CommitFault` loses the answer of a commit.
-- A worker and an outbox message have no request: `concurrency/SKILL.md`, "A worker", gives each item a scope, and that is where background work sets its tenant. `OutboxMessage` has no tenant column.
-- `tests/Samples.Tests/Queries/PlanCapture.cs` reads the plan of a query, for "the tenant leads each index".
-- `Samples.Api.CustomerIdentity` reads the customer from a claim that the policies require: take the tenant the same way. `Samples.Api.OrderPage` and the quotes hold prices as minor units (`long`).
-- A test that computes the expected amount with the same formula proves nothing.
-- `Samples.Caching.PriceListSource` takes the tenant as an argument and filters by hand, because a cache fill serves several requests. A tenant read from the request inside a fill is a leak: say so where the filter is taught, and point to `caching`.
-
-Not in this task: tax or fee rules; exchange-rate sources; a sharded or one-database-per-tenant design (`data-architect`).
-
-Gate (own tests only, never the unfiltered suite): CHECK on the two files; BUILD; UNIT and DB for `MoneyAndTime` and `Tenancy`; LINT.
-CHECK, BUILD, UNIT, DB and LINT are the commands defined in this plan's §3.
-Work that no check covers is reported as unverified. Look up any API, version or limit on its official page before you write it.
-
-Commit message: be-dotnet: money, time zones, tenants and audit trail
-
-Close out per the plan's "Close-out — every task" before you stop.
-````
+Landed: S1, S2, S3, P1, P2, P3, A1, A2, A3. Live below: R1, R2, E1, G1.
 
 ### R1 — The agent decides on facts, says what it assumed, and gets a second reader (general-purpose, docs)
 
@@ -985,6 +978,7 @@ Build:
 - Update `backend/dotnet/commands/be-dotnet.md` where it describes the steps.
 
 Traps:
+- New since this plan was written: `money-and-time/SKILL.md` loads for an amount, a rounding, a split, a business day or a time zone; `database-code/references/tenancy-and-audit.md` for a service with several tenants or a record of who changed what. `cognito` has no pointer to the second one.
 - Orientation in the agent file names "MediatR handlers and decorators", and its description and title still say 8/9 supported: correct both (D1, D2).
 - A plugin subagent can start another only when `Agent` is in its tools and the depth allows it. Read the page before you write the step, and keep the fallback in §4.10.
 - An agent restates no rule file and no plan protocol (house rule R17).
@@ -1035,6 +1029,7 @@ Traps:
 - `dotnet-lint.md` is v2 with six CA18xx ids, one of them (`CA1849`) for a rule section D may already have. `performance` adds what no analyzer sees: `ToList()` or `First()` on an EF query in an async method, a pool size that ignores the number of replicas, a command timeout longer than the request's.
 - `dotnet-api.md` is v3: rows are missing for a rate limit per caller with body size and request timeout, for named CORS origins, and for each input of `api/references/secure-coding.md`. H7 asks for a version segment, against D30: reword it. H9 and H11 fit; readiness does not check a Redis that is only a cache. `ValidateOnBuild` and `ValidateScopes` outside Development are taught in the skeleton and are in no rule file.
 - `concurrency` teaches what sections D and J may lack: `HttpClient.Timeout` set before `AddStandardResilienceHandler` is lost; a retry on an unsafe method; an inbox row written outside the transaction of its effect; a claim shorter than batch × publish timeout; a parked message nobody is told about; a worker that does not drain on stop; a lease taken for a lock. Look for the row first, then append.
+- `money-and-time` and `tenancy-and-audit.md` teach what sections D, E and I may lack: `MidpointRounding` named; split parts that sum to the whole, negative amounts included; a sum in SQL grouped by currency; a parse without culture and styles; an IANA zone checked at start; a day's end that is not `start + 24 h`. For tenants: the filter on every entity, proved over the model; the tenant first in every index; the tenant checked on writes too (D37); a job that sets its tenant; `IgnoreQueryFilters()` without a name. For the audit trail: the entry in the change's transaction; a list of fields never recorded; an `ExecuteUpdate` that leaves no entry. I12 and E11 exist: extend the search, do not repeat them. No rule file holds these yet, so cite the skill.
 - Checklist ids are permanent: append, never renumber or reuse.
 - The section index at the end of the checklist states row counts.
 - Hidden skills are not commands: the slash-command count in `CLAUDE.md` changes only if a command was added.
@@ -1076,6 +1071,7 @@ Traps:
 - be-dotnet has no `plugin.json`: it is an entry in `marketplace.json`. The target is the installed `be-dotnet@skills-library`, with `--eval-dir`; confirm on the page which copy of the cases it then reads.
 - Shell commands run sandboxed without network, so a case cannot restore packages. Grade files and answers, not builds.
 - A prompt that names the skill or the expected technique measures nothing.
+- `money-split`: ask for a refund too. A loop that only adds units loses the cent of a negative amount, as this repo's own sample did until A3.
 - If the documentation page has moved, find it from https://code.claude.com/docs/llms.txt.
 
 Not in this task: running `claude plugin eval` in any form (D7); evals for other plugins.

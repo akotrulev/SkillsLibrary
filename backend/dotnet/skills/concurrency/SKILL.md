@@ -96,7 +96,7 @@ public sealed class ReminderWorker(ReminderQueue queue, IServiceScopeFactory sco
 ```
 
 - **One item's failure ends that item.** An exception that leaves `ExecuteAsync` stops the whole host (the default since .NET 6). The filter lets only the cancellation of a shutdown through; `when (!ct.IsCancellationRequested)` alone would also let a real error out during a shutdown
-- **Each item gets its own scope.** A worker is a singleton, and a `DbContext` that failed to save is not used again
+- **Each item gets its own scope.** A worker is a singleton, and a `DbContext` that failed to save is not used again. With tenants, the item carries its own and the scope is told first (`../database-code/references/tenancy-and-audit.md`)
 - **`StopAsync` closes the queue, lets the rest run, and gives up when the host does.** Its token is the host's `ShutdownTimeout`, 20 s in the skeleton (`../api/references/service-skeleton.md`, "Shutdown"), shared by all services. They stop one after another in reverse order, the web server first, so no request writes into a closed queue
 
 ## At an interval

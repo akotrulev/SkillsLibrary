@@ -104,7 +104,7 @@ public static OutboxMessage Of<TEvent>(string type, TEvent payload, DateTimeOffs
 }
 ```
 
-- `Payload` is the contract with other teams: a record of its own, never the entity. New fields are optional (`dotnet-contracts.md`)
+- `Payload` is the contract with other teams: a record of its own, never the entity. New fields are optional (`dotnet-contracts.md`). In a service with tenants it names the tenant, or the consumer cannot know for whom it works
 - `Headers` holds the trace context of the request. `TraceHeaders` is in `observability/opentelemetry-dotnet`, "Messages and queues"
 - The index holds only what is still to be sent, so it stays small:
 

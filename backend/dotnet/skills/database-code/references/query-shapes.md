@@ -232,7 +232,7 @@ public async Task<IReadOnlyList<Guid>> DeletedBeforeAsync(DateTimeOffset before,
         .ToListAsync(ct);
 ```
 
-- **`IgnoreQueryFilters()` without a name drops all of them**, a tenant filter included
+- **`IgnoreQueryFilters()` without a name drops all of them**, a tenant filter included. How a filter reads the tenant, and what it does not protect: [`tenancy-and-audit.md`](tenancy-and-audit.md)
 - Names need EF Core 10. Before it an entity has one filter, and a second `HasQueryFilter` replaces the first: join the conditions with `&&`
 - A required navigation to a filtered entity is an inner join: the children of a deleted parent disappear with it
 - Raw SQL and `COPY` know no filters

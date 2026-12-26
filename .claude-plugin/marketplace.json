@@ -1123,6 +1123,7 @@
         "./backend/dotnet/skills/performance",
         "./backend/dotnet/skills/api",
         "./backend/dotnet/skills/concurrency",
+        "./backend/dotnet/skills/money-and-time",
         "./backend/dotnet/skills/unit-testing",
         "./backend/dotnet/skills/auth0",
         "./backend/dotnet/skills/cognito",

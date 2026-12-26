@@ -147,7 +147,7 @@ public async Task Should_RefundOnce_When_TheWindowIsOpen()
 [TestCase(0.004, 0.00)]
 [TestCase(-0.005, -0.01)]
 public void Should_RoundHalfAwayFromZero_When_AThirdDecimalIsPresent(decimal input, decimal expected) =>
-    Assert.That(CurrencyRounding.ToCents(input), Is.EqualTo(expected));
+    Assert.That(Money.Rounded(input, Eur).Amount, Is.EqualTo(expected));
 ```
 
 The rows are the boundary, just below it, and its negative. `[TestCaseSource]` for cases that need construction, `[Values]`/`[Combinatorial]` for small matrices. **One boundary per case.**

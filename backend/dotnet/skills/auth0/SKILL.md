@@ -109,7 +109,7 @@ public sealed record CurrentUser(string? Subject, string? TenantId, IReadOnlyLis
 }
 ```
 
-Handlers take the caller from `ClaimsPrincipal`, never by parsing the token again: the principal exists only after validation. Read a custom claim by its full namespaced name; a short name returns null without an error. The tenant and the user come from here, never from the request body.
+Handlers take the caller from `ClaimsPrincipal`, never by parsing the token again: the principal exists only after validation. Read a custom claim by its full namespaced name; a short name returns null without an error. The tenant and the user come from here, never from the request body; what the tenant then filters: `../database-code/references/tenancy-and-audit.md`.
 
 ## Outbound: Client Credentials (M2M)
 

@@ -15,6 +15,8 @@ An endpoint reads the request, calls one handler and turns the outcome into a st
 | JWT, policies, tokens for other APIs | `../auth0/SKILL.md` or `../cognito/SKILL.md` |
 | `ETag` and `304`, output caching | `../caching/SKILL.md` |
 | Timeouts below the request, compression, generated JSON | `../performance/SKILL.md` |
+| An amount or a date in a request or response | `../money-and-time/SKILL.md` |
+| Several tenants in one service | `../database-code/references/tenancy-and-audit.md` |
 | Work after the response, a call to another service | `../concurrency/SKILL.md` |
 
 ## Version policy

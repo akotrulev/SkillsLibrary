@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 The library's default persistence layer for .NET — **.NET 10 LTS / EF Core 10 primary, .NET 11 STS / EF Core 11 supported**.
 
-The samples are for PostgreSQL. **On SQL Server read [`references/sql-server.md`](references/sql-server.md) too**: its concurrency token, keyset paging and ids differ.
+The samples are for PostgreSQL. **On SQL Server read [`references/sql-server.md`](references/sql-server.md) too**: its concurrency token, keyset paging and ids differ. **Several tenants in one database, or a record of who changed what:** [`references/tenancy-and-audit.md`](references/tenancy-and-audit.md).
 
 ## Version policy
 
