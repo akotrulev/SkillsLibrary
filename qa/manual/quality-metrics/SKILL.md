@@ -97,7 +97,7 @@ What a test-case suite or a test plan reports about itself. These measure whethe
 | **Requirement coverage** | Basis lines (AC, BR, C, V, J) with ≥ 1 case ÷ basis lines | Gaps are listed with a reason, never left blank |
 | **Technique coverage** | Coverage items exercised ÷ items the technique defines ("decision table 5/5", "BVA 3-value") | The stopping criterion per technique |
 | **Suite balance** | Cases per layer; field validation as a share of all cases | Field share over a third = the suite tests the form, not the business |
-| **P1 automated** | P1 cases with an automated test ÷ P1 cases | The regression floor that runs without a person |
+| **P1 automated** | P1 cases with an automated test ÷ P1 cases not marked `manual` | The regression floor that runs without a person |
 
 ## Vanity / harmful metrics (avoid)
 

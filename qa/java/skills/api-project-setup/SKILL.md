@@ -164,6 +164,7 @@ The standards the shell must meet are the qa-java rule files, not a list here: `
 - **Tokens** are fetched once per identity in setup with `qa/java/skills/test-login-tokens` and passed to a client's constructor; never in a test, a client or `Env`.
 - **Allure**: the adapter, the HTTP filter and the base test's hook are wired; annotations, categories and publishing are `qa/reporting/java/skills/test-reports`'s.
 - **CI**: the host pipelines and their container lane are `qa/cicd/java/skills/ci-pipelines`.
+- **Lint**: `qa-java-lint.md` lists the rules Checkstyle enforces; the config file, the Gradle task and what each row misses are in [`references/lint.md`](references/lint.md).
 
 ## Setup checklist
 

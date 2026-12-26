@@ -49,7 +49,8 @@ code that make the missing tests hard to write. It reports; it never writes or e
 | **Missing** | No test reaches the change, or the only tests that reach it assert nothing about it. |
 
 - A test that would still pass with the change reverted is never *Covered*, however many lines it runs.
-- An acceptance criterion with no test is *Missing* even when every line is covered by unit tests of the parts.
+- An acceptance criterion with no test is *Missing* even when every line is covered by unit tests of the parts. A
+  criterion that is only a field's own rule is *Covered* by the unit test of that rule; it needs no API or UI test.
 - A test that breaks a house test rule (an `OR` assertion, a `try`/`catch` in the body, a sleep, conditional logic
   driving assertions) pins less than it seems: grade it *Partial* and say why.
 

@@ -7,13 +7,14 @@ using NUnit.Framework;
 namespace Example.UiTests.Tests;
 
 [AllureFeature("Orders")]
+[Category("orders")]
 public class RenderingTests : BaseTest
 {
-    private PageHtmlClient _pageHtml = null!;
+    private PageHtmlClient _pageHtmlClient = null!;
 
     public override BrowserNewContextOptions ContextOptions()
     {
-        var options = base.ContextOptions();
+        BrowserNewContextOptions options = base.ContextOptions();
         options.StorageStatePath = AuthSetup.UserState;
         return options;
     }
@@ -21,25 +22,23 @@ public class RenderingTests : BaseTest
     [SetUp]
     public void CreatePageHtmlClient()
     {
-        _pageHtml = new PageHtmlClient(Page.APIRequest);
+        _pageHtmlClient = new PageHtmlClient(Page.APIRequest);
     }
 
     [Test]
-    [Category("orders")]
     [Category("regression")]
     public async Task Should_RenderOrdersGridInRawHtml_When_OrdersPageIsServerRendered()
     {
-        var html = await _pageHtml.GetAsync("/orders");
+        PageHtml html = await _pageHtmlClient.GetAsync("/orders");
 
         Assert.That(html.Markup, Does.Contain("data-testid=\"Orders.Grid\""), "raw HTML of /orders");
     }
 
     [Test]
-    [Category("orders")]
     [Category("regression")]
     public async Task Should_MarkOrdersHtmlPrivate_When_OrdersPageIsPersonalised()
     {
-        var html = await _pageHtml.GetAsync("/orders");
+        PageHtml html = await _pageHtmlClient.GetAsync("/orders");
 
         Assert.That(html.CacheControl, Does.Contain("private"), "Cache-Control of /orders");
     }

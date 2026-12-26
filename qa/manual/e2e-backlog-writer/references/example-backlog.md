@@ -25,13 +25,14 @@ The request was "cover Studio with e2e tests". The application repo holds a Reac
 | 1 | E2E-001 | A member books a session and it shows under her bookings | J-2 · main | P1 | smoke | ui | qa-ui-dotnet | queued (walking skeleton) |
 | 2 | E2E-003 | A member who cancels with a day's notice gets her credits back | J-3 · main | P1 | smoke | ui | qa-ui-dotnet | queued |
 | 3 | E2E-004 | A member over her credits is charged the overage once at month end | J-4 · main | P1 | smoke | api, several calls | qa-api-dotnet | blocked: no way to run `MonthlyPostingJob` on demand |
-| 4 | E2E-005 | A member who books the last seat after someone else took it is refused and loses no credits | J-2 · exception | P1 | critical | ui | qa-ui-dotnet | queued |
-| 5 | E2E-006 | The credit cost and overage of a booking, per plan and session type | J-2 · rule set | P1 | critical | api | qa-api-dotnet | needs-cases |
-| 6 | E2E-007 | Credits returned on cancellation, by notice and booking state | J-3 · rule set | P1 | critical | api | qa-api-dotnet | needs-cases |
-| 7 | E2E-008 | A member who cancels inside a day gets no credits back | J-3 · alternate | P1 | critical | ui | qa-ui-dotnet | needs-oracle |
-| 8 | E2E-009 | A session staff publish can be booked by a member | J-5 · main | P1 | critical | ui | qa-ui-dotnet | blocked: no test ids on the staff session form |
-| 9 | E2E-010 | An account is locked after five wrong passwords | J-1 · exception | P2 | regression | api | qa-api-dotnet | queued |
-| 10 | E2E-011 | A wrong password is refused and opens no session | J-1 · exception | P2 | regression | ui | qa-ui-dotnet | queued, partial: `UiTests/Tests/LoginTests.cs:36` asserts the message, not that no session was opened |
+| 4 | E2E-012 | No route answers a caller who may not use it: signed out, member, staff | the API · route walk | P1 | critical | api | qa-api-dotnet | queued |
+| 5 | E2E-005 | A member who books the last seat after someone else took it is refused and loses no credits | J-2 · exception | P1 | critical | ui | qa-ui-dotnet | queued |
+| 6 | E2E-006 | The credit cost and overage of a booking, per plan and session type | J-2 · rule set | P1 | critical | api | qa-api-dotnet | needs-cases |
+| 7 | E2E-007 | Credits returned on cancellation, by notice and booking state | J-3 · rule set | P1 | critical | api | qa-api-dotnet | needs-cases |
+| 8 | E2E-008 | A member who cancels inside a day gets no credits back | J-3 · alternate | P1 | critical | ui | qa-ui-dotnet | needs-oracle |
+| 9 | E2E-009 | A session staff publish can be booked by a member | J-5 · main | P1 | critical | ui | qa-ui-dotnet | blocked: no test ids on the staff session form |
+| 10 | E2E-010 | An account is locked after five wrong passwords | J-1 · exception | P2 | regression | api | qa-api-dotnet | queued |
+| 11 | E2E-011 | A wrong password is refused and opens no session | J-1 · exception | P2 | regression | ui | qa-ui-dotnet | queued, partial: `UiTests/Tests/LoginTests.cs:36` asserts the message, not that no session was opened |
 
 ## 3. Already covered
 | ID | Row | Journey · flow | P | Tier | Test (`file:line`) |
@@ -80,7 +81,7 @@ J-2 · exception flow · P1 · critical · ui · qa-ui-dotnet
 | E2E-009 | Test ids on the staff session form (`missing-testids.md` rows 12–19) | fe-react | J-5's main flow |
 
 ## 6. Pushed down · Later · Not journeys
-- **Pushed down:** rounding of a half-credit overage is `OverageCalculator`'s: unit tests, be-dotnet.
+- **Pushed down:** rounding of a half-credit overage is `OverageCalculator`'s, and the required and length checks of the session form are the API's: unit tests, be-dotnet.
 - **Later:** J-5 edit and unpublish a session; J-1 password reset.
 - **Not journeys:** `/settings/theme`, `/about`, `/staff/audit-log` (read-only views with no business outcome).
 
@@ -96,5 +97,6 @@ J-2 · exception flow · P1 · critical · ui · qa-ui-dotnet
 - **The documents did most of step 1.** Three runbooks and three feature pages named four of the five journeys; the sitemap gave J-5 and every test id, so the code was read only for the write endpoints and the job.
 - **The queue is not the score order.** J-4 scores below J-1, but it is a smoke row by impact and sits third. It is blocked, so the build takes E2E-005 after E2E-003 while the backend agent adds the trigger.
 - **Two rows are not built from cards.** E2E-006 and E2E-007 are rule sets: they wait for `qa-test-case-designer`'s suites and their worked numbers.
+- **One row covers access for every route** (E2E-012), so no journey carries a `401` or `403` row of its own.
 - **One row waits for an answer.** E2E-008's only evidence is what staging does, and its figure was not confirmed.
 - **Smoke holds four tests**: E2E-001, 002, 003 and 004, inside the budget of ten.

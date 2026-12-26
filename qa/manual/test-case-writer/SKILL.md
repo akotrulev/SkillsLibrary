@@ -30,7 +30,7 @@ Cases are grouped under these headings, **written in this order**, each heading 
 | 2 | **Rules and calculations** (`rule`) | Each business decision gives the intended outcome; each figure is the right figure | One case per rule, and per branch of each formula, with worked numbers |
 | 3 | **States and permissions** (`state`) | What may happen to a thing in each state, and who may do it | Each transition, each refused one, each role |
 | 4 | **Data · Interactions · Temporal · Concurrency** | What the feature sets off elsewhere and shares with others (the basis's §8) | As `cross-feature-test-design` derived |
-| 5 | **Field validation** (`field`) | Each input accepts what is valid and refuses what is not | Written last, parameterized, **at most a third of the suite** |
+| 5 | **Field validation** (`field`) | Each input accepts what is valid and refuses what is not | Written last, parameterized, marked `manual`, **at most a third of the suite** |
 
 An error-guessing case sits in the group whose behaviour it probes.
 
@@ -44,7 +44,7 @@ An error-guessing case sits in the group whose behaviour it probes.
 6. **Factor shared preconditions into one Setup**: environment, seeded data, accounts, flags, named budgets. A case's `Preconditions` hold only its *delta*. State that must be *re-established* (a counter reset) is the case's first step: a precondition describes state, it does not act.
 7. **Write the Cleanup** that restores the starting state, or says "No residual state — nothing to clean".
 8. **IDs** `TC-<FEATURE>-<NNN>`, never renumbered.
-9. **Tag each case.** **Priority**: **P1** = the main path of every journey, every rule or figure that moves money, an entitlement or irreversible data, and the basis's top-risk conditions; P1 is the regression floor and what gets automated first · **P2** = every other in-scope condition · **P3** = error guessing and `#assumption` cases awaiting confirmation. A field-format case is P1 only when something of value depends on it. **Type**: `positive` (the system accepts) or `negative` (it refuses). **Technique** with its coverage level. **Source**: the basis line (`J-1`, `BR-2`, `C-1`, `V-3`, `AC2`), a plan row (`TP-012`), or `#observed <evidence>` / `#assumption`.
+9. **Tag each case.** **Priority**: **P1** = the main path of every journey, every rule or figure that moves money, an entitlement or irreversible data, and the basis's top-risk conditions; P1 is the regression floor and what gets automated first, `manual` cases aside · **P2** = every other in-scope condition · **P3** = error guessing and `#assumption` cases awaiting confirmation. A field-format case is P1 only when something of value depends on it. **Type**: `positive` (the system accepts) or `negative` (it refuses), with ` · manual` added on a case a person runs and nobody automates: a field's own validation, an unknown id, paging, sorting, one screen's rendering. The developer's unit tests hold the first two; a limit the business sets is a rule, not a field. **Technique** with its coverage level. **Source**: the basis line (`J-1`, `BR-2`, `C-1`, `V-3`, `AC2`), a plan row (`TP-012`), or `#observed <evidence>` / `#assumption`.
 10. **Run the balance check**, fix what it finds, then emit the suite and the coverage summary.
 
 ### Standalone fallback — no coverage-item list yet
@@ -152,7 +152,7 @@ Run before emitting; fix every row that fails.
 
 ## Lint mode
 
-Existing cases are linted (findings only) and ranked for automation by `references/lint-and-automation-score.md`.
+Existing cases are linted (findings only) and, `manual` ones aside, ranked for automation by `references/lint-and-automation-score.md`.
 
 ## Example
 

@@ -6,6 +6,7 @@ using NUnit.Framework;
 namespace Example.UiTests.Tests;
 
 [AllureFeature("Login")]
+[Category("login")]
 public class LoginTests : BaseTest
 {
     private LoginPage _loginPage = null!;
@@ -21,7 +22,6 @@ public class LoginTests : BaseTest
     }
 
     [Test]
-    [Category("login")]
     [Category("smoke")]
     public async Task Should_GreetUser_When_CredentialsAreValid()
     {
@@ -31,7 +31,6 @@ public class LoginTests : BaseTest
     }
 
     [Test]
-    [Category("login")]
     [Category("regression")]
     public async Task Should_ShowInvalidCredentialsError_When_PasswordIsWrong()
     {

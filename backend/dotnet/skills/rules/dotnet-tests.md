@@ -4,13 +4,14 @@ paths:
   - "**/*.{Application,Domain,Infrastructure}.Tests/**/*.cs"
 ---
 
-<!-- be-dotnet rules v3 (2026-12-10): unit tests. Installed by /be-dotnet:rules; edit the paths above to this project's unit-test projects (integration and E2E suites belong to qa-dotnet). -->
+<!-- be-dotnet rules v4 (2026-12-26): unit tests. Installed by /be-dotnet:rules; edit the paths above to this project's unit-test projects (integration and E2E suites belong to qa-dotnet). -->
 
 # .NET unit test standards
 
-Severity tags as in the core .NET rules: **blocker**, **major**, **minor**, **nit**. The codebase wins where it consistently does otherwise.
+Severity tags as in the core rules. The codebase wins where it consistently does otherwise.
 
 - A unit test constructs the class under test directly (NUnit, NSubstitute, `Assert.That`). No `WebApplicationFactory`, Testcontainers or real connection string; that is the `qa-api-dotnet` suite. *major*
+- Field validation and the unknown id are proven here, one `[TestCase]` row per rule: no API suite repeats them. *major*
 - Never `UseInMemoryDatabase` to test a repository or a query; the integration lane uses the real engine. *major*
 - Names state behaviour: `Should_<Outcome>_When_<Condition>`. *minor*
 - One logical assertion per test, grouped with `Assert.Multiple`, and each assertion expects one value, never "this or that". *major*

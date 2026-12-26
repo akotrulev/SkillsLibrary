@@ -2,7 +2,7 @@
 
 The set every endpoint inherits. Defined **once** per API, referenced per endpoint as **"standard set, plus —"**. An endpoint block lists only what is *additional* or *deliberately omitted*.
 
-Two reasons this is a catalog and not per-endpoint prose: an API where 40 endpoints each describe their own 401 will have 40 slightly different 401s, and a catalog is directly usable as a negative-test matrix by `qa-api-<stack>`.
+Two reasons this is a catalog and not per-endpoint prose: an API where 40 endpoints each describe their own 401 will have 40 slightly different 401s, and a catalog tells the backend agent which refusals its unit tests must prove.
 
 ---
 
@@ -172,7 +172,7 @@ Rules:
 | V8.5 | Shutting down / not ready | 503 | Readiness probe is separate from liveness |
 | V8.6 | Endpoint routed but not yet implemented (a contract-task stub) | 501 | `application/problem+json`, `type` slug `not-implemented`, `detail` naming the task that implements the endpoint (`"B3"`) |
 
-**V8.6 is the stub response, and a stub answers exactly this and nothing else.** It belongs to the standard set: it is never listed per endpoint, and it exists only while the stub does — the task that implements the endpoint removes it. The stub declares the endpoint's real response types, so the OpenAPI asset generated from it is complete. Acceptance tests written against a stub are red on this response and never assert it.
+**V8.6 is the stub response, and a stub answers a permitted caller exactly this and nothing else.** It carries the endpoint's authorization, so any other caller gets the `401` or `403` of sections 3 and 4. It belongs to the standard set: it is never listed per endpoint, and it exists only while the stub does — the task that implements the endpoint removes it. The stub declares the endpoint's real response types, so the OpenAPI asset generated from it is complete. Acceptance tests written against a stub are red on this response and never assert it.
 
 **A validation failure is never a 500.** If an unmapped input can crash the handler, that is a missing rule from sections 1–2, not a server error.
 
@@ -205,4 +205,15 @@ Then, per endpoint, write only **"standard set, plus —"** with a small table o
 
 ## Handoff to testing
 
-This catalog *is* the negative-test matrix. `qa-api-<stack>` gets, mechanically: one 401 case per section-3 row, one 403 case per section-4 row (V4.2 is `qa-security`'s BOLA suite), an exists/visible/state triple per id per endpoint, a duplicate case per unique constraint, an illegal-transition case per missing state arrow, and a boundary pair per numeric/length/collection bound (BVA at min−1/min and max/max+1). A rule with no test is either untestable — say so — or missing coverage.
+Each section has one place that proves it. An automated API suite holds rules and access only.
+
+| Sections | Proven by |
+|---|---|
+| 1, 2 (shape, fields) and V5.1 (the id does not exist) | The backend agent's unit tests: one row per rule, a boundary pair per bound (min−1/min, max/max+1). What the framework refuses by itself (a malformed body, a wrong media type) needs no test |
+| 9 (paging, sorting) | Manual cases; the clamp and the sort allowlist, where the project's code holds them, by its unit tests |
+| 3 and V4.1 (who may call the route) | `qa-api-<stack>`: one route walk per API, never a test per endpoint. The token rows V3.2–V3.8 belong to the authentication configuration, so once per API, never per endpoint |
+| V4.2–V4.5, V5.2, V5.3 (whose data, a named permission) | `qa-api-<stack>`: one test per decision, the refusal leaving the record as it was. V4.2's full suite is `qa-security`'s |
+| V5.4 and section 6 (states, duplicates, invariants) | `qa-api-<stack>`: one test per rule, its variants as rows |
+| 7, 8 (rate limits, server errors) | A rate limit the business sets: `qa-api-<stack>`. The rest: the backend's own tests |
+
+A rule with no test is either untestable (say so) or missing coverage.

@@ -35,6 +35,7 @@ Confirm at most 2–3; infer the rest from the suite.
 | Expected Result | `Then` (+ `And` for additional observable outcomes) |
 | Test Data | Inline step parameters, or an `Examples:` table when ≥2 rows share one behavior |
 | Priority (P1/P2/P3) | Tag `@p1` / `@p2` / `@p3`; every `@p1` also gets `@regression` — P1 is the suite's regression floor |
+| Type marked `manual` (a field's own check, paging, rendering) | No scenario: listed as manual in the Traceability line |
 | Type (positive/negative) | Tag `@negative` (positive needs none); add `@boundary` when the Technique column says BVA, `@edge` when it says error guessing |
 | Technique (EP/BVA/…) | Drives Outline-vs-scenarios choice (see #4) and the `@boundary`/`@edge` tags above; not a tag itself |
 | Source (`AC2` / `BR-1` / `J-1` / `C-2` / `TP-012` / `#observed` / `#assumption`) | Tag `@AC-<n>` / `@BR-<n>` / `@J-<n>` / `@C-<n>` / `@TP-<n>` on each scenario so traceability survives into living docs; `#assumption` cases get `@assumption` and stay out of `@regression` until confirmed |
@@ -117,11 +118,11 @@ Feature: Login
 
 3. A **Cleanup handoff** note: the suite's Cleanup block verbatim, flagged for the binding skill to implement as an `After`/`@AfterScenario` hook (never as Gherkin steps).
 
-4. A **Traceability** line: every TC-ID and AC accounted for, gaps marked ⚠️.
+4. A **Traceability** line: every TC-ID and AC accounted for, `manual` cases listed as such, gaps marked ⚠️.
 
 ## Procedure
 
-1. Read the test-case suite. Map the Coverage Summary so every AC and TC-ID has a home.
+1. Read the test-case suite. Map the Coverage Summary so every AC and TC-ID has a home; a case marked `manual` gets no scenario.
 2. Group cases into features (by `TC-<FEATURE>-` prefix unless told otherwise).
 3. For each feature, identify the shared precondition(s) → `Background`.
 4. For each case: choose Scenario vs Scenario-Outline (decision #4), write declarative steps (#2), and reuse/parameterize against the running Step Catalog (#5).

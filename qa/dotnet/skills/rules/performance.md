@@ -3,7 +3,7 @@ paths:
   - "**/*{PerfTests,PerformanceTests,LoadTests}/**/*.cs"
 ---
 
-<!-- qa-dotnet rules v1 (2026-11-03): performance. Installed by /qa-dotnet:rules; edit the paths above to where this project keeps its NBomber suites. -->
+<!-- qa-dotnet rules v2 (2026-12-26): performance. Installed by /qa-dotnet:rules; edit the paths above to where this project keeps its NBomber suites. -->
 
 # NBomber load-test standards
 
@@ -18,5 +18,6 @@ The tag after a rule is the severity a review reports: **blocker**, **major**, *
 - Never against production; state-changing load only on staging or a dedicated environment, with ids namespaced per run. *blocker*
 - Keep the default warm-up for production-shape runs. *minor*
 - `DataFeed.Constant` for per-user identity, with at least as many items as copies; `ctx.Random`, never `Random.Shared`, for reproducible data. *minor*
+- Explicit local types, never `var`. *minor*
 - Async all the way in scenario bodies, no `.Result` or `.Wait()`; no `Console.WriteLine` on the hot path. *blocker; minor for logging*
 - Reports go to a report folder published as a CI artifact, never the repo root. *minor*

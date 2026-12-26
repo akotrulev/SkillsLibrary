@@ -17,9 +17,9 @@ card or case is the specification; this file is the shape its test takes.
 | Must not happen | Its own assertion: a count of exactly one, a figure that did not move | Leaving it to the positive assertion |
 | Cleanup | `[TearDown]`, through the client | A `try`/`finally` in the body |
 
-The test also carries its area category, its one tier category (`qa/manual/suite-tiers`: `smoke`,
-`critical` or `regression`), `[AllureStory]` opening with the row or case id, and `[AllureSeverity]` from
-its priority: P1 `critical`, P2 `normal`, P3 `minor`.
+The test carries three attributes: `[Test]`, its one tier category (`qa/manual/suite-tiers`: `smoke`,
+`critical` or `regression`) and `[AllureTms]` with the row or case id. Its area category, `[AllureFeature]` and
+`[AllureStory]` sit on the class. Severity is not written: it follows the tier.
 
 ## Rules of the shape
 
@@ -47,6 +47,7 @@ Confirmed and the session has 5 seats taken; she has one booking of it, not two.
 
 | File | Holds |
 |---|---|
-| [`../assets/SessionsClient.cs`](../assets/SessionsClient.cs) | The client on `Page.APIRequest`: create, read back, delete; each call asserts its exact status, and a body that does not fit names the property path |
+| [`../assets/SessionsClient.cs`](../assets/SessionsClient.cs), [`../assets/Session.cs`](../assets/Session.cs) | The client on `Page.APIRequest`: create, read back, delete |
+| [`../assets/BaseApiClient.cs`](../assets/BaseApiClient.cs) | What every such client shares: each call asserts its exact status, and a body that does not fit names the property path |
 | [`../assets/SessionsPage.cs`](../assets/SessionsPage.cs), [`../assets/SessionPage.cs`](../assets/SessionPage.cs), [`../assets/BookingsPage.cs`](../assets/BookingsPage.cs) | The three screens; `OpenAsync` and `OpenMyBookingsAsync` return the page they land on |
 | [`../assets/BookingJourneyTests.cs`](../assets/BookingJourneyTests.cs) | The test: setup and cleanup through the client, the steps in the body with the card's checkpoint, the effect on the screen, the seat count read back, the single booking |

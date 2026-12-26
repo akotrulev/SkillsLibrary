@@ -10,7 +10,7 @@ public sealed class LoginPage
     public LoginPage(IPage page)
     {
         _page = page;
-        var form = page.GetByTestId("Login.Form").Describe("Sign-in form");
+        ILocator form = page.GetByTestId("Login.Form").Describe("Sign-in form");
         _signInForm = new SignInForm(form);
         Error = form.Locator(page.GetByRole(AriaRole.Alert)).Describe("Sign-in error");
     }

@@ -83,7 +83,8 @@ A row is one thing worth its own test, id `E2E-<nnn>`, never renumbered. In scor
 
 - **the main flow** of every journey;
 - for a journey with impact 3, also **each exception the business must survive** (a declined payment then a retry, a seat taken between viewing and booking) and **each alternate flow that ends in a different business outcome**;
-- **one row per rule set or calculation** the journey depends on ("the fee tiers of checkout"), which step 5 sends below the UI.
+- **one row per rule set or calculation** the journey depends on ("the fee tiers of checkout"), which step 5 sends below the UI;
+- **one route-walk row per API** (who may call each route), P1, the first `critical` row.
 
 A journey with impact 1 or 2 gets its main flow now; its other flows are one line each under *Later*.
 
@@ -101,8 +102,9 @@ The lowest level that can prove the row.
 |---|---|---|---|
 | A flow a person walks through screens: the wiring of UI, API and data | `ui` | `qa-ui-<stack>` (`qa-mobile-<stack>`, `qa-desktop-<stack>` for those clients) | Its journey card |
 | A flow with no screen of its own, or whose outcome forms between services (an API product, a webhook, a job) | `api`, several calls | `qa-api-<stack>` | Its journey card |
-| A rule set, a calculation, a permission matrix, field validation | `api`, one endpoint, parameterized | `qa-api-<stack>` | A test-case suite from `qa-test-case-designer`: status `needs-cases` |
-| Logic reachable in-process | none | the developer's unit tests | listed under *Pushed down* |
+| A rule set or a calculation | `api`, one endpoint, parameterized | `qa-api-<stack>` | A test-case suite from `qa-test-case-designer`: status `needs-cases` |
+| Who may call each route | `api`, the route walk | `qa-api-<stack>` | The OpenAPI document and the roles |
+| Field validation, an unknown id, logic reachable in-process | none | the developer's unit tests | listed under *Pushed down* |
 
 **Done when** every row names one level and one executor that resolves to an agent of the installed plugin.
 
@@ -189,7 +191,7 @@ J-<n> · <main | exception | alternate> flow · P<n> · <tier> · <level> · <ex
 ## 7. Open questions
 ```
 
-Sections 1 to 3 and 5 to 7 fit three pages; the cards come to about ten lines each.
+Sections 1 to 3 and 5 to 7 fit three pages; a card takes about ten lines.
 
 ## Building from the backlog
 
@@ -202,8 +204,8 @@ An automation agent handed a saved backlog reads [`references/building-from-the-
 - **The user's "must never break" answer outranks the formula.** A journey they named is impact 3.
 - **One UI test per flow.** Variation by data is a parameterized API test; a second UI test needs a different business outcome.
 - **Blocked is not skipped.** A blocked row stays in the queue at its rank with its owner named.
-- **The backlog orders work; it does not replace design.** Rule, calculation and field rows are built from a test-case suite, and a feature delivered through a plan keeps its own test plan.
+- **The backlog orders work; it does not replace design.** Rule and calculation rows are built from a test-case suite, and a feature delivered through a plan keeps its own test plan.
 
 ## Example
 
-A worked backlog for a class-booking product (five journeys, eleven rows, two blockers, three cards) is in [`references/example-backlog.md`](references/example-backlog.md).
+A worked backlog for a class-booking product (five journeys, twelve rows, two blockers, three cards) is in [`references/example-backlog.md`](references/example-backlog.md).

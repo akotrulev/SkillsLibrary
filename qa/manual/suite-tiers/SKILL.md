@@ -30,7 +30,9 @@ P1, P2 and P3 are the priorities `qa/manual/test-case-writer` defines (Procedure
 
 - **Smoke is a budget.** It answers "can the business run on this build" in five minutes, so a test enters only by displacing a less valuable one once the budget is full. Importance alone places a test in `critical`.
 - **A smoke test is one main flow**: preconditions seeded through the API, the flow walked once, the business effect asserted. Alternate and exception flows are `critical` or `regression` tests of their own.
-- **A rule's branches are tested below the UI.** A decision table, a formula or a permission matrix runs at the API (or as a unit test the developer owns), one parameterized test, in the tier its priority gives. A UI test per branch is a finding: one UI test per flow.
+- **A rule's branches are tested below the UI.** A decision table or a formula runs at the API (or as a unit test the developer owns), one parameterized test, in the tier its priority gives. A UI test per branch is a finding: one UI test per flow.
+- **The route walk is `critical`.** It is the one test of who may call each route, and an open route is a P1 defect.
+- **A field's own validation, paging, sorting and one screen's rendering have no tier**: they are not automated here (`CLAUDE.md`, "Test code rules"). An existing test of one is tagged `regression` and reported as a candidate to delete.
 - **A lane runs more than its tier while the time is free.** A suite that finishes whole in under 5 minutes (most API suites) runs whole on every PR; its tier filter is switched on the day it passes that. The tags are written from the first test either way.
 - **A quarantined smoke or critical test leaves its journey unprotected.** Quarantine follows `qa/reporting/<stack>/skills/flaky-test-quarantine`; the journey then goes on the tracked list as a P1 gap the same day, above every regression row.
 - **An existing suite with no tiers** is tagged in one pass: tests of ranked journeys by the procedure above, every other test `regression`. No test stays untagged.

@@ -9,7 +9,7 @@ user-invocable: false
 
 What a Swagger document would say about one feature, written at design time in a form a human can review: three levels (**service → resource → endpoint**), a one-line purpose and auth requirement per endpoint, typed request and response bodies, and every error the endpoint can return, most of them inherited from a **catalog defined once** rather than re-listed per endpoint.
 
-The section has two audiences and both matter: the `be-<stack>` agent that implements it, and the `qa-api-<stack>` agent that writes contract tests against it. The validation catalog is, on purpose, a ready-made negative-test matrix.
+The section has two audiences and both matter: the `be-<stack>` agent that implements it, and the `qa-api-<stack>` agent that writes acceptance tests against it. The validation catalog says which of them proves each refusal (its "Handoff to testing").
 
 `/product:plan-feature` reads this file in its step 8 when the feature adds or changes an endpoint, after the `## Data model`, and writes the result as one section of the spec. The user's approval of the spec is the gate; there is no other.
 
@@ -106,8 +106,8 @@ One block per new endpoint; one delta block per changed one. The typed tables ar
 
 Rules:
 
-- **Every endpoint names the acceptance criteria it proves** on an `**Acceptance:**` line under `**Auth:**`, citing the spec's own `AC<k>`. Every criterion with an outcome visible at the API lands on at least one endpoint; an endpoint with no criterion is either a missing criterion or an endpoint nobody asked for. A `Q` task writes its tests from this line, citing `<spec path> AC<k>`.
-- **The `not-implemented` stub response (catalog V8.6) is never listed per endpoint.** It is part of the standard set and exists only while a contract-task stub does.
+- **Every endpoint names the acceptance criteria it proves** on an `**Acceptance:**` line under `**Auth:**`, citing the spec's own `AC<k>`. Every criterion with an outcome visible at the API lands on at least one endpoint; an endpoint with no criterion is either a missing criterion or an endpoint nobody asked for. A `Q` task writes its tests from this line, citing `<spec path> AC<k>`: one for each criterion that states a rule or an access decision. A criterion that is only a field's own rule is proven by the backend's unit tests.
+- **The `not-implemented` stub response (catalog V8.6) is never listed per endpoint.** It is part of the standard set and exists only while a contract-task stub does. The stub enforces the block's `**Auth:**` line from the start, so the route walk can check it.
 - **"Standard set, plus —" is the required form.** Never re-list 401/403/404/400 per endpoint; state only what is *additional or different*. A deliberate omission (a public health check has no 401) is a delta too.
 - **Every request field maps to something real:** a column in `## Data model`, a computed value or a named external input.
 - **Every screen data need maps to a response field:** walk `## Experience`'s data-needed lines; a need with no field is a missing endpoint or an undeclared computed field, and a response field nothing reads is a candidate for removal.

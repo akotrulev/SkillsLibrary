@@ -7,8 +7,10 @@
 - **Rules are short, said once, and shown** with a good and a bad example where they are misread.
 - **Every sample obeys the rules**, and a script fails when one does not.
 
-**Status:** `L1` is built: the sample checker, the parser and both baselines (1,396 .NET findings, 832 Java). Next: `R1` and
-`R2`, side by side. Unverified: nothing of `L1`; no rule, skill or sample has changed yet.
+**Status:** `L1`, `R1`, `R2`, `W1` and `S1` are built: the sample checker with both baselines (1,353 .NET findings, 832 Java), the
+rule files of both stacks, the shared text on what is automated, and the .NET `test-shapes` with the sample API they run against.
+Next: `S2` and `W2`, side by side. Unverified: whether agents follow the new text (`E1`); the .NET data-check, UI and journey shapes, which
+build and have not run; each task's `As built` lists the rest. The writers and agents do not point at the shapes until `W2` and `W3`.
 
 **Test design:** none. The plan serves no stories: it changes skill text, agents, manifest entries and repo tools. The
 checks are the sample checker (§6), the shape projects that run against a sample API (§4), and the sweep in `G1`.
@@ -347,6 +349,44 @@ text is unverified until then.
 
 The code both scripts share is a third file, `tools/qa_samples.py`, which §6 does not name.
 
+**D11 — How the Java rule files read §3 (2026-12-26, R2).** Two rules of today did not fit §3 as written:
+- *Comments on a test.* `qa-java.md` allowed a one-line comment on a test for a defect id, an instructed deviation or a
+  value's source; §3 rules 2 and 4 and C13 allow none. The defect id is now `@Issue`; the other two go on a constant or the
+  class. Cost: a deviation is one step away from the test it concerns.
+- *Attributes.* In TestNG the tier is a group and the case id a `description`, both inside `@Test`. So §3 rule 4 reads "at
+  most two annotations beside `@Test`", which leaves room for `@Issue` and `@Flaky` on a quarantined test.
+
+**D12 — StyleCop is the stable 1.3.180, configured in `.editorconfig` only (2026-12-26, R1).** §7 asks for a `stylecop.json`,
+and the task expected an old stable release beside a long-lived beta. NuGet has had a stable 1.3.180 since 2026-11-10,
+which reads C# 8 to 15, so no beta is pinned. Its documentation recommends `.editorconfig` for every setting, and
+`stylecop.json` wins where both exist, so a second file would only be a second place to look. Cost: a project that already
+has a `stylecop.json` keeps it. Two things follow: `SA1649` (a file is named after its type) is switched back on when the
+documentation category goes off, and the suite's `.editorconfig` and `Directory.Build.props` sit in the folder above the
+suite projects, so the `var` ban does not reach the application's code.
+
+**D13 — What §2 left open in the shared texts (2026-12-26, W1).**
+- *The mark.* A case nobody automates says ` · manual` after its `Type` (`negative · manual`). A new column would have
+  changed every CSV import. Feature files give such a case no scenario.
+- *The walk's tier.* `suite-tiers` makes the route walk `critical`. It has no test case, so the procedure would have put it
+  in `regression`. A backlog holds one walk row per API, the first `critical` one.
+- *The validation catalog.* It called itself the negative-test matrix and asked `qa-api-<stack>` for one `401` case per row and
+  a boundary pair per bound. It now has a table of who proves each section. A project's own copy in
+  `docs/specs/validation-catalog.md` keeps the old text until someone replaces it.
+- *Left alone.* The route-wide checks of `experience-plan/references/rendering-strategy.md` (raw HTML, cache headers, deep links)
+  stay acceptance tests: they check a delivery rule on every route, not how one screen looks. Cost: an agent may read them
+  as rendering tests, which §2 excludes.
+
+**D14 — How the .NET shapes read §4 and §5 (2026-12-26, S1).**
+- *Four walk tests, not three.* No token, customer, operator, and one that asserts every route has a line in
+  `route-access.json`. A missing line then fails under its own name too; the walk treats such a route as closed to everyone.
+- *A policy line holds a list of verbs*, not one, and the longest prefix decides. Cost: a line is a little wider to read.
+- *The BDD shape drives the API*, since no screen runs against the sample. "One binding per control" reads as one per field.
+  Its feature proves another rule than the NUnit shapes, because a scenario has no NUnit twin.
+- *The sample API has more than §4 lists:* pack and ship routes, a delivery note and a `400` for a quantity under 1. The flow
+  needs a sequence of two calls, and the evals of §8 need a field rule to leave out.
+- *Production is refused by name:* the probe reads `TEST_ENVIRONMENT`, which has no default, and stops on `prod…`. Cost: an
+  environment named otherwise is not recognised.
+
 ---
 
 ## Answered questions (2026-12-26)
@@ -434,6 +474,28 @@ exemption file per stack. Nothing under `qa/` changed.
 
 **Not in R1:** the audit checklist (W2); the scaffolds (T1); any sample outside the rule files.
 
+**As built (2026-12-26):** the eleven rule files edited, `automation.md` rewritten, the new `qa/dotnet/skills/rules/analyzers.md`, and its reference
+`qa/dotnet/skills/api-project-setup/references/analyzers.md` with the props file, `.editorconfig`, banned symbols and traps.
+`rules/SKILL.md` reads the lint table from `analyzers.md`; the catalog's lint line names it. StyleCop: D12.
+- **Sizes** (`wc -c`): `automation.md` 5,999, the largest other file 2,500 (`page-objects.md`), `suite-config.md` 1,954 (was 8,198).
+- **Gate:** `qa-sample-lint.py` on the rule files and the new reference `0 findings`; `qa-sample-parse.py` `0 new, 0 known`; LINT
+  as recorded in §6, no new line; the .NET baseline unchanged at 1,396.
+- **Analyzer proof:** the reference's three files were extracted into a scratch project (SDK 10.0.405, NUnit 4). A client, DTO,
+  builder, page object and test in the house style build with 0 warnings. A file that breaks the rows fails with `IDE0008`,
+  `RS0030`, `CA1031`, `CS4014`, `NUnit1012`, `VSTHRD100`, `VSTHRD103` and `VSTHRD110`; with `EnforceCodeStyleInBuild` off, no
+  `IDE0008`. `VSTHRD103` is new to the table: it reports a blocking wait in an async method, where `VSTHRD002` does not.
+- **Rules removed on purpose:** the `401` test per endpoint and the lone `401` status check (D1); the check of echoed and
+  server-set fields (D2); story and severity on every test (D5). A test-case id is now the one id attribute.
+- **Rules that moved:** a readable deserialization failure to `api.md`; the four-field builder and no repeated literals to
+  `test-data.md`; "created at first use, callers not counted" to `page-objects.md`; a suppression's reason to `analyzers.md`. Each
+  file's `Thread.Sleep` and `Task.Delay` ban now stands in `automation.md` only, as do explicit types; `performance.md` states
+  explicit types itself because the core file does not load there.
+- **Dropped as said elsewhere or obvious:** "move the step onto its owning object" (comments), "no mega `Steps.cs`" and "not
+  redeclared" (`bdd.md`), "never in a production assembly" (`test-data.md`), "no validation" in a DTO (`api.md`), deletion in
+  `[TearDown]` in `web-ui.md` (`automation.md` has it). An XML doc that restates a name is *minor* now, was *nit*.
+- **Unverified:** whether StyleCop stays quiet on Reqnroll's generated files, and on .NET 8 and 9 SDKs; whether agents follow the text.
+  The `test-shapes` skill `api.md` points at does not exist until `S1`.
+
 ### R2 — The Java rule files: shorter, said once, TestNG assertions
 
 **Stack:** `docs` · **Agent:** `general-purpose`
@@ -451,6 +513,27 @@ exemption file per stack. Nothing under `qa/` changed.
 
 **Not in R2:** the scaffolds (T2); samples outside the rule files; `backend/java`, which keeps AssertJ (D7).
 
+**As built (2026-12-26):** eight rule files rewritten at v3, the new `qa-java-lint.md` at v1, and
+`api-project-setup/references/lint.md` with the Checkstyle config, the Gradle task and what each row misses.
+`qa-java-ci.md` and `qa-java-perf.md` needed no change and keep v1.
+- **Proof:** `wc -c` → `qa-java.md` 6,000, the largest other rule file under 2,500. SAMPLES `0 findings`; `--stack java
+  --baseline` exits 0 at 832; LINT as recorded in §6. Every `paths:` block is unchanged, except that
+  `qa-java-suite.md`'s Checkstyle glob moved to `qa-java-lint.md`.
+- **Checkstyle 14.5.0**, the current release, was run from its jar on the config: 12 errors on a class that breaks every row,
+  none on a clean one that uses `PlaywrightAssertions.assertThat`. **Unverified:** the same config through the Gradle task,
+  and whether the new glob loads in a session.
+- **Moved to one home:** the suite-wide retry ban and `parallel` for Playwright and Appium → `qa-java-suite.md`; `Thread.sleep`
+  in the desktop, UI and data files and step comments in the BDD file → `qa-java.md`; Playwright 1.63 → `qa-java-ui.md`.
+- **Changed on purpose:** `@Severity` is gone and `@Story` is on the class (D5); one test per endpoint for `401` became the route
+  walk; `assertSoftly`, `assertThatThrownBy` and `.as(...)` are gone (D7); comments and annotations as in D11.
+- **Folded or dropped, no longer said word for word:** "the simplest test that proves the behaviour" and "cut structure, never
+  rigour" (now: no DSL, no speculative base class); "composition over inheritance" (now: a base class owns setup, a test never
+  extends a page); the longer list of role names and "third-party names stay"; the examples `anyOf`, `either().or()` and
+  `printStackTrace()`; Javadoc "only where the name cannot carry the contract"; "never a skip" on a failed parse; "cells by
+  column, row actions" on `GridRow`.
+- **Outside the rule files:** `rules/SKILL.md` (the new file, and which assertions each plugin owns), one pointer in
+  `api-project-setup/SKILL.md`, and the `qa-java` path in `docs/skills-catalog.md`'s "Lint enforcement".
+
 ### S1 — The sample API, and the .NET picture of a finished test
 
 **Stack:** `docs` · **Agent:** `general-purpose`
@@ -465,6 +548,23 @@ exemption file per stack. Nothing under `qa/` changed.
 - Register the skill in `marketplace.json` and add its row to `docs/skills-catalog.md` and wherever the README counts skills.
 
 **Not in S1:** pointing the writer skills and agents at the shapes (W2); Java (S2).
+
+**As built (2026-12-26):** `tools/fixtures/qa-sample-api/`, `qa/dotnet/skills/test-shapes/` (`SKILL.md` and one project,
+`assets/ApiTests.csproj`), the Playwright assets corrected, the manifest entry and the catalog row; D14.
+- **Proof, shapes:** built with the analyzer files extracted from `analyzers.md`, `-warnaserror`: `ApiTests` and `UiTests` both 0
+  warnings, 0 errors; an added `var` fails with `IDE0008`. Against the sample API `Passed: 13, Failed: 0`.
+- **Proof, leak:** with `LEAK_ONE_ROUTE=true`, `Failed: 2, Passed: 11`: the no-token walk and the customer walk each say
+  `GET /admin/orders/export answered 200 OK`. With `TEST_ENVIRONMENT=production` all four walk tests stop before a request.
+- **Checks:** SAMPLES `0 findings` and PARSE `0 new, 0 known` on the 52 touched files they read; the .NET baseline fell from
+  1,396 to 1,353; LINT clean, `token-audit.py` with the three violations `W1` left.
+- **Playwright assets:** seeding goes through a new `OrdersClient` on a new `BaseApiClient`, shared with `SessionsClient`; the records
+  have files of their own; `DataGrid.RowsOf(key)` is the target for a count of rows. The area category sits on the class, and the
+  journey carries `[AllureTms("E2E-001")]` in place of story and severity; `journey-tests.md`, `components.md` and the skill's
+  file table say so.
+- **StyleCop and `IDE0008` stay quiet** on Reqnroll's generated files and beside `Allure.NUnit` and `Allure.Reqnroll`, which `R1` left open.
+- **`README.md` is unchanged:** it holds no count or list of the `qa-dotnet` skills.
+- **Unverified:** the data-check shape and the UI and journey shapes build and were not run; an integer placeholder in the walk
+  has no route in the sample to prove it; an Allure weave, since `AspectInjector` is off on this machine.
 
 ### S2 — The Java picture of a finished test, journeys included
 
@@ -497,6 +597,23 @@ exemption file per stack. Nothing under `qa/` changed.
 - Backend: one rule each in `backend/dotnet/skills/rules/dotnet-tests.md`, `backend/go/skills/rules/go-tests.md` and `backend/java/skills/rules/java-tests.md`: field validation and the unknown id are proven here, one row per rule, since no API suite repeats them.
 
 **Not in W1:** stack-specific writers, agents and the audit checklist (W2, W3); frozen `be-node`, `be-python`, `be-rust` and `qa-typescript`.
+
+**As built (2026-12-26):** the texts of the task's bullets, and D13.
+- **Home of the rule** for every skill: `CLAUDE.md`, "Test code rules", its first two bullets. `test-first`, "What gets a test", sorts
+  a `Q` task's criteria; `plan-format.md` §4 and `plans.md` (v8) say the same to a planner.
+- **Also changed, not in the bullets:** `validation-catalog.md`, `experience-plan`, `writing-plans` and `session-budget`;
+  `qa-test-planner` (an executor `be-<stack>`); `change-coverage-review` (a field-only criterion is covered by its unit test);
+  `feature-file-writer`; `quality-metrics`; the two worked examples in `qa/manual`.
+- **Rule files:** `dotnet-tests.md` v4, `java-tests.md` v4, `go-tests.md` v2. The .NET file is 2,493 characters; its severity line
+  was shortened to make room.
+- **Gate:** `skill-lint.py` `0 findings`; `plugin-surface-check.py` `OK`; `token-audit.py` three violations, one fewer than §6 records
+  (`test-first`'s description now fits); `qa-version-check.py` `OK`; `qa-sample-lint.py` on the touched QA files `0 findings`.
+  Naming `CLAUDE.md` to `skill-lint.py` prints two R13 lines, because it reads the file as an agent; the committed version does too.
+- **Text sweep, every hit read.** What is left: `CLAUDE.md`'s own ban; where a *criterion*, a permission or an error slug is
+  written down (`api-surface-plan`, `experience-plan`, the catalog's example body, `system-plan-format.md`, a fixture); test plans
+  and manual suites, which still cover every criterion (`plan-format.md`, the template, `qa/manual`, `feature-file-writer`);
+  `test-first` and `test-audit`, which state the new rule; `performance`, about traffic mix.
+- **Unverified:** whether agents follow the text (`E1`).
 
 ### W2 — The .NET writers, reviewers and agents follow the new standard
 
@@ -858,133 +975,9 @@ Run them in dependency order, one session each. No prompt pushes, starts the met
 | user, after E1 | — | the user | E1 | G1 | the metered eval run (D9): one case first, then all |
 | user, after G1 | — | the user | G1 | none | update both plugins, restart, rerun `/qa-dotnet:rules` and `/qa-java:rules` in each project |
 
-Landed: L1. Live below: R1, R2, S1, S2, W1, W2, W3, T1, T2, N1, N2, N3, N4, N5, N6, N7, J1, J2, J3, J4, J5, J6, E1, G1.
+Landed: L1, R2, R1, W1, S1. Live below: S2, W2, W3, T1, T2, N1, N2, N3, N4, N5, N6, N7, J1, J2, J3, J4, J5, J6, E1, G1.
 
 ---
-
-### R1 — The .NET rule files: shorter, said once, with the new rules (general-purpose, docs)
-
-````
-Depends on: L1
-Agent: general-purpose · Stack: docs
-
-You are improving the qa-dotnet plugin of this repo, from docs/plans/022-how-tests-are-written.md ("this plan").
-
-Deliverable: The .NET rule files hold every rule of §2 and §3 once, `automation.md` is ≤ 6,000 characters and every other file ≤ 2,500, and no rule of today is lost without a line in `As built`.
-
-Read, in this order:
-1. this plan's §2, §3, §7 (StyleCop), D1, D2, D4, D5
-2. every file in `qa/dotnet/skills/rules/`
-3. `engineering/writing-for-agents/references/skill-mechanics.md`, "Rule files"
-4. this plan's "Close-out — every task"
-
-Build:
-- List today's rules with the file that will own each. A rule that appears in two files stays in one; the other points to it.
-- Rewrite `automation.md`: §2's rule and table in short form first, then §3 in its order, with the assertion pair and the name pair. Move what only API, UI or data files need to those files.
-- `api.md`: remove the `401` test per endpoint, point at the route walk, and state that a refusal test is written for a rule, not for a field. `db-verification.md` opens with §3 rule 7.
-- `page-objects.md`, `web-ui.md`, `mobile-ui.md`, `desktop-tests.md`, `bdd.md`: explicit types apply here too; `bdd.md` gains the steps rule of §7.
-- Split `suite-config.md` (8,196 characters): the suite's settings, and a new `analyzers.md` for `.editorconfig`, the banned symbols, `csharp_style_var_*`, `IDE0008` and StyleCop with what is off and why. What still does not fit goes to `api-project-setup/references/analyzers.md`, which the rule points at.
-- Bump each file's version comment and update `rules/SKILL.md` for the new file.
-
-Traps:
-- The severity tag at the end of each rule is read by reviewers: keep one on every bullet.
-- Look up the current StyleCop.Analyzers version and each rule id on its own page. The stable release is old and a long-lived beta carries the C# support: say which one and why.
-- `IDE0008` reports at build only with `EnforceCodeStyleInBuild`.
-- Every file keeps its `paths:` block unchanged, except the split one.
-
-Not in this task: the audit checklist (W2); the scaffolds (T1); any sample outside the rule files.
-
-Gate (own tests only, never another task's): `wc -c qa/dotnet/skills/rules/*.md` against the limits; SAMPLES on the rule files; LINT.
-Commands in capitals are defined in this plan's §6. Work that no check covers is reported as unverified. Look up any API,
-version or limit on its official page before you write it.
-
-Commit message: qa-dotnet: rules say what to automate and how a test reads, once each
-
-Close out per the plan's "Close-out — every task" before you stop.
-````
-
-### R2 — The Java rule files: shorter, said once, TestNG assertions (general-purpose, docs)
-
-````
-Depends on: L1
-Agent: general-purpose · Stack: docs
-
-You are improving the qa-java plugin of this repo, from docs/plans/022-how-tests-are-written.md ("this plan").
-
-Deliverable: The Java rule files hold every rule of §2 and §3 once, `qa-java.md` is ≤ 6,000 characters and every other file ≤ 2,500, AssertJ is named only as banned, and no rule of today is lost without a line in `As built`.
-
-Read, in this order:
-1. this plan's §2, §3, §7, D1, D2, D4, D5, D7
-2. every file in `qa/java/skills/rules/`
-3. `engineering/writing-for-agents/references/skill-mechanics.md`, "Rule files"
-4. this plan's "Close-out — every task"
-
-Build:
-- List today's rules with the file that will own each; one home per rule.
-- Rewrite `qa-java.md`: §2 in short form first, then §3 in its order, with the assertion pair and the name pair.
-- Assertions: TestNG `Assert` with a message, `SoftAssert` with `assertAll()`, `Assert.expectThrows`. `assertSoftly`, `assertThatThrownBy` and `.as(...)` go. A collection is compared with what a client, page or probe method returns.
-- `qa-java-api.md`: the route walk instead of per-endpoint access tests. `qa-java-data.md`: §3 rule 7 first. `qa-java-bdd.md`: the steps rule of §7.
-- Split `qa-java-suite.md` (8,198 characters): suite and build settings, and a new `qa-java-lint.md` for Checkstyle and Error Prone. Checkstyle bans the import `org.assertj`. The rest goes to `api-project-setup/references/lint.md`.
-- Every sentence that says where test code goes names `src/test/java`. Bump the version comments and update `rules/SKILL.md`.
-
-Traps:
-- Globs that match `src/main/java` exist because older suites live there. Keep them matching, or those suites lose their rules; only the instruction changes.
-- `PlaywrightAssertions.assertThat` stays allowed, by name.
-- The Pact and Cucumber lanes run on JUnit: their assertions are JUnit's own, and the rule says so in one clause.
-- TestNG's `assertEquals` takes the actual value first. JUnit takes the expected value first.
-
-Not in this task: the scaffolds (T2); samples outside the rule files; `backend/java`, which keeps AssertJ (D7).
-
-Gate (own tests only, never another task's): `wc -c qa/java/skills/rules/*.md` against the limits; SAMPLES on the rule files; LINT.
-Commands in capitals are defined in this plan's §6. Work that no check covers is reported as unverified. Look up any API,
-version or limit on its official page before you write it.
-
-Commit message: qa-java: rules say what to automate and how a test reads, on TestNG assertions
-
-Close out per the plan's "Close-out — every task" before you stop.
-````
-
-### S1 — The sample API, and the .NET picture of a finished test (general-purpose, docs)
-
-````
-Depends on: R1
-Agent: general-purpose · Stack: docs
-
-You are improving the qa-dotnet plugin of this repo, from docs/plans/022-how-tests-are-written.md ("this plan").
-
-Deliverable: Every .NET shape of §4 is a file that builds with no warning, the API, access and BDD shapes pass against the sample API, and the route walk fails naming the open route when `LEAK_ONE_ROUTE=true`.
-
-Read, in this order:
-1. this plan's §3, §4, §5, D3, D6
-2. `qa/dotnet/skills/rules/automation.md`, `api.md`, `bdd.md`, `db-verification.md`, as `R1` left them
-3. `qa/dotnet/skills/ui-test-author/playwright/assets/` and `references/journey-tests.md`
-4. `qa/dotnet/skills/api-client-writer/SKILL.md` for the client layers
-5. `.skill-template/` for a hidden skill, and the `qa-dotnet` entry in `.claude-plugin/marketplace.json`
-6. this plan's "Close-out — every task"
-
-Build:
-- Write `tools/fixtures/qa-sample-api/` as §4 describes, with a README of five lines: start, stop, port, tokens, the leak switch.
-- Write `qa/dotnet/skills/test-shapes/`: `SKILL.md` and `assets/` with the API rule, whose-data, route access, BDD and data-check shapes, their clients, DTOs and probe, `route-access.json` and a project file.
-- Correct the existing UI and journey assets to §3 and list them in the shape table by path.
-- Register the skill in `marketplace.json` and add its row to `docs/skills-catalog.md` and wherever the README counts skills.
-
-Traps:
-- Build the asset projects from a copy in the scratchpad, or ignore their `bin/` and `obj/`: nothing built is committed.
-- Allure.NUnit needs `-p:AspectInjector_Enabled=false` on this machine.
-- The sample API listens on a free port. Stop only the process you started.
-- ASP.NET authorizes before it binds, so an empty body from the wrong role answers `403`. If the walk sees `400`, the sample is wrong, not the walk.
-- The data-check shape builds and does not run. The UI shapes build and do not run. Report both as unverified.
-
-Not in this task: pointing the writer skills and agents at the shapes (W2); Java (S2).
-
-Gate (own tests only, never another task's): `dotnet build` of the shape project and of `UiTests.csproj`, warnings as errors; `dotnet test` of the shape project against the sample API, and once with the leak on, expecting the walk to fail; SAMPLES and PARSE on every new or changed file; BASE dotnet; LINT.
-Commands in capitals are defined in this plan's §6. Work that no check covers is reported as unverified. Look up any API,
-version or limit on its official page before you write it.
-
-Commit message: qa-dotnet: one picture of a finished test, and a route walk, run against a sample API
-
-Close out per the plan's "Close-out — every task" before you stop.
-````
 
 ### S2 — The Java picture of a finished test, journeys included (general-purpose, docs)
 
@@ -1008,12 +1001,18 @@ Build:
 - Write `qa/java/skills/test-shapes/` with the same shapes on TestNG, RestAssured and Cucumber, sources in `src/test/java`.
 - Add `BookingJourneyTest.java` to the Playwright assets, and `ui-test-author/playwright/references/journey-tests.md` for Java, pointed at from that skill's `SKILL.md`.
 - Correct the existing Playwright assets to §3: TestNG assertions, no raw status number.
-- Register the skill in `marketplace.json`, `docs/skills-catalog.md` and the README counts.
+- Register the skill in `marketplace.json` and widen the `test-shapes` row of `docs/skills-catalog.md` to java. `README.md` holds no count to change.
 
 Traps:
+- Follow D14: four walk tests, a policy line with a list of verbs, the BDD shape on the API. `route-access.json` can be copied as it is.
+- The leak is `GET /admin/orders/export`: with it on, the no-token walk and the customer walk fail and nothing else does.
+- Every order's `total` has two decimals (`95.00`). The database test needs a group of its own that the gate's run leaves out.
+- SAMPLES and PARSE take `.md`, `.java` and `.kts` paths: given a `.json` or `.feature` file by name they stop with a `KeyError`.
 - There is no Gradle on the PATH: use the `gradle:9.6.0-jdk21` image, and `./gradlew` for a wrapper.
-- A container reaches the sample API on the host through `host.docker.internal`, so the API must listen on more than the loopback address for this run.
+- A container reaches the sample API on the host through `host.docker.internal`, so start the API with `-- --urls http://0.0.0.0:<free port>` for this run.
 - TestNG runs a class's tests on one instance: a field the walk fills is shared.
+- TestNG has no compare-by-value assertion for `BigDecimal`: `assertEquals` uses `equals`, so `120.5` and `120.50` differ. The literal carries the scale the API returns. `assertEquals` on two lists compares order; `assertEqualsNoOrder` does not.
+- In TestNG the tier is a group and the case id a `description`, both inside `@Test` (D11): a normal test carries one annotation.
 - The data-check and UI shapes build and do not run. Report both as unverified.
 
 Not in this task: pointing the writer skills and agents at the shapes (W3).
@@ -1023,50 +1022,6 @@ Commands in capitals are defined in this plan's §6. Work that no check covers i
 version or limit on its official page before you write it.
 
 Commit message: qa-java: one picture of a finished test, a route walk and journey tests
-
-Close out per the plan's "Close-out — every task" before you stop.
-````
-
-### W1 — What is automated, in the shared skills, the plan format and the backend rules (general-purpose, docs)
-
-````
-Depends on: R1, R2
-Agent: general-purpose · Stack: docs
-
-You are improving the qa-dotnet and qa-java plugins of this repo, from docs/plans/022-how-tests-are-written.md ("this plan").
-
-Deliverable: `CLAUDE.md`, the shared QA skills, the manual-test skills, the plan format and three backend test rules all say what §2 says, and none asks for a field-validation, echo or per-endpoint access test in an automated suite.
-
-Read, in this order:
-1. this plan's §2, §5, D1, D2, D8
-2. `CLAUDE.md`, "Test code rules" and "Planning"
-3. `qa/_shared/test-first/SKILL.md`, `qa/_shared/api-spec-assets/SKILL.md`, `qa/_shared/test-audit/SKILL.md`
-4. `product/skills/writing-plans/references/plan-format.md` §4–§5, `product/skills/rules/plans.md`, `product/skills/session-budget/references/prompts-section-template.md` (its `Q` and `TD` blocks)
-5. `qa/manual/{test-plan-writer,test-case-writer,suite-tiers,e2e-backlog-writer}/SKILL.md`, `test-case-writer/references/lint-and-automation-score.md`
-6. this plan's "Close-out — every task"
-
-Build:
-- `CLAUDE.md`, "Test code rules": two bullets at the top, §2's rule and the route walk; the name limit; the readable assertion; the database by exception. The test-first bullet in "Planning" gains the field-only criterion.
-- `test-first`: the trace rule becomes "every criterion that states a rule or an access decision"; a field-only criterion is listed in the report with the unit test that proves it; the route walk is the one test that may be green on stubs. The `400` example goes.
-- `api-spec-assets`: a new required field or a new endpoint updates the DTOs and the route policy, and a test only where a rule came with it. `test-audit`: a test §2 excludes is a "candidate to delete".
-- `plan-format.md` and `plans.md`: a field-only criterion goes on the implementation task's unit tests; a task with only such criteria has no `Q` task and says so; the contract task puts authorization on its stubs. The prompt template and `api-surface-plan` follow.
-- Manual skills: field, paging and rendering cases stay cases and are marked manual. The automation score is not computed for them. A test plan's scenario on field validation names the backend agent's unit tests as its executor.
-- Backend: one rule each in `backend/dotnet/skills/rules/dotnet-tests.md`, `backend/go/skills/rules/go-tests.md` and `backend/java/skills/rules/java-tests.md`: field validation and the unknown id are proven here, one row per rule, since no API suite repeats them.
-
-Traps:
-- Manual test design still covers fields: the rule is about what is automated, never about what a case suite holds.
-- `dotnet-tests.md` has 79 characters left of its 2,500. Cut before you add. `java-tests.md` has 336.
-- Plan 021 edits the .NET version lines of `CLAUDE.md`: re-read the file immediately before your edit and leave those lines.
-- Plan Queue reads headings and first lines of prompt blocks: do not touch their form in the template.
-- Sweep: `git grep -nE "401 per endpoint|each endpoint|every endpoint|per changed field|validation-failed|[Ee]very (AC|criterion)" -- CLAUDE.md qa/_shared qa/manual product` and read each hit.
-
-Not in this task: stack-specific writers, agents and the audit checklist (W2, W3); frozen `be-node`, `be-python`, `be-rust` and `qa-typescript`.
-
-Gate (own tests only, never another task's): LINT on every touched path; the text sweep in the prompt, empty or explained.
-Commands in capitals are defined in this plan's §6. Work that no check covers is reported as unverified. Look up any API,
-version or limit on its official page before you write it.
-
-Commit message: qa, product, backend: automate rules and access; field validation is unit-tested
 
 Close out per the plan's "Close-out — every task" before you stop.
 ````
@@ -1094,7 +1049,8 @@ Build:
 - Writer: remove the canonical example that does not exist and the trading-account, card-tokenizing and vendor-specific error conventions (row 28). Templates that a shape now shows are deleted and pointed at.
 - `qa-api-dotnet`: the spec input mode builds DTOs, clients and the route walk, then a case list per rule. All four agents load `test-shapes` in the authoring step.
 - Reviewers: the checks of §3, and "candidate to delete" for §2.
-- Checklist: H6 and I6 no longer ask for negative tests per area; add the rules of §3 that have a search pattern; A3 names FluentAssertions as banned.
+- Checklist: H6 and I6 no longer ask for negative tests per area; add the rules of §3 that have a search pattern; A3 names FluentAssertions as banned; A11 reads its table from `analyzers.md`, no longer `suite-config.md`.
+- The analyzer rows moved out of `suite-config.md` into `rules/analyzers.md`: name that file beside `suite-config.md` in the agents' "Read the rules" step and in both reviewers.
 - Remove story and severity from every template (D5), and correct `qa/reporting/dotnet/skills/test-reports/SKILL.md` where it demands them.
 
 Traps:
@@ -1103,6 +1059,8 @@ Traps:
 - Test cases supplied by a person are still automated one to one. §2 decides what an agent proposes, not what it refuses.
 - Each agent file is ≤ 14,000 characters and each skill body ≤ 16,000.
 - Ids in the checklist are cited by saved audits: change the text of H6 and I6, never renumber.
+- `W1` fixed these words, use them: a case marked ` · manual` in its `Type` is not automated; the route walk is tagged `critical`
+  (D13; if `S1`'s shape carries another tier, correct the shape); "candidate to delete" is defined in `qa/_shared/test-audit`.
 
 Not in this task: client, scaffold, BDD and CI gaps (T1); samples of the other skills (N1–N7).
 
@@ -1144,7 +1102,9 @@ Traps:
 - An agent that finds no rule in an OpenAPI document must ask or say so, not fall back to a list per endpoint.
 - Test cases supplied by a person are still automated one to one.
 - Each agent file is ≤ 14,000 characters and each skill body ≤ 16,000.
-- `qa/_shared` is `W1`'s and already changed: point at it, do not restate it.
+- `qa/_shared` is `W1`'s and already changed: point at it, do not restate it. A case marked ` · manual` in its `Type` is not
+  automated, and the route walk is in the `critical` group (D13; if `S2`'s shape carries another, correct the shape).
+- `R2` moved two rules: the suite-wide retry ban is in `qa-java-suite.md`, and Checkstyle is in the new `qa-java-lint.md`, which an agent reads with `qa-java-suite.md` when the task touches the build. A defect id is `@Issue`, never a comment on the test (D11).
 
 Not in this task: client, scaffold, BDD and CI gaps (T2); samples of the other skills (J1–J6).
 
@@ -1176,12 +1136,17 @@ Read, in this order:
 6. this plan's "Close-out — every task"
 
 Build:
-- Scaffolds: FluentAssertions out; `StyleCop.Analyzers`, `stylecop.json`, the `var` rule and `EnforceCodeStyleInBuild` in.
+- Scaffolds: FluentAssertions out; the analyzer set of `api-project-setup/references/analyzers.md` in: `Directory.Build.props`, `.editorconfig` and `BannedSymbols.txt`, `StyleCop.Analyzers` 1.3.180, and no `stylecop.json` (D12). Both setup skills point at that reference and copy nothing from it.
+- Every setup skill that lists `suite-config.md` as a standard (API, UI, mobile, BDD, performance) names `analyzers.md` beside it.
 - Client writer: API key and custom header; v1 beside v2.
 - Web UI: the new tab, in Playwright and Selenium. BDD: the steps rule, with one sample.
 - CI: the private feed and the manual run with its two lists, for GitHub and Azure.
 
 Traps:
+- `S1` built the reference's files with Reqnroll's generated `*.feature.cs`, `Allure.NUnit` and `Allure.Reqnroll`: no warning. A finding is the scaffold's own.
+- The pins differ: `test-shapes/assets/Directory.Packages.props` has `RestSharp` 114.1.0 and NUnit 4.6.1, the API scaffold 112.1.0 and 4.3.2. Bring the scaffold to the shapes' versions.
+- The steps rule already has its sample in `test-shapes` (`ShippedOrderSteps.cs`, `ShippingFlow.cs`): point at it, do not write a second.
+- MSBuild imports only the nearest `Directory.Build.props`; the reference says how a suite's file imports the root one.
 - Central Package Management is on: versions go in `Directory.Packages.props` only.
 - Read package versions and the YAML keys on their official pages.
 - A sample feed URL and key name are placeholders for a secret name, never a value.
@@ -1210,7 +1175,7 @@ Deliverable: The Java API and UI scaffolds build and run without AssertJ, carry 
 
 Read, in this order:
 1. this plan's §7, rows 4, 6, 20–24 and 26 of §1
-2. `qa/java/skills/rules/qa-java-suite.md` and `qa-java-lint.md`
+2. `qa/java/skills/rules/qa-java-suite.md` and `qa-java-lint.md`, with `api-project-setup/references/lint.md`: the Checkstyle config `R2` ran from the jar, not yet through Gradle
 3. `qa/java/skills/{api-project-setup,ui-project-setup}/`, `api-client-writer/`
 4. `qa/java/skills/{gherkin-step-code,bdd-project-scaffold}/SKILL.md`, `ui-test-author/playwright/SKILL.md`, `ui-test-author/selenium/SKILL.md`
 5. `qa/cicd/java/skills/ci-pipelines/`
@@ -1498,7 +1463,7 @@ Traps:
 - Clear a finding by making the sample better, never by the `bad` marker or an exemption. An exemption needs a true reason, in the file.
 - A technique sample may need its wait, probe or client: keep the point of the page and cut the noise around it.
 - Read only the fences the checker names and their prose, not whole files.
-- Raw status numbers in `OrdersTests.cs`, `SessionsClient.cs` and `lifecycle.md` become `HttpStatusCode`.
+- The Playwright assets are clean since `S1`. Raw status numbers in `lifecycle.md` become `HttpStatusCode`; its seeding sample follows `assets/BaseApiClient.cs` and `OrdersClient.cs`.
 
 Not in this task: Java.
 
@@ -1810,6 +1775,8 @@ Build:
 Traps:
 - Fix by the loop in the plan format: the whole set once, each failure with its narrowest command, then the whole set once more.
 - `backend/java` keeps AssertJ (D7) and `qa/typescript` is frozen: neither is a finding.
+- The .NET shapes build from a copy in the scratchpad, with the files of `analyzers.md` in the folder above, `-p:AspectInjector_Enabled=false`,
+  `API_BASE_URL` and `TEST_ENVIRONMENT=local` set, and `--filter "TestCategory!=database"`. With the leak on, exactly two tests fail.
 - Four `token-audit` violations predate this plan, one of them in `qa-java`. Fix that one if it lies in a file this plan rewrote; leave the others.
 
 Not in this task: starting the evals; updating any project's installed rules.

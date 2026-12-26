@@ -10,7 +10,7 @@ Plugins cannot ship Claude Code rules, so this skill copies them into the projec
 
 The source folder is `${CLAUDE_SKILL_DIR}`. The target is `<root>/.claude/rules/qa-java/`.
 
-The be-java plugin installs `java-tests.md` for unit tests (`src/test`, `*Test` / `*IT`). The two sets do not conflict; a file both match loads both.
+The be-java plugin installs `java-tests.md` for unit tests (`src/test`, `*Test` / `*IT`). They own different tests: unit tests keep be-java's assertion library, an automated suite uses TestNG's `Assert`. A file both match loads both.
 
 ## Run by a model
 
@@ -27,21 +27,21 @@ Where a step needs the user's answer and nobody is there to give it (a queued pl
    - Identical: up to date.
    - Different: the team may have edited it. Show `diff -u <target> <source>` and ask: **replace** with the plugin's copy, **keep** theirs, or **write the plugin's copy beside it** as `<name>.plugin` to merge by hand. Never overwrite without that answer or a `replace` argument.
 
-   With nobody to ask and no argument, write the plugin's copy beside it. Done when each file already present is up to date, replaced, kept or written beside as `<name>.plugin`.
+   With nobody to ask and no argument, write the plugin's copy beside it. A table that moved to a new file (`## Enforced by the build`, from `qa-java-suite.md` to `qa-java-lint.md`) shows as a deletion in the diff: say so. Done when each file already present is up to date, replaced, kept or written beside as `<name>.plugin`.
 5. **Fit the paths to where this project's suites live.** The defaults follow the library's layouts; Java test code shares its extension with production code, so they stay narrow on purpose. Find the real locations:
-   - Test modules: `git grep -l -e org.testng -e io.rest-assured -e com.microsoft.playwright -e io.appium -e io.cucumber -e io.gatling -- '*build.gradle*' '*pom.xml'`. A module directory none of the `qa-java.md` globs covers gets `"<module>/**/*.java"` there and its build file in `qa-java-suite.md`. When the whole repository is a test-automation project (no production code), propose `"**/*.java"` for `qa-java.md`.
+   - Test modules: `git grep -l -e org.testng -e io.rest-assured -e com.microsoft.playwright -e io.appium -e io.cucumber -e io.gatling -- '*build.gradle*' '*pom.xml'`. A module directory none of the `qa-java.md` globs covers gets `"<module>/**/*.java"` there and its build file in `qa-java-suite.md` and `qa-java-lint.md`. When the whole repository is a test-automation project (no production code), propose `"**/*.java"` for `qa-java.md`.
    - API: `git grep -l -e 'extends BaseApiClient' -e 'io.restassured' -e APIRequestContext -- '*.java'`, for `qa-java-api.md`.
    - UI: `git grep -l -e 'com.microsoft.playwright.Page;' -e 'org.openqa.selenium.WebDriver;' -e 'io.appium.java_client' -- '*.java'`, for `qa-java-ui.md` and `qa-java-page-objects.md`.
    - BDD: `git ls-files '*.feature'` and `git grep -l io.cucumber.java -- '*.java'`, for `qa-java-bdd.md`.
    - Data: `git grep -l -e NamedParameterJdbcTemplate -e org.testcontainers -e 'class .*Builder' -- '*.java'` within the test modules, for `qa-java-data.md`.
    - Perf: `git grep -l io.gatling.javaapi -- '*.java'`, for `qa-java-perf.md`.
    - CI: `git grep -l -e 'gradlew' -e 'mvn ' -e allure -- '.github/workflows' '*pipelines*' '.gitlab-ci.yml'`, for `qa-java-ci.md`.
-   - Lint: `git ls-files -- '*checkstyle*.xml'`, for `qa-java-suite.md`, which matches `config/checkstyle/*.xml`; a Checkstyle config kept elsewhere gets its path added.
+   - Lint: `git ls-files -- '*checkstyle*.xml'`, for `qa-java-lint.md`, which matches `config/checkstyle/*.xml`; a Checkstyle config kept elsewhere gets its path added.
 
    For each file a search lists that its rule file's globs miss, propose the directory glob that covers it (for example `"**/checkout-tests/src/test/java/**/*.java"`) and add it to the installed copy with the user's agreement. Never widen a glob onto production source. With nobody to ask, change no path and list each proposed glob under `Waiting for the user:` in the report. Done when every file each command lists is matched by an installed glob, or a glob is proposed for it.
 6. **Check it will be committed**: `git check-ignore -q <root>/.claude/rules/qa-java/qa-java.md`. If it is ignored, say so; the rules then apply on this machine only.
 7. **Check for conflicts**: read the project's `CLAUDE.md` (root and `.claude/`) and any installed `.claude/rules/be-java/java-tests.md` for test rules that contradict these files, and list them. A written contradiction is the user's to settle. Done when each contradiction is listed, or the report says none.
-8. **Report lint gaps.** Read the `## Enforced by the build` table in `<root>/.claude/rules/qa-java/qa-java-suite.md`, then the project's Checkstyle config (`git ls-files -- '*checkstyle*.xml'`) and the build file that runs it. A row is enforced when its module or id is in the config at `error` severity and the build runs `checkstyleTest` (or the Maven plugin) over the test sources. List every other row under `Not enforced by the build:` with its id and house rule. Never edit the project's config: the user, or a stack agent they ask, turns the rule on. Done when each table row is enforced or listed.
+8. **Report lint gaps.** Read the `## Enforced by the build` table in `<root>/.claude/rules/qa-java/qa-java-lint.md`, then the project's Checkstyle config (`git ls-files -- '*checkstyle*.xml'`) and the build file that runs it. A row is enforced when its module or id is in the config at `error` severity and the build runs `checkstyleTest` (or the Maven plugin) over the test sources. List every other row under `Not enforced by the build:` with its id and house rule. Never edit the project's config: the user, or a stack agent they ask, turns the rule on. Done when each table row is enforced or listed.
 
 ## Report
 

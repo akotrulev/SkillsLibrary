@@ -29,7 +29,7 @@ One asset per **upstream service**, named `{service}-openapi-{YYYY-MM-DD}.json` 
 - `{service}` is a lowercase slug matching how the suite already names the service (`trade`, `user-profile`) — match the project's existing folder/client naming over this default.
 - YAML input is converted to JSON on ingest so one canonicalization rule covers every asset. Keep the extension `.json`.
 - The asset is **committed**. An untracked spec file arms nothing (see *Fallback when git can't help*).
-- Never keep old versions as extra files — git history *is* the version history. One file per service, always.
+- One file per service, always: git history *is* the version history.
 
 ## Canonicalize on write — identically, every time
 
@@ -125,21 +125,23 @@ Read hunks by their JSON path, not by line proximity. `#/components/schemas/*` (
 | Property removed from a schema | **breaking** | Remove from the DTO, then fix every test/builder that referenced it — do not leave a dead property "just in case" |
 | Property renamed (a remove + an add in the same schema) | **breaking** | One rename in the DTO — including the wire-name attribute (`[JsonPropertyName]` / `@JsonProperty` / Zod key). Diffs never say "renamed"; you infer it from the pair, so state the inference in the report |
 | Property type changed | **breaking** | Retype the DTO property per the stack's type-mapping table; check every builder and assertion touching it |
-| `required` list changed | contract-visible | Nullability/optionality in the DTO (Zod `.optional()`, C# `?`, Java `@NotNull` expectations) **and** a negative test worth adding — a newly-required field is a new 400 case |
-| `format`/`pattern`/`minimum`/`maxLength` changed | validation | Usually no DTO change; it is a **boundary-test** change — hand the new bound to the test-authoring step (BVA at the new edge) |
+| `required` list changed | contract-visible | Nullability/optionality in the DTO (Zod `.optional()`, C# `?`, Java `@NotNull` expectations) and every builder that must now set it. No test of the field: the service's unit tests hold it |
+| `format`/`pattern`/`minimum`/`maxLength` changed | validation | Usually no DTO change and no test. Where the bound is a business limit (a cap, a tier), the literals of that rule's test change |
 | Enum value added / removed | additive / **breaking** | Update the enum or union type; a removed value in use by a test is a test change too |
 | New schema | additive | New DTO file (`api-models`) — only if a path or an existing schema actually references it; an orphan schema gets reported, not generated |
 | Schema removed | **breaking** | Report it and delete only once the DTOs' consumers are handled; never delete a DTO whose tests still reference it in the same silent step |
-| New path or new operation on an existing path | additive | New client method (`api-client-writer`) on the resource's existing client; a whole new resource means a new client |
-| Path or operation removed | **breaking** | Report and escalate. Remove the client method and the tests that call it together, or mark the tests blocked — a removed endpoint is often an upstream mistake, and silently deleting coverage hides it |
-| Path renamed / re-versioned (`/v1/x` → `/v2/x`) | **breaking** | Route change in the client only; DTOs usually unaffected. Check whether both versions are live before deleting the old method |
-| Parameter added/removed/made required | **breaking** if required | Client method signature; a newly required query/header param is also a new negative case |
+| New path or new operation on an existing path | additive | New client method (`api-client-writer`) on the resource's client (a new resource means a new client), and its line in the route policy. A test only for a rule that came with it |
+| Path or operation removed | **breaking** | Report and escalate. Remove the client method, its route-policy line and the tests that call it together, or mark the tests blocked — a removed endpoint is often an upstream mistake |
+| Path renamed / re-versioned (`/v1/x` → `/v2/x`) | **breaking** | Route change in the client and the route policy; DTOs usually unaffected. Check whether both versions are live before deleting the old method |
+| Parameter added/removed/made required | **breaking** if required | Client method signature and its callers |
 | Response `$ref` or status-code set changed | contract-visible | Client return type and the expected-status assertions |
 | `requestBody` content type changed | **breaking** | Client serialization (and the `Content-Type` the client sends) |
-| `securitySchemes` / per-operation `security` changed | **breaking** | Auth wiring — the token/lane the client uses (`test-login-tokens`), plus a 401/403 case |
+| `securitySchemes` / per-operation `security` changed | **breaking** | Auth wiring (the token the client uses, `test-login-tokens`) and the operation's line in the route policy; the route walk tests it |
 | `servers` / base-URL changed | environment | Config, not code — the suite's per-environment base URL. Never hardcode it into a client |
 | `description`, `summary`, `example`, `externalDocs` changed | **no-op** | No code change. Record the count in the report so a large but inert diff isn't mistaken for a real one |
-| `info.version` bumped | **no-op** | Informational — record it. It is never evidence that anything changed, and never evidence that nothing did |
+| `info.version` bumped | **no-op** | Informational: record it. It is never evidence either way |
+
+The **route policy** is the file the suite's route walk reads (`route-access.json`: path and verb → roles allowed). A suite without one: say so in the report.
 
 **Classify before you edit.** Skim-then-edit reliably misses the remove/add pairs that are actually renames, and a rename mistaken for a delete-plus-create loses every builder and assertion attached to the old name.
 
@@ -175,6 +177,6 @@ Renamed: <old name> → <new name (today)>   ← last step, after the edits land
 ## Fences
 
 - The DTO/client code itself belongs to `api-models` / `api-client-writer` — this skill produces the *work list*, they produce the code.
-- New tests for new endpoints and new boundary/negative cases belong to `api-test-author/*`; a formal technique-derived case suite belongs to `qa-test-case-designer`.
+- A new test, for a rule that came with the change, belongs to `api-test-author/*`; a formal technique-derived case suite belongs to `qa-test-case-designer`.
 - Consumer-driven contracts (Pact) are a different lane entirely: `api-contract-testing` + `qa-<stack>:contract-pact`. This skill diffs a spec the provider handed over; Pact verifies a contract the consumer wrote.
 - Generating a client with an OpenAPI **codegen tool** is out of scope and generally rejected in this library: the suite's clients and DTOs follow house conventions the stack skills own, and a codegen run overwrites them.

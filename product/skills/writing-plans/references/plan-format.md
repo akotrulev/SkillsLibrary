@@ -154,27 +154,36 @@ the chat route's request shape and stream ~10k, writes ~40k, test output ~15k.
 | "Tests added" | "`OrderServiceTests` covers all four validation branches" |
 | "Migration work" | "`AddOrders` migration applied; `orders` and `order_lines` exist with their FKs" |
 
-**Plans with acceptance tests add three rules to the task block:**
+**Plans with acceptance tests add these rules to the task block:**
 
 - **`Q` is the acceptance-test family:** ids `Q1…Qn`, stack `qa`, agent `qa-api-<stack>` / `qa-ui-<stack>` /
   `qa-mobile-<stack>`, skills including `qa-<stack>:test-first`.
 - **Order: the contract first, then the tests one task ahead of the code** (2026-12-21). Everything
-  both sides bind to comes first: the schema, the contract, the shared types and **the stubs**. Then
-  the plan pairs its work: **each implementation task has its own `Q` task**, the acceptance tests for
-  exactly what that task builds. `Q1` is written first; when it lands, `B1` starts, and `Q2` is
+  both sides bind to comes first: the schema, the contract, the shared types and **the stubs**, each
+  carrying its endpoint's authorization, so a caller who may not use a route is refused from the start.
+  Then the plan pairs its work: **each implementation task has its own `Q` task**, the acceptance tests
+  for exactly what that task builds. `Q1` is written first; when it lands, `B1` starts, and `Q2` is
   written beside it; when `Q2` and `B1` have landed, `B2` starts beside `Q3`. **An implementation task
   depends on its own `Q` task, never on a later one, and a `Q` task never waits for an implementation
   task**, so the test line stays ahead and no session sits idle. A client task binds to the contract,
   not to the server: an `fe`, `mobile` or `desktop` task does not wait for the `be` task that
   implements its endpoint.
+- **What gets an acceptance test** (2026-12-26): a criterion that states a **business rule** or an
+  **access decision**. Who may call each route is one route walk per API, which the first API `Q` task
+  writes and each later one extends; there is no `401` or `403` test per endpoint. **A field-only
+  criterion** (required, length, format, bounds, the `404` for an unknown id) is proven by a unit test,
+  which a bullet of its implementation task names with the `AC<k>`; a form message by the client task's.
+  **A task whose criteria are all of that kind has no `Q` task**, and a bullet of it says so:
+  "No `Q` task: AC9 is a field rule, proven by `NoteValidatorTests`."
 - **Each `Q` task writes a compile unit of its own**: its own test project in .NET, its own package in
   Go, its own spec files in Playwright or Vitest. The implementation task that runs `Q1`'s tests then
   builds nothing of the half-written `Q2` beside it.
-- **Each deliverable names its tests.** A `Q` task's names them and that they load: "every endpoint in
-  the spec's Orders blocks and every criterion of `docs/specs/014-orders-design.md` AC1–AC9 has an
-  acceptance test in `services/orders/tests/Orders.AcceptanceTests/`, each citing its `AC<k>`, and all
-  14 build and list." **An implementation task's names the acceptance tests it turns green**: "the 14
-  Orders acceptance tests from Q1 pass, and B1's unit tests cover its branches."
+- **Each deliverable names its tests.** A `Q` task's names them and that they load: "each
+  rule and access decision in `docs/specs/014-orders-design.md` AC1–AC8 has an acceptance test in
+  `services/orders/tests/Orders.AcceptanceTests/`, citing its `AC<k>`, and all 14 build and list; AC9,
+  the length of a note, is B1's unit test." **An implementation task's names the acceptance tests it
+  turns green**: "the 14 Orders acceptance tests from Q1 pass, and B1's unit tests cover its branches
+  and prove AC9."
 
 **Acceptance tests are read-only to implementers.** A rule every implementation prompt repeats,
 verbatim:
@@ -190,11 +199,12 @@ spec:
 - **`TD` tasks are stack `qa` and come in two kinds, in this order.** First **the test plan**
   (agent `qa-test-planner`): one document per feature in `docs/test-plans/`, with the versions under
   test, what is to be tested (every acceptance criterion the plan builds), the harness looked up from
-  the repo, a scenario (`TP-###`) for every criterion with the agent that will carry it out, and the
-  Definition of Ready and the Definition of Done. Then **the test cases** (agent
+  the repo, a scenario (`TP-###`) for every criterion with the agent that will carry it out (a field-only
+  criterion's is the backend agent, by its unit tests), and the Definition of Ready and the Definition
+  of Done. Then **the test cases** (agent
   `qa-test-case-designer`): one suite per feature in `docs/test-cases/`, every journey the spec
   describes with a journey case and every criterion with a case, each citing its `<spec> AC<k>` and its
-  `TP-` row.
+  `TP-` row. Field, paging and rendering cases stay in the suite, marked `manual`.
 - **Expected values are the cases' numbers.** A test task's prompt points at the cases it automates and
   says each computed figure is asserted as the literal of its case's worked example, one row per tier,
   branch and boundary, on staged inputs. It never asks for a calculator, rate table or formula that derives
@@ -222,7 +232,8 @@ nothing. The first run is its implementation task's (§5), as `qa-<stack>:test-f
   `dotnet test tests/Orders.AcceptanceTests --no-build --list-tests`. A suite that drives a running
   service builds by its own path the same way.
 - **A test asserts behaviour a stub cannot give**, and never the stub: not `501`, not the
-  `not-implemented` slug, not a screen's placeholder text.
+  `not-implemented` slug, not a screen's placeholder text. The route walk is the one exception: the
+  stubs carry their authorization, so it may be green on them.
 
 ## 5. Every task gates its own work; the gate task gates the plan
 
@@ -621,9 +632,11 @@ These are plan failures, not style:
   the unfiltered whole suite, another plan's tests, another task's tests or a coverage measurement
 - A gate line, a bullet or a prompt that has the agent check behaviour by hand: launching the app,
   calling an endpoint, a dry run, a screenshot read back, a telemetry query, a checklist walk
-- An implementation task with acceptance criteria and no `Q` task of its own, one that depends on a
+- An implementation task with a rule or an access decision among its criteria and no `Q` task of its
+  own, a field-only criterion with no unit test named on its task, one that depends on a
   later task's `Q`, a `Q` task that waits for an implementation task, or a client task that depends on
   the server task behind its endpoint where the two share no file and no build tree
+- A `Q` task or prompt that asks for a field-validation, echo or per-endpoint `401`/`403` test
 - Two `Q` tasks writing into one compile unit
 - A plan with no last task running the whole set, unless it is a run plan whose header says
   `Gate task: none — <why>` (§5)

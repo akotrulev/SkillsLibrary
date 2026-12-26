@@ -62,7 +62,7 @@ Failure: `session-started` → S1 shows the failed state "This session has alrea
 **Acceptance:** AC1, AC2, AC5
 ```
 
-**Every journey names the acceptance criteria it proves** on an `**Acceptance:**` line, citing the spec's own `AC<k>`; every criterion with an outcome a person sees lands on at least one journey. A `qa-ui-<stack>` / `qa-mobile-<stack>` task writes the journey test from this line before the screens exist, citing `<spec path> AC<k>`. Link to a business-model flow by id (`FLOW-nnn`) where a KB exists.
+**Every journey names the acceptance criteria it proves** on an `**Acceptance:**` line, citing the spec's own `AC<k>`; every criterion with an outcome a person sees lands on at least one journey. A `qa-ui-<stack>` / `qa-mobile-<stack>` task writes the journey test from this line before the screens exist, citing `<spec path> AC<k>`; a criterion that is only a field's message is the frontend agent's unit test. Link to a business-model flow by id (`FLOW-nnn`) where a KB exists.
 
 ### Step 4 — Screens
 

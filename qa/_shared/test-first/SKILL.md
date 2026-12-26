@@ -1,6 +1,6 @@
 ---
 name: test-first
-description: Use when a plan's Q task writes acceptance tests before the implementation, against the contract and its 501 not-implemented stubs. Triggers "write the acceptance tests first". Not for unit tests (unit-testing).
+description: Use when a plan's Q task writes acceptance tests before the implementation, against the contract and its 501 stubs. Triggers "write the acceptance tests first". Not for unit tests (unit-testing).
 disable-model-invocation: true
 ---
 
@@ -16,7 +16,7 @@ A plan's `Q` task writes acceptance tests before the implementation exists. **No
 
 ## Inputs
 
-The feature spec the plan builds (`docs/specs/<NNN>-<feature>-design.md`, named in the plan's header) is the basis; its `## Acceptance criteria` (`AC1…ACn`) are what the tests prove.
+The feature spec the plan builds (`docs/specs/<NNN>-<feature>-design.md`, named in the plan's header) is the basis; its `## Acceptance criteria` (`AC1…ACn`) that state a rule or an access decision are what the tests prove (*What gets a test*).
 
 - **API:** the OpenAPI asset the contract task generated from the stubs, taken in through `qa/_shared/api-spec-assets` (INGEST on first pass); the endpoint blocks in the spec's `## API surface`, each with the `Acceptance:` line naming the `AC<k>` it proves; the project's validation catalog, `docs/specs/validation-catalog.md`, which that section cites.
 - **Journeys:** the journeys in the spec's `## Experience` (`### Journeys`) with their `Acceptance:` lines, each screen's `Test ids:` line under `### Screens`, and the route's entry in `### Rendering plan`.
@@ -26,6 +26,19 @@ The feature spec the plan builds (`docs/specs/<NNN>-<feature>-design.md`, named 
 ## Where the tests live
 
 In the repo the plan runs in, beside the code they specify — the service's `tests/` folder, or `e2e/` for a journey that needs several deployables. Never in a separate QA repo: the coverage floor and the read-only rule both depend on one worktree.
+
+## What gets a test
+
+Sort the task's criteria before writing anything.
+
+| The criterion states | Its proof |
+|---|---|
+| A rule with an outcome on this surface: a limit, a fee, a due date, a state change, a refusal that changes nothing | An acceptance test; the variants of one rule are rows of one test |
+| Whose data, or a named permission | An acceptance test |
+| Who may call the route at all | The **route walk**: one test per kind of caller sends a request to every path and verb of the OpenAPI document and asserts that no route answered that should have refused. The first API `Q` task writes it; each later one adds its routes' lines to the policy file beside it |
+| Only a field's own rule (required, length, format, bounds), or the `404` for an unknown id | A unit test in the implementation task: no test here. Where that task's bullets do not name one, write the criterion into its prompt block beside your filter |
+
+No test is written for a create, get or update that only echoes what was sent, a changed field, page size or sort order. A task left with no criterion to test writes none and says so.
 
 ## Trace
 
@@ -40,17 +53,17 @@ Every test carries the criterion it proves, `<spec> AC<k>`, in the stack's tag f
 
 A test bound to a test-plan scenario carries its `TP-` id beside the criterion, in the same form.
 
-Every AC with an outcome on this surface has a test. The report lists any AC without one, and why.
+Every AC that states a rule or an access decision with an outcome on this surface has a test. The report lists each AC without one: a field-only AC with the unit test that proves it, any other with the reason.
 
 ## Bind to the contract
 
 - Use the **generated client and DTOs**, the **agreed test ids** (the spec's `Test ids:` lines) and the **documented error slugs** (`docs/specs/validation-catalog.md`). Never the service's code, which does not exist yet.
 - Expected values come from the contract and the ACs — never from what the stub returns.
-- Assert the **behaviour the contract promises** (`201` and the created id; `400` with `validation-failed` and the field path), so that the same test passes unchanged when the implementation lands.
+- Assert the **behaviour the contract promises** (`201` and the fee the rule sets; `409` with `quantity-cap` and the stock unchanged), so that the same test passes unchanged when the implementation lands.
 
 ## Red for the right reason
 
-A test is red on the stub's `501` `application/problem+json` `not-implemented` — in Arrange or in Act, since a setup call that reaches a stub is also the right reason — or, for a journey, on the screen's placeholder. A test that would **pass** against a stub asserts nothing: fix it. A test red on a `404`, a compile error or a wrong URL has a wiring defect.
+A test is red on the stub's `501` `application/problem+json` `not-implemented` — in Arrange or in Act, since a setup call that reaches a stub is also the right reason — or, for a journey, on the screen's placeholder. A test that would **pass** against a stub asserts nothing: fix it. The one exception is the route walk: the contract task puts the authorization on its stubs, so the walk may be green from the start, and a route it reports open is a stub without its authorization. A test red on a `404`, a compile error or a wrong URL has a wiring defect.
 
 **In a plan you do not run the tests.** The implementation task before yours is mid-edit in the same working tree, so the service or the app cannot be started and a run says nothing. The task's `Gate: own tests` builds your test project by its own path and lists its tests (`dotnet build <project> --no-dependencies`, then `dotnet test <project> --no-build --list-tests`; Playwright's `--list`; or the runner's equivalent), and the report records the count listed. Your implementation task gives the tests their first run: it sees them red on the stub and turns them green. So check the wiring by reading before you stop: every call goes through the generated client, every locator is an agreed test id. A wiring defect you could not see is repaired by that task; what a test asserts is never changed.
 

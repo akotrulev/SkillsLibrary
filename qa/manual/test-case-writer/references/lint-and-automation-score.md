@@ -32,8 +32,16 @@ Output uses the house review table, then one line of totals:
 
 ## 2. Automation-candidate score
 
-After lint, rank the **clean** cases for automation (a case with open blocker or major findings is not a candidate
-until fixed). Score each factor 1–3 and compute:
+After lint, take out the cases that are never automated in an API, UI or mobile suite. They get no score, and their
+`Auto` cell says `manual`:
+
+- a field's own validation, or an unknown id (the developer's unit tests hold it)
+- paging, sorting, and one screen's rendering
+
+Mark one that is not marked yet ` · manual` in the `Type` column as a finding, *minor*. A case that only checks who may
+call a route says `route walk` instead: the API's one route walk proves it.
+
+Rank the remaining **clean** cases (a case with open blocker or major findings is not a candidate until fixed). Score each factor 1–3 and compute:
 
 **score = frequency × risk × stability ÷ automation cost**
 

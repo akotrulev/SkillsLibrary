@@ -6,59 +6,73 @@ paths:
   - "**/src/gatling/**/*.java"
 ---
 
-<!-- qa-java rules v2 (2026-11-17): core. Installed by /qa-java:rules; fit the paths above to the project. -->
+<!-- qa-java rules v3 (2026-12-26): core. Installed by /qa-java:rules. -->
 
 # Java test-automation standards
 
-Apply to every test-suite file. A rule's tag is its review severity: **blocker** ships a false result or breaks a security rule, **major** is a design or reliability problem, **minor** is style, **nit** is preference. be-java's `java-tests.md`, where installed, governs unit tests.
+Tags are severities: **blocker** a false result or security hole, **major** design or reliability, **minor** style, **nit** preference. Unit tests: be-java's `java-tests.md`.
 
-**The codebase wins**: follow what this suite consistently does; do not flag it. Detect versions first: JDK, TestNG, Playwright Java (1.63: no 1.64-only API), Selenium, Appium 3 / java-client 11, allure-java, Gatling, Gradle or Maven. Use no construct the version lacks; never flag a down-level suite for it.
+**The codebase wins**: do what this suite consistently does, except in the next section. Detect versions first (JDK, TestNG, Playwright 1.63, Selenium, Appium 3, allure-java, Gatling, build tool); use nothing they lack; an old one is no finding.
 
-## Simplicity
+## What is automated
 
-- The simplest test that proves the behaviour: no wrapper or DSL over the runner, driver or HTTP client, no speculative base class; cut structure, never rigour. *major*
-- Page objects, components, clients, builders and fixtures are the suite's structure: created at first use, never inlined; a review does not count callers. *major*
-- Each reusable piece is named for its role (page, component, client, flow, builder, ObjectMother, fixture, seeder, probe, token provider, driver factory, `Env`, wait condition, assertions), never `Helper`, `Util(s)`, `Utility`, `Common` or `Misc`; third-party names stay. *major*
-- Composition over inheritance: a test never extends a page object; a base class owns infrastructure, never workflow. *major*
+**A test proves a business rule, or who may do what.** Name it first; if there is none, write no test. Only the project's rule file widens this, never its existing tests. *major*
 
-## Lifecycle and isolation
+| Automated | Not automated, and its proof |
+|---|---|
+| A limit, cap, fee, tier, due date, money gate, rate limit | A field's required, length, format, boundary: unit tests |
+| A state change and what it allows next (a delete, then `404`); a refusal that changes nothing | A write that only echoes its input, a test per changed field: seen on the way |
+| Access: the route walk (`qa-java-api.md`), a named permission, `404` on another customer's record | A `401` or `403` per endpoint: the route walk. `404` for an unknown id: unit tests |
+| The filter people use to find a record | Paging, sort, filter mechanics: manual cases |
+| A journey across screens | A screen's rendering, configuration, the harness: manual cases |
 
-- One base class per suite owns setup; every test class extends it. Constructor injection; no static mutable state (`static WebDriver`, `static Playwright`). *blocker for shared driver state, otherwise major*
-- Every TestNG configuration method is `alwaysRun = true`. *major*
-- Each test runs alone and in any order. No `dependsOnMethods`, no shared mutable data, no environment record but `qa-java-data.md` reference data. *blocker*
-- Data a test changes is created per test, unique, tracked and deleted in `@AfterMethod(alwaysRun = true)` (kept on failure: `qa-java-data.md`), never an inline `finally`. *major*
+- Variants of one rule are `@DataProvider` rows of literals, never a client call or lambda. *major*
+- A BDD scenario has no TestNG twin. *major*
+- An existing test outside the table is a "candidate to delete" in a review, never deleted. *minor*
 
-## Assertions and errors
+## How a test reads
 
-- Every test asserts; one logical behaviour per test. Several checks of it: `SoftAssert` + `assertAll()` or `assertSoftly`. *blocker for none, otherwise major*
-- One expected condition per assertion: no `||`, `anyOf`, `either().or()` or `"a|b"` regex; split the test or use a `@DataProvider`; only a recorded instruction allows two. *major*
-- An expected value is a literal from the case's worked example on staged inputs, one `@DataProvider` row per tier, branch or boundary; never derived by test code that copies the system's formula, rate table or calendar (a calculator shares the bug it should catch). *major*
-- Failures name the subject and carry evidence: a message, AssertJ `.as(...)`, `describe(...)`. *major*
-- A test body is linear: no `if`, `else`, `switch`, ternary, loop or `try`. Setup reaches the screen, signs in, creates data. Vary by `@DataProvider` row, second method or class, or setup. Only infrastructure branches: base test, config loader, driver factory, platform finder, teardown registry, row source. A test class holds tests, setup, teardown and fields, never a private method that drives the app or builds data. *major*
-- No `try`/`catch` in a test or configuration method: an expected exception is `assertThatThrownBy`, others reach TestNG. Only a client, seeder, probe, base class, driver factory or teardown registry catches: one named exception, logged, no silent default. *major*
-- A product defect is reported, never greened by weakening an assertion. *blocker*
-- Names state behaviour (`Should_Return401_When_TokenMissing`); keep the project's casing. *minor*
+- Name: `Should_<Outcome>_When_<Condition>`, one of each, at most 70 characters, no `_And_`, case id or path; a suite keeps its casing. `Should_RefuseTheOrder_When_QuantityIsAboveTheCap`, not `Should_Return422AndNotCreateTheOrder_When_...`. *minor*
+- Body: setup, one action, its assertions. No `if`, `switch`, ternary, loop or `try`; only infrastructure (base test, config, driver factory, finder, teardown, row source) branches. *major*
+- No comment in a body or on a test; no banner, commented-out code, `TODO`, plan number or case id in prose. One line on a constant or class may give a value's source or an instructed deviation. *minor; major when wrong*
+- An assertion compares a named value with a literal: no query, sum, cast or arithmetic. A client, page or probe method returns the value. *major*
 
-## Waiting
+```java bad
+assertThat(orders).allSatisfy(o -> assertThat(o.status()).isEqualTo("ACTIVE"));
+```
 
-- No `Thread.sleep`, `waitForTimeout`, fixed delay or hand-rolled retry loop: wait on a condition (web-first assertion, `WebDriverWait`, Awaitility). *blocker*
-- A job or cut-off test drives a controlled clock or test hook, never the real schedule. *blocker*
+```java
+Set<String> statuses = orderClient.statusesFor(ACTIVE_FILTER, HttpStatus.SC_OK);
+Assert.assertEquals(statuses, Set.of("ACTIVE"), "statuses of the filtered orders");
+```
 
-## Config, data and secrets
+- TestNG `Assert`, actual value first, with a message naming the subject. Several checks: `SoftAssert` + `assertAll()`. AssertJ is banned; `PlaywrightAssertions.assertThat` stays. Pact and Cucumber on JUnit use its `Assertions`, expected first. *major*
+- Every test asserts one behaviour against one expected condition; `||` or an `a|b` regex needs a recorded instruction. *major; blocker for no assertion*
+- The literal comes from the case's worked example on staged inputs, a row per tier or boundary; no test copies the formula. *major*
+- An expected exception is `Assert.expectThrows`; others reach TestNG. Only a client, seeder, probe or that infrastructure catches: one named exception, logged, no silent default. *major*
+- `@Test` holds groups (area, tier) and any case id (`description = "TC-..."`), with at most two annotations beside it. `@Epic`, `@Feature`, `@Story`, `@Owner` go on the class; no `@Severity`. *minor*
+- The database is the exception (`qa-java-data.md`). *major*
+- A product defect is reported, never greened by a weaker assertion. *blocker*
 
-- No hard-coded URL, host, credential or token: `Env` or the config class. A token is fetched once per identity, in setup. *blocker*
-- No secret, token or personal data in a log, attachment, trace or committed case; test data is synthetic or redacted; UI runs use a disposable user. *blocker*
-- Objects with 4+ fields come from a builder; no literals duplicated across tests. *minor*
-- SLF4J placeholders, no `System.out` or `printStackTrace()`. *minor*
+## Structure
 
-## Reporting and flakes
+- Test code goes in `src/test/java`; a suite in `src/main/java` stays. *minor*
+- No DSL over the runner, driver or HTTP client; no speculative base class. *major*
+- Page objects, components, clients, builders and fixtures exist from first use. *major*
+- Reusable pieces are named by role (page, client, flow, seeder, probe), never `Helper`, `Util`, `Common`, `Misc`. *major*
+- No private method of a test class drives the app or builds data. *major*
+- Tests extend one base class that owns setup, not workflow. Constructor injection; no static mutable state. *major; blocker for a shared driver*
+- TestNG configuration methods are `alwaysRun = true`. *major*
+- Tests run alone, in any order: no `dependsOnMethods` or shared mutable data. *blocker*
+- Data a test changes is its own, unique, deleted in `@AfterMethod`, never `finally`. *major*
+- An object with 4+ fields comes from a builder; no literal repeats across tests. *minor*
 
-- Tests carry Allure `@Feature`, `@Story` and `@Severity`, groups for area and tier, and the case id in `description = "TC-…"` if any. *nit*
-- No suite-wide retry (a transformer, listener or `rerunFailingTestsCount`). `RetryOnce` only on a documented, dated, linked hotspot. *major*
-- A flaky test is quarantined, not disabled: `@Test(groups = "flaky")` with `@Issue` and `@Flaky`, in a non-gating lane. `enabled = false` only with a linked ticket. A deterministic failure is a bug. *major*
+## Waiting, secrets, flakes
 
-## Comments
-
-- No comments in method bodies: no Arrange/Act/Assert banners, step markers, commented-out code or `TODO`. Move the step onto its owning object. *minor; major when the comment is wrong*
-- A test's only comments (one line each, at most three): a defect id by a skip or quarantine, an instructed deviation, the source of a domain-fixed magic value. Javadoc only where the name cannot carry the contract. *minor*
-- A suppression states its reason; scaffold comments go. *minor*
+- No `Thread.sleep`, `waitForTimeout` or hand-rolled retry: wait on a condition. *blocker*
+- A job or cut-off test drives a clock or hook, never the real schedule. *blocker*
+- No hard-coded URL or credential: `Env`. One token fetch per identity, in setup. *blocker*
+- No secret or personal data in a log, attachment, trace or case; data is synthetic, UI users throwaway. *blocker*
+- SLF4J placeholders, no `System.out`; a suppression states its reason. *minor*
+- `RetryOnce` only on a documented, dated, linked hotspot. *major*
+- A flaky test is quarantined (`groups = "flaky"`, `@Issue`, `@Flaky`); `enabled = false` needs a ticket. A steady failure is a bug. *major*
