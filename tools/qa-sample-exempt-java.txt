@@ -1,0 +1,5 @@
+# True exceptions to tools/qa-sample-lint.py in the Java samples: <path> <id> <reason>
+qa/java/skills/api-contract-testing/SKILL.md C12 the two services under contract keep their production code there; the contract tests sit in src/test/java
+qa/java/skills/inhouse-framework-conventions/SKILL.md C12 test-core is a shared library that other modules depend on, so it ships from its main source set
+qa/java/skills/production-uptime-checks/SKILL.md C12 the probe is a deployed Spring Boot app, not a test
+qa/java/skills/production-uptime-checks/references/details.md C12 the probe is a deployed Spring Boot app, not a test

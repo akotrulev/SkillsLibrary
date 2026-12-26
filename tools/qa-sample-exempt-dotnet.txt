@@ -1,0 +1,1 @@
+# True exceptions to tools/qa-sample-lint.py in the .NET samples: <path> <id> <reason>

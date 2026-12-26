@@ -7,7 +7,8 @@
 - **Rules are short, said once, and shown** with a good and a bad example where they are misread.
 - **Every sample obeys the rules**, and a script fails when one does not.
 
-**Status:** Nothing is built. Next: `L1`.
+**Status:** `L1` is built: the sample checker, the parser and both baselines (1,396 .NET findings, 832 Java). Next: `R1` and
+`R2`, side by side. Unverified: nothing of `L1`; no rule, skill or sample has changed yet.
 
 **Test design:** none. The plan serves no stories: it changes skill text, agents, manifest entries and repo tools. The
 checks are the sample checker (§6), the shape projects that run against a sample API (§4), and the sweep in `G1`.
@@ -229,7 +230,10 @@ one. Baselines and exemptions are kept per stack, so a .NET and a Java task can 
 
 **`tools/qa-sample-parse.py`** checks that every fence and asset still parses: C# through Roslyn, Java through the JDK's
 own parser, each fence tried as a file, as members and as statements. It proves syntax, not types: a call to a method
-that does not exist passes.
+that does not exist passes. It needs the .NET 10 SDK and JDK 21. A failure the baseline already holds is printed as `known`
+and does not fail the run: in a file a task owns, `known` is still a failure to clear. A template such as
+`{Resource}Client` is read with its placeholders as names. What each id covers in detail is in the script's header, and
+D10 says why.
 
 Commands used by the gates below, `<s>` being `dotnet` or `java`:
 
@@ -327,6 +331,22 @@ suite built on them here; the plan format covers them. Cost: `be-node`, `be-pyth
 **D9 — The evals are written by a task and started by the user.** A run is metered. Cost: whether agents follow the new
 text is unverified until then.
 
+**D10 — How the checker reads §6's table (2026-12-26, L1).** The table names a pattern; reading the hits decided its edge:
+- *C05.* `@Data` and `jsonPath().get` are reported everywhere, the other four in a test class only. A client, seeder or
+  probe is where `JsonSerializer.Deserialize` belongs, and a driver or feature-flag setup takes a
+  `Map<String, Object>` by its library's contract. Cost: a client that takes such a map (row 6:
+  `api-client-writer/SKILL.md:284`) is not reported and is `T2`'s to find.
+- *C08* also reports `||` in a test body, the OR the assertion rule forbids.
+- *C11.* `Task.Delay` that paces a polling loop outside a test, or races a task in `Task.WhenAny`, passes: .NET has no
+  waiting library in this suite. Java's `Thread.sleep` never passes, because Awaitility is there.
+- *C06* does not see a cast, which §3 rule 3 also bans; §6 does not list it. A reviewer reads for it.
+- *C12* passes a sentence that forbids `src/main/java`, or that lets an existing repository keep it.
+- *C13* reports any comment on a test, plain ones included, since C01 stops at the method body.
+- *C03* leaves `var x = new { … }` alone: an anonymous type has no name to write.
+- *P01* belongs to the parser, but `--baseline` and `--write-baseline` run it too, so one file per stack holds every count.
+
+The code both scripts share is a third file, `tools/qa_samples.py`, which §6 does not name.
+
 ---
 
 ## Answered questions (2026-12-26)
@@ -377,6 +397,25 @@ line the order is fixed, because each task lowers the same baseline.
 - Fences that do not parse go in the baseline under their own id, `P01`.
 
 **Not in L1:** changing any file under `qa/`.
+
+**As built (2026-12-26):** `tools/qa-sample-lint.py`, `tools/qa-sample-parse.py` with `tools/qa-sample-parse/ParseCSharp.cs`
+(Roslyn 5.13.0) and `ParseJava.java`, the shared `tools/qa_samples.py`, `tools/test_qa_sample_lint.py`, a baseline and an
+exemption file per stack. Nothing under `qa/` changed.
+- **Proof:** `python3 -m pytest tools/test_qa_sample_lint.py -q` → `122 passed`; both `--baseline` runs exit 0;
+  `python3 tools/qa-sample-parse.py qa/dotnet qa/java` → `923 samples, 0 new, 7 known`; LINT as recorded in §6. Branch and
+  line coverage of the three Python files together is 94%. A lint run takes under 3 seconds a stack, the parser about 4.
+- **Figures of record:** 261 .NET and 250 Java sample tests, in 947 samples. C01 counts one comment, or one run of `//`
+  lines, in any method body, so it is higher than row 8's figure.
+
+| | C01 | C02 | C03 | C04 | C05 | C06 | C07 | C08 | C09 | C10 | C11 | C12 | C13 | C14 | P01 | All |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| dotnet | 359 | 106 | 834 | 32 | 11 | 15 | 12 | 1 | 13 | – | 1 | – | 7 | 0 | 5 | 1,396 |
+| java | 268 | 104 | – | 373 | 12 | 3 | 1 | 1 | 34 | 9 | 3 | 16 | 5 | 0 | 3 | 832 |
+
+- **Per task:** W2 47 · T1 39 · N1 278 · N2 185 · N3 151 · N4 158 · N5 214 · N6 201 · N7 123; W3 16 · T2 7 · J1 207 · J2 149 ·
+  J3 154 · J4 133 · J5 121 · J6 45. The rule files (R1, R2) hold none.
+- **Exempt, all C12:** the services in `api-contract-testing`, the shared library in `inhouse-framework-conventions` and the
+  deployed probe in `production-uptime-checks` (two files). .NET has no exemption.
 
 ### R1 — The .NET rule files: shorter, said once, with the new rules
 
@@ -819,50 +858,9 @@ Run them in dependency order, one session each. No prompt pushes, starts the met
 | user, after E1 | — | the user | E1 | G1 | the metered eval run (D9): one case first, then all |
 | user, after G1 | — | the user | G1 | none | update both plugins, restart, rerun `/qa-dotnet:rules` and `/qa-java:rules` in each project |
 
-Landed: none. Live below: L1, R1, R2, S1, S2, W1, W2, W3, T1, T2, N1, N2, N3, N4, N5, N6, N7, J1, J2, J3, J4, J5, J6, E1, G1.
+Landed: L1. Live below: R1, R2, S1, S2, W1, W2, W3, T1, T2, N1, N2, N3, N4, N5, N6, N7, J1, J2, J3, J4, J5, J6, E1, G1.
 
 ---
-
-### L1 — The sample checker, the parser, and today's baselines (general-purpose, docs)
-
-````
-Depends on: none
-Agent: general-purpose · Stack: docs
-
-You are improving the qa-dotnet and qa-java plugins of this repo, from docs/plans/022-how-tests-are-written.md ("this plan").
-
-Deliverable: `python3 tools/qa-sample-lint.py --stack dotnet --baseline` and the same for `java` exit 0 against committed baselines, and each of C01–C14 is reported on a fixture that breaks it.
-
-Read, in this order:
-1. this plan's §6, §3, D4 and D6
-2. `tools/skill-lint.py`, its header and fence handling, and `tools/test_skill_lint.py`, its first 60 lines
-3. `qa/dotnet/skills/messaging-testing/references/kafka.md`, `qa/java/skills/api-test-author/graphql/SKILL.md`, `qa/dotnet/skills/ui-test-author/playwright/assets/OrdersTests.cs`: one sample of each kind
-4. this plan's "Close-out — every task"
-
-Build:
-- Write `tools/qa-sample-lint.py` with C01–C14, `--stack`, `--baseline`, `--write-baseline`, path arguments and `tools/qa-sample-exempt-<stack>.txt`.
-- Write `tools/qa-sample-parse.py` with its two small parser programs under `tools/qa-sample-parse/` (a .NET file-based app on Roslyn; one Java source file on `javax.tools`).
-- Write `tools/test_qa_sample_lint.py`: one breaking and one clean fixture per id, the `bad` marker, an exemption without a reason, an exemption that matches nothing, a baseline that may only shrink.
-- Read a sample of the hits of every id. Tighten a pattern that is wrong, exempt a true exception with its reason, then write both baselines. Put the totals per id in the `As built` note: later budgets rest on them.
-- Fences that do not parse go in the baseline under their own id, `P01`.
-
-Traps:
-- Many hits look like findings and are not: `Task.Delay` inside a probe, `||` in a config loader, `TestContext…Result`, a namespace with Helper in it, `assertThat(page…)` of Playwright, JUnit in the Pact and Cucumber lanes.
-- A comment that only names the file at the top of a fence (`// Tests/OrdersTests.cs`) is not inside a method body.
-- Both scripts must finish in well under a minute over the whole library: parse in one process per language, not one per fence.
-- List files with `git ls-files`, never by walking the folder: other plans' worktrees live under `.claude/worktrees/` and would be read as findings.
-- `grep` on this machine is ugrep and rejects long bounded patterns. Use Python.
-
-Not in this task: changing any file under `qa/`.
-
-Gate (own tests only, never another task's): `python3 -m pytest tools/test_qa_sample_lint.py -q`; both `--baseline` runs; `python3 tools/qa-sample-parse.py qa/dotnet qa/java`; LINT.
-Commands in capitals are defined in this plan's §6. Work that no check covers is reported as unverified. Look up any API,
-version or limit on its official page before you write it.
-
-Commit message: tools: a checker for the test samples in qa-dotnet and qa-java, with today's baselines
-
-Close out per the plan's "Close-out — every task" before you stop.
-````
 
 ### R1 — The .NET rule files: shorter, said once, with the new rules (general-purpose, docs)
 
@@ -1100,6 +1098,7 @@ Build:
 - Remove story and severity from every template (D5), and correct `qa/reporting/dotnet/skills/test-reports/SKILL.md` where it demands them.
 
 Traps:
+- One template in `api-test-author/writer/references/details.md` (from line 161) does not parse and is `known` to PARSE: it goes or it parses.
 - An agent that finds no rule in an OpenAPI document must ask or say so, not fall back to a list per endpoint.
 - Test cases supplied by a person are still automated one to one. §2 decides what an agent proposes, not what it refuses.
 - Each agent file is ≤ 14,000 characters and each skill body ≤ 16,000.
@@ -1224,6 +1223,7 @@ Build:
 - BDD: the steps rule, with one sample. CI: the private feed and the manual run with its two lists.
 
 Traps:
+- The checker reports `Map<String, Object>` only in a test class (D10). The client overload at `api-client-writer/SKILL.md:284` is yours to find by reading.
 - There is no Gradle on the PATH: use the `gradle:9.6.0-jdk21` image.
 - RestAssured's relaxed HTTPS setting is per request specification: set it in the base client, never globally.
 - Cucumber runs on its TestNG or JUnit runner depending on the suite: change assertions, not the runner.
@@ -1339,6 +1339,7 @@ Build:
 - A sample test that §2 excludes is replaced by one that proves a rule of that domain, or deleted when a neighbour already shows the technique.
 
 Traps:
+- `db-testing/verification-queries/SKILL.md`, "Anti-examples": those blocks are true counter-examples, so the `bad` marker is right there and nowhere else. The fence at line 99 mixes a class and its use: split it (P01).
 - Clear a finding by making the sample better, never by the `bad` marker or an exemption. An exemption needs a true reason, in the file.
 - A technique sample may need its wait, probe or client: keep the point of the page and cut the noise around it.
 - Read only the fences the checker names and their prose, not whole files.
@@ -1454,6 +1455,7 @@ Build:
 - A sample test that §2 excludes is replaced by one that proves a rule of that domain, or deleted when a neighbour already shows the technique.
 
 Traps:
+- Three fences in `load-testing/SKILL.md` (P01) start in the middle of a call chain: show the whole call.
 - Clear a finding by making the sample better, never by the `bad` marker or an exemption. An exemption needs a true reason, in the file.
 - A technique sample may need its wait, probe or client: keep the point of the page and cut the noise around it.
 - Read only the fences the checker names and their prose, not whole files.
@@ -1608,6 +1610,7 @@ Build:
 - A sample test that §2 excludes is replaced by one that proves a rule of that domain, or deleted when a neighbour already shows the technique.
 
 Traps:
+- `db-testing/verification-queries/SKILL.md`, the anti-example fence near line 296: true counter-examples, so the `bad` marker is right there and nowhere else. The fence near line 104 mixes a class and its use: split it (P01).
 - Clear a finding by making the sample better, never by the `bad` marker or an exemption. An exemption needs a true reason, in the file.
 - A technique sample may need its wait, probe or client: keep the point of the page and cut the noise around it.
 - Read only the fences the checker names and their prose, not whole files.
@@ -1647,6 +1650,7 @@ Build:
 - A sample test that §2 excludes is replaced by one that proves a rule of that domain, or deleted when a neighbour already shows the technique.
 
 Traps:
+- `test-login-tokens/references/details.md:294` sleeps for the interval the server dictates (C11): the poll becomes Awaitility with that `pollInterval`.
 - Clear a finding by making the sample better, never by the `bad` marker or an exemption. An exemption needs a true reason, in the file.
 - A technique sample may need its wait, probe or client: keep the point of the page and cut the noise around it.
 - Read only the fences the checker names and their prose, not whole files.
@@ -1686,6 +1690,7 @@ Build:
 - A sample test that §2 excludes is replaced by one that proves a rule of that domain, or deleted when a neighbour already shows the technique.
 
 Traps:
+- Two fences do not parse (P01): `desktop-window-objects/SKILL.md:170` mixes a field and a statement, and `ci-pipelines/references/fat-jar-and-container.md:65` opens a block and stops.
 - Clear a finding by making the sample better, never by the `bad` marker or an exemption. An exemption needs a true reason, in the file.
 - A technique sample may need its wait, probe or client: keep the point of the page and cut the noise around it.
 - Read only the fences the checker names and their prose, not whole files.

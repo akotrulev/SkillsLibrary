@@ -1,0 +1,351 @@
+{
+  "qa/_shared/webmcp-testing/assets/WebMcpTest.java": {
+    "C04": 6
+  },
+  "qa/cicd/java/skills/ci-pipelines/references/fat-jar-and-container.md": {
+    "P01": 1
+  },
+  "qa/java/agents/qa-mobile-java.md": {
+    "C12": 2
+  },
+  "qa/java/skills/accessibility-testing/references/axe-playwright.md": {
+    "C04": 3
+  },
+  "qa/java/skills/accessibility-testing/references/lighthouse-ci.md": {
+    "C04": 3
+  },
+  "qa/java/skills/ai-answer-quality-testing/SKILL.md": {
+    "C01": 3,
+    "C02": 1,
+    "C04": 2
+  },
+  "qa/java/skills/ai-answer-quality-testing/references/ragas.md": {
+    "C01": 2,
+    "C04": 2
+  },
+  "qa/java/skills/ai-feature-testing/SKILL.md": {
+    "C04": 4
+  },
+  "qa/java/skills/ai-feature-testing/references/deepeval.md": {
+    "C01": 2,
+    "C04": 2
+  },
+  "qa/java/skills/ai-feature-testing/references/details.md": {
+    "C01": 3,
+    "C02": 1,
+    "C04": 6,
+    "C10": 1
+  },
+  "qa/java/skills/ai-feature-testing/references/red-teaming.md": {
+    "C04": 1
+  },
+  "qa/java/skills/analytics-testing/references/playwright.md": {
+    "C04": 12,
+    "C09": 1
+  },
+  "qa/java/skills/api-contract-testing/SKILL.md": {
+    "C02": 1,
+    "C04": 4,
+    "C09": 1
+  },
+  "qa/java/skills/api-contract-testing/references/message-pacts.md": {
+    "C01": 2,
+    "C02": 1,
+    "C04": 2
+  },
+  "qa/java/skills/api-project-setup/assets/HealthTest.java": {
+    "C04": 2
+  },
+  "qa/java/skills/api-project-setup/assets/build.gradle.kts": {
+    "C04": 1
+  },
+  "qa/java/skills/api-test-author/graphql/SKILL.md": {
+    "C01": 8,
+    "C02": 6,
+    "C04": 16,
+    "C05": 2,
+    "C12": 1
+  },
+  "qa/java/skills/api-test-author/graphql/references/details.md": {
+    "C01": 7,
+    "C02": 4,
+    "C04": 13,
+    "C05": 7,
+    "C12": 3
+  },
+  "qa/java/skills/api-test-author/grpc/SKILL.md": {
+    "C01": 4,
+    "C02": 4,
+    "C04": 10,
+    "C10": 1,
+    "C12": 1
+  },
+  "qa/java/skills/api-test-author/grpc/references/details.md": {
+    "C01": 4,
+    "C02": 5,
+    "C04": 11,
+    "C12": 1
+  },
+  "qa/java/skills/api-test-author/playwright/SKILL.md": {
+    "C04": 5,
+    "C09": 2
+  },
+  "qa/java/skills/api-test-author/writer/SKILL.md": {
+    "C01": 2,
+    "C04": 3,
+    "C10": 2
+  },
+  "qa/java/skills/bdd-project-scaffold/SKILL.md": {
+    "C04": 1
+  },
+  "qa/java/skills/data-driven-testing/SKILL.md": {
+    "C04": 3
+  },
+  "qa/java/skills/db-testing/connection/SKILL.md": {
+    "C02": 1,
+    "C04": 2
+  },
+  "qa/java/skills/db-testing/testcontainers/SKILL.md": {
+    "C02": 1,
+    "C09": 1,
+    "C10": 1
+  },
+  "qa/java/skills/db-testing/verification-queries/SKILL.md": {
+    "C01": 9,
+    "C02": 2,
+    "C04": 7,
+    "C11": 1,
+    "P01": 1
+  },
+  "qa/java/skills/desktop-window-objects/SKILL.md": {
+    "C04": 2,
+    "P01": 1
+  },
+  "qa/java/skills/device-cloud/references/details.md": {
+    "C04": 2
+  },
+  "qa/java/skills/distributed-app-testing/SKILL.md": {
+    "C09": 5
+  },
+  "qa/java/skills/email-testing/references/gmail-imap.md": {
+    "C04": 4
+  },
+  "qa/java/skills/email-testing/references/mailosaur.md": {
+    "C01": 1,
+    "C02": 4,
+    "C04": 3,
+    "C10": 1
+  },
+  "qa/java/skills/email-testing/references/mailpit.md": {
+    "C04": 1,
+    "C09": 4
+  },
+  "qa/java/skills/email-testing/references/sendgrid-sandbox.md": {
+    "C01": 3,
+    "C02": 4,
+    "C04": 12,
+    "C09": 2
+  },
+  "qa/java/skills/failure-injection-testing/SKILL.md": {
+    "C02": 4,
+    "C04": 14
+  },
+  "qa/java/skills/failure-injection-testing/references/details.md": {
+    "C01": 4,
+    "C02": 2,
+    "C04": 3
+  },
+  "qa/java/skills/feature-flag-testing/SKILL.md": {
+    "C01": 2,
+    "C02": 1,
+    "C04": 2
+  },
+  "qa/java/skills/feature-flag-testing/references/details.md": {
+    "C01": 15,
+    "C02": 4,
+    "C04": 13,
+    "C08": 1
+  },
+  "qa/java/skills/file-storage-testing/references/azure-blob.md": {
+    "C01": 32,
+    "C02": 10,
+    "C04": 12,
+    "C09": 1,
+    "C13": 2
+  },
+  "qa/java/skills/file-storage-testing/references/s3.md": {
+    "C01": 29,
+    "C02": 10,
+    "C04": 13,
+    "C09": 1
+  },
+  "qa/java/skills/gherkin-step-code/SKILL.md": {
+    "C04": 3
+  },
+  "qa/java/skills/language-testing/SKILL.md": {
+    "C04": 1
+  },
+  "qa/java/skills/language-testing/references/details.md": {
+    "C04": 11
+  },
+  "qa/java/skills/load-testing/SKILL.md": {
+    "C01": 4,
+    "C09": 4
+  },
+  "qa/java/skills/messaging-testing/references/kafka.md": {
+    "C01": 26,
+    "C02": 7,
+    "C04": 19
+  },
+  "qa/java/skills/messaging-testing/references/rabbitmq.md": {
+    "C01": 31,
+    "C02": 5,
+    "C04": 12,
+    "C11": 1
+  },
+  "qa/java/skills/messaging-testing/references/service-bus.md": {
+    "C01": 25,
+    "C02": 6,
+    "C04": 17
+  },
+  "qa/java/skills/messaging-testing/references/sqs.md": {
+    "C01": 30,
+    "C02": 8,
+    "C04": 20
+  },
+  "qa/java/skills/mobile-app-crawler/SKILL.md": {
+    "C12": 3
+  },
+  "qa/java/skills/mobile-native-features/SKILL.md": {
+    "C04": 5
+  },
+  "qa/java/skills/mobile-native-features/references/details.md": {
+    "C04": 2
+  },
+  "qa/java/skills/mobile-screen-objects/SKILL.md": {
+    "C04": 2,
+    "C12": 2
+  },
+  "qa/java/skills/network-mocking/references/cdp.md": {
+    "C04": 4
+  },
+  "qa/java/skills/network-mocking/references/playwright-routes.md": {
+    "C04": 6,
+    "C09": 1
+  },
+  "qa/java/skills/network-mocking/references/proxy.md": {
+    "C04": 4
+  },
+  "qa/java/skills/payment-testing/references/checkout-ui.md": {
+    "C02": 2
+  },
+  "qa/java/skills/payment-testing/references/stripe-api.md": {
+    "C06": 1,
+    "C10": 1
+  },
+  "qa/java/skills/realtime-stream-testing/references/details.md": {
+    "C04": 5,
+    "C06": 1,
+    "C09": 2
+  },
+  "qa/java/skills/responsive-testing/SKILL.md": {
+    "C04": 3
+  },
+  "qa/java/skills/security-testing/dependency-scan/references/parse-and-assert.md": {
+    "C02": 1,
+    "C04": 1
+  },
+  "qa/java/skills/security-testing/passive-scan/SKILL.md": {
+    "C01": 8,
+    "C02": 2,
+    "C04": 3,
+    "C10": 1
+  },
+  "qa/java/skills/security-testing/passive-scan/references/details.md": {
+    "C01": 1,
+    "C02": 1,
+    "C04": 1
+  },
+  "qa/java/skills/security-testing/permission-testing/SKILL.md": {
+    "C01": 5,
+    "C04": 11,
+    "C05": 3,
+    "C10": 1,
+    "C13": 3
+  },
+  "qa/java/skills/test-data-builder/SKILL.md": {
+    "C01": 4,
+    "C02": 2
+  },
+  "qa/java/skills/test-login-tokens/references/details.md": {
+    "C09": 2,
+    "C11": 1
+  },
+  "qa/java/skills/test-quality-check/SKILL.md": {
+    "C01": 2,
+    "C02": 1,
+    "C04": 1
+  },
+  "qa/java/skills/time-and-concurrency-testing/SKILL.md": {
+    "C02": 1,
+    "C04": 3
+  },
+  "qa/java/skills/time-and-concurrency-testing/references/clock-race-cronjob.md": {
+    "C04": 3,
+    "C06": 1
+  },
+  "qa/java/skills/ui-test-author/appium/SKILL.md": {
+    "C12": 1
+  },
+  "qa/java/skills/ui-test-author/appium/assets/LoginPage.java": {
+    "C04": 2
+  },
+  "qa/java/skills/ui-test-author/appium/assets/OrderSeeder.java": {
+    "C04": 3,
+    "C09": 2
+  },
+  "qa/java/skills/ui-test-author/appium/assets/OrdersPage.java": {
+    "C04": 2
+  },
+  "qa/java/skills/ui-test-author/appium/assets/OrdersTest.java": {
+    "C04": 2
+  },
+  "qa/java/skills/ui-test-author/appium/assets/build.gradle.kts": {
+    "C04": 1
+  },
+  "qa/java/skills/ui-test-author/playwright/assets/OrdersTest.java": {
+    "C04": 5,
+    "C09": 2
+  },
+  "qa/java/skills/ui-test-author/playwright/assets/RenderingTest.java": {
+    "C04": 3
+  },
+  "qa/java/skills/ui-test-author/playwright/assets/build.gradle.kts": {
+    "C04": 1
+  },
+  "qa/java/skills/ui-test-author/playwright/references/components.md": {
+    "C04": 2
+  },
+  "qa/java/skills/ui-test-author/playwright/references/lifecycle.md": {
+    "C04": 3,
+    "C09": 3
+  },
+  "qa/java/skills/ui-test-author/playwright/references/server-rendered-pages.md": {
+    "C02": 2,
+    "C04": 2
+  },
+  "qa/java/skills/ui-test-author/selenium/SKILL.md": {
+    "C04": 3,
+    "C12": 2
+  },
+  "qa/java/skills/visual-regression/references/playwright-snapshots.md": {
+    "C04": 2
+  },
+  "qa/reporting/java/skills/flaky-test-quarantine/references/details.md": {
+    "C04": 2
+  },
+  "qa/reporting/java/skills/test-reports/SKILL.md": {
+    "C04": 1,
+    "C07": 1
+  }
+}

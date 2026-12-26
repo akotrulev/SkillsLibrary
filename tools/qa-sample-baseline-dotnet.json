@@ -1,0 +1,421 @@
+{
+  "qa/_shared/webmcp-testing/assets/WebMcpTests.cs": {
+    "C03": 4
+  },
+  "qa/dotnet/skills/accessibility-testing/references/axe-playwright.md": {
+    "C03": 5,
+    "C06": 2
+  },
+  "qa/dotnet/skills/accessibility-testing/references/lighthouse-ci.md": {
+    "C03": 10,
+    "C06": 1
+  },
+  "qa/dotnet/skills/ai-answer-quality-testing/SKILL.md": {
+    "C01": 3,
+    "C02": 1,
+    "C03": 3
+  },
+  "qa/dotnet/skills/ai-answer-quality-testing/references/ragas.md": {
+    "C01": 2,
+    "C03": 3
+  },
+  "qa/dotnet/skills/ai-feature-testing/references/deepeval.md": {
+    "C01": 2,
+    "C03": 4
+  },
+  "qa/dotnet/skills/ai-feature-testing/references/details.md": {
+    "C01": 14,
+    "C02": 6,
+    "C03": 30,
+    "C05": 1,
+    "C06": 1
+  },
+  "qa/dotnet/skills/ai-feature-testing/references/red-teaming.md": {
+    "C03": 4
+  },
+  "qa/dotnet/skills/analytics-testing/references/playwright.md": {
+    "C03": 13,
+    "C09": 1
+  },
+  "qa/dotnet/skills/api-client-writer/SKILL.md": {
+    "C03": 7
+  },
+  "qa/dotnet/skills/api-contract-testing/SKILL.md": {
+    "C01": 1,
+    "C02": 2,
+    "C03": 7
+  },
+  "qa/dotnet/skills/api-project-setup/SKILL.md": {
+    "C03": 4,
+    "C04": 3
+  },
+  "qa/dotnet/skills/api-project-setup/references/non-dotnet-service.md": {
+    "C03": 23
+  },
+  "qa/dotnet/skills/api-test-author/graphql/SKILL.md": {
+    "C01": 8,
+    "C02": 6,
+    "C06": 1
+  },
+  "qa/dotnet/skills/api-test-author/graphql/references/details.md": {
+    "C01": 7,
+    "C02": 4
+  },
+  "qa/dotnet/skills/api-test-author/grpc/SKILL.md": {
+    "C01": 6,
+    "C02": 5,
+    "C03": 5,
+    "C06": 1
+  },
+  "qa/dotnet/skills/api-test-author/grpc/references/details.md": {
+    "C01": 4,
+    "C02": 4,
+    "C03": 5
+  },
+  "qa/dotnet/skills/api-test-author/writer/references/details.md": {
+    "C01": 22,
+    "C02": 8,
+    "C07": 8,
+    "C09": 1,
+    "P01": 1
+  },
+  "qa/dotnet/skills/aspire-testing/SKILL.md": {
+    "C03": 8
+  },
+  "qa/dotnet/skills/bdd-project-scaffold/SKILL.md": {
+    "C03": 1
+  },
+  "qa/dotnet/skills/bdd-project-scaffold/references/hooks.md": {
+    "C03": 8
+  },
+  "qa/dotnet/skills/benchmarks/SKILL.md": {
+    "C03": 1
+  },
+  "qa/dotnet/skills/browser-cloud-setup/references/details.md": {
+    "C03": 13
+  },
+  "qa/dotnet/skills/data-driven-testing/SKILL.md": {
+    "C03": 11
+  },
+  "qa/dotnet/skills/db-testing/connection/SKILL.md": {
+    "C01": 4,
+    "C02": 1,
+    "C03": 10
+  },
+  "qa/dotnet/skills/db-testing/testcontainers/SKILL.md": {
+    "C02": 1,
+    "C06": 1
+  },
+  "qa/dotnet/skills/db-testing/verification-queries/SKILL.md": {
+    "C01": 11,
+    "C02": 2,
+    "C03": 20,
+    "C11": 1,
+    "P01": 1
+  },
+  "qa/dotnet/skills/desktop-project-setup/SKILL.md": {
+    "C03": 5
+  },
+  "qa/dotnet/skills/desktop-window-objects/SKILL.md": {
+    "C03": 1
+  },
+  "qa/dotnet/skills/device-cloud/references/details.md": {
+    "C03": 10
+  },
+  "qa/dotnet/skills/email-testing/references/gmail-imap.md": {
+    "C01": 6,
+    "C03": 1
+  },
+  "qa/dotnet/skills/email-testing/references/mailosaur.md": {
+    "C01": 2,
+    "C03": 3
+  },
+  "qa/dotnet/skills/email-testing/references/mailpit.md": {
+    "C01": 1,
+    "C02": 3,
+    "C07": 1
+  },
+  "qa/dotnet/skills/email-testing/references/sendgrid-sandbox.md": {
+    "C01": 3,
+    "C03": 6,
+    "C09": 1
+  },
+  "qa/dotnet/skills/evidence-capture/references/appium.md": {
+    "C03": 3
+  },
+  "qa/dotnet/skills/evidence-capture/references/playwright.md": {
+    "C03": 1
+  },
+  "qa/dotnet/skills/failure-injection-testing/SKILL.md": {
+    "C01": 20,
+    "C02": 6,
+    "C03": 12,
+    "C04": 14,
+    "C08": 1
+  },
+  "qa/dotnet/skills/failure-injection-testing/references/details.md": {
+    "C01": 4,
+    "C03": 6
+  },
+  "qa/dotnet/skills/feature-flag-testing/SKILL.md": {
+    "C01": 2,
+    "C03": 2,
+    "C04": 2
+  },
+  "qa/dotnet/skills/feature-flag-testing/references/details.md": {
+    "C01": 14,
+    "C02": 1,
+    "C03": 15,
+    "C04": 13,
+    "C13": 1
+  },
+  "qa/dotnet/skills/file-storage-testing/references/azure-blob.md": {
+    "C01": 32,
+    "C02": 10,
+    "C03": 32,
+    "C05": 2,
+    "C09": 1,
+    "C13": 2
+  },
+  "qa/dotnet/skills/file-storage-testing/references/s3.md": {
+    "C01": 35,
+    "C02": 10,
+    "C03": 32,
+    "C05": 2
+  },
+  "qa/dotnet/skills/inhouse-framework-conventions/SKILL.md": {
+    "C03": 2
+  },
+  "qa/dotnet/skills/language-testing/SKILL.md": {
+    "C03": 4
+  },
+  "qa/dotnet/skills/language-testing/references/details.md": {
+    "C03": 21
+  },
+  "qa/dotnet/skills/load-testing/SKILL.md": {
+    "C01": 2,
+    "C03": 22,
+    "P01": 3
+  },
+  "qa/dotnet/skills/load-testing/references/details.md": {
+    "C01": 7,
+    "C03": 4
+  },
+  "qa/dotnet/skills/messaging-testing/references/kafka.md": {
+    "C01": 27,
+    "C02": 7,
+    "C03": 28,
+    "C05": 2,
+    "C06": 2
+  },
+  "qa/dotnet/skills/messaging-testing/references/rabbitmq.md": {
+    "C01": 32,
+    "C02": 5,
+    "C03": 32,
+    "C05": 2
+  },
+  "qa/dotnet/skills/messaging-testing/references/service-bus.md": {
+    "C01": 28,
+    "C02": 6,
+    "C03": 30
+  },
+  "qa/dotnet/skills/messaging-testing/references/sqs.md": {
+    "C01": 35,
+    "C02": 8,
+    "C03": 33,
+    "C05": 1
+  },
+  "qa/dotnet/skills/mobile-native-features/SKILL.md": {
+    "C03": 5
+  },
+  "qa/dotnet/skills/mobile-native-features/references/details.md": {
+    "C03": 3
+  },
+  "qa/dotnet/skills/network-mocking/references/cdp.md": {
+    "C03": 8,
+    "C06": 1
+  },
+  "qa/dotnet/skills/network-mocking/references/playwright-routes.md": {
+    "C03": 9
+  },
+  "qa/dotnet/skills/network-mocking/references/proxy.md": {
+    "C03": 10,
+    "C05": 1,
+    "C06": 1
+  },
+  "qa/dotnet/skills/payment-testing/references/checkout-ui.md": {
+    "C02": 2,
+    "C03": 8
+  },
+  "qa/dotnet/skills/payment-testing/references/stripe-api.md": {
+    "C03": 41,
+    "C06": 2
+  },
+  "qa/dotnet/skills/payment-testing/references/webhooks.md": {
+    "C03": 20
+  },
+  "qa/dotnet/skills/production-uptime-checks/SKILL.md": {
+    "C03": 9
+  },
+  "qa/dotnet/skills/production-uptime-checks/references/details.md": {
+    "C03": 10
+  },
+  "qa/dotnet/skills/realtime-stream-testing/SKILL.md": {
+    "C03": 6,
+    "C09": 2
+  },
+  "qa/dotnet/skills/realtime-stream-testing/references/details.md": {
+    "C03": 20,
+    "C06": 1
+  },
+  "qa/dotnet/skills/responsive-testing/SKILL.md": {
+    "C03": 3
+  },
+  "qa/dotnet/skills/responsive-testing/references/page-objects-and-layout.md": {
+    "C03": 7
+  },
+  "qa/dotnet/skills/security-testing/dependency-scan/SKILL.md": {
+    "C01": 1,
+    "C02": 1,
+    "C03": 12
+  },
+  "qa/dotnet/skills/security-testing/passive-scan/SKILL.md": {
+    "C03": 1
+  },
+  "qa/dotnet/skills/security-testing/passive-scan/references/details.md": {
+    "C01": 1,
+    "C02": 1,
+    "C03": 1
+  },
+  "qa/dotnet/skills/security-testing/passive-scan/references/programmatic-path.md": {
+    "C01": 10,
+    "C02": 2,
+    "C03": 14
+  },
+  "qa/dotnet/skills/security-testing/permission-testing/SKILL.md": {
+    "C01": 5,
+    "C13": 2
+  },
+  "qa/dotnet/skills/security-testing/permission-testing/references/object-property.md": {
+    "C01": 3,
+    "C13": 2
+  },
+  "qa/dotnet/skills/test-data-builder/SKILL.md": {
+    "C01": 4,
+    "C02": 2,
+    "C03": 6
+  },
+  "qa/dotnet/skills/test-login-tokens/references/details.md": {
+    "C03": 26
+  },
+  "qa/dotnet/skills/test-quality-check/SKILL.md": {
+    "C01": 1,
+    "C02": 1,
+    "C03": 2
+  },
+  "qa/dotnet/skills/time-and-concurrency-testing/SKILL.md": {
+    "C02": 1
+  },
+  "qa/dotnet/skills/time-and-concurrency-testing/references/cronjob-runner-clock-and-race.md": {
+    "C06": 1
+  },
+  "qa/dotnet/skills/ui-test-author/appium/assets/AppiumDriverFactory.cs": {
+    "C03": 4
+  },
+  "qa/dotnet/skills/ui-test-author/appium/assets/BaseAppiumPage.cs": {
+    "C03": 4
+  },
+  "qa/dotnet/skills/ui-test-author/appium/assets/BaseMobileTest.cs": {
+    "C03": 5
+  },
+  "qa/dotnet/skills/ui-test-author/appium/assets/Env.cs": {
+    "C03": 1
+  },
+  "qa/dotnet/skills/ui-test-author/appium/assets/GestureExtensions.cs": {
+    "C03": 5
+  },
+  "qa/dotnet/skills/ui-test-author/appium/assets/OrderSeeder.cs": {
+    "C03": 3
+  },
+  "qa/dotnet/skills/ui-test-author/appium/assets/OrdersTests.cs": {
+    "C03": 2
+  },
+  "qa/dotnet/skills/ui-test-author/appium/assets/page_template.cs": {
+    "C03": 1
+  },
+  "qa/dotnet/skills/ui-test-author/appium/references/details.md": {
+    "C03": 9
+  },
+  "qa/dotnet/skills/ui-test-author/playwright/assets/AuthSetup.cs": {
+    "C03": 4
+  },
+  "qa/dotnet/skills/ui-test-author/playwright/assets/BaseTest.cs": {
+    "C03": 8
+  },
+  "qa/dotnet/skills/ui-test-author/playwright/assets/BookingJourneyTests.cs": {
+    "C03": 5,
+    "C07": 1
+  },
+  "qa/dotnet/skills/ui-test-author/playwright/assets/Components/Controls/DataGrid.cs": {
+    "C03": 2
+  },
+  "qa/dotnet/skills/ui-test-author/playwright/assets/Components/Controls/GridRow.cs": {
+    "C03": 2
+  },
+  "qa/dotnet/skills/ui-test-author/playwright/assets/LoginPage.cs": {
+    "C03": 1
+  },
+  "qa/dotnet/skills/ui-test-author/playwright/assets/OrdersTests.cs": {
+    "C03": 5,
+    "C09": 2
+  },
+  "qa/dotnet/skills/ui-test-author/playwright/assets/PageHtmlClient.cs": {
+    "C03": 3
+  },
+  "qa/dotnet/skills/ui-test-author/playwright/assets/RenderingTests.cs": {
+    "C03": 3
+  },
+  "qa/dotnet/skills/ui-test-author/playwright/assets/SessionsClient.cs": {
+    "C03": 4,
+    "C09": 3
+  },
+  "qa/dotnet/skills/ui-test-author/playwright/references/assertions.md": {
+    "C03": 3
+  },
+  "qa/dotnet/skills/ui-test-author/playwright/references/emulation-and-mobile-web.md": {
+    "C03": 2
+  },
+  "qa/dotnet/skills/ui-test-author/playwright/references/lifecycle.md": {
+    "C03": 3,
+    "C09": 2
+  },
+  "qa/dotnet/skills/ui-test-author/playwright/references/locators.md": {
+    "C03": 3
+  },
+  "qa/dotnet/skills/ui-test-author/playwright/references/server-rendered-pages.md": {
+    "C03": 5
+  },
+  "qa/dotnet/skills/ui-test-author/playwright/references/trace-correlation.md": {
+    "C03": 3
+  },
+  "qa/dotnet/skills/ui-test-author/selenium/SKILL.md": {
+    "C03": 1
+  },
+  "qa/dotnet/skills/visual-regression/references/applitools.md": {
+    "C03": 4
+  },
+  "qa/dotnet/skills/visual-regression/references/playwright-snapshots.md": {
+    "C03": 5
+  },
+  "qa/reporting/dotnet/skills/flaky-test-quarantine/SKILL.md": {
+    "C03": 1,
+    "C07": 1
+  },
+  "qa/reporting/dotnet/skills/test-reports/SKILL.md": {
+    "C03": 2,
+    "C07": 1
+  },
+  "qa/reporting/dotnet/skills/test-reports/references/trace-links.md": {
+    "C03": 6
+  }
+}
