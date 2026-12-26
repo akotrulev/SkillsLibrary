@@ -7,10 +7,10 @@
 - **Rules are short, said once, and shown** with a good and a bad example where they are misread.
 - **Every sample obeys the rules**, and a script fails when one does not.
 
-**Status:** every `L`, `R`, `W`, `S`, `T` and `N` task and `J1` to `J5` are built: the sample checker, the rule files, the shared text on what is automated, the `test-shapes`, the writers,
-reviewers and agents, the scaffolds of both stacks, every .NET sample (its baseline is empty), and every Java sample but the web UI ones (17 findings left in the Java baseline, from 266).
-Next: `J6`, then `E1`, `G1`. Unverified: whether agents follow the new text (`E1`); the CI recipes on a real GitHub, GitLab or Azure run; the samples against real Stripe, Auth0, LaunchDarkly, SQS or a
-cluster, a real model, a phone, a desktop app or a device cloud; each task's `As built` lists the rest.
+**Status:** every task but `E1` and `G1` is built: the sample checker, the rule files, the shared text on what is automated, the `test-shapes`, the writers, reviewers and agents, the scaffolds of both stacks, and every
+sample of both stacks: the .NET and the Java baseline are empty (from 266 Java findings).
+Next: `E1`, then `G1`. Unverified: whether agents follow the new text (`E1`); the CI recipes on a real GitHub, GitLab or Azure run; the samples against real Stripe, Auth0, LaunchDarkly, SQS or a
+cluster, a real model, a phone, a desktop app, a device cloud, Percy, Applitools or BrowserStack; each task's `As built` lists the rest.
 
 **Test design:** none. The plan serves no stories: it changes skill text, agents, manifest entries and repo tools. The
 checks are the sample checker (§6), the shape projects that run against a sample API (§4), and the sweep in `G1`.
@@ -567,6 +567,13 @@ suite projects, so the `var` ban does not reach the application's code.
 - *`mobile-project-setup` and `desktop-project-setup` have a README of their own* instead of the API one as it is: their settings come from the environment only, there is no fat jar, and a run needs Appium.
 - *The `@Description` on the `RetryOnce` sample stays.* The prompt said it hides the test's name. A run with Allure 3.0.0 showed that only `@Test(description = …)` does; `@Description` fills the description.
 - *The blind test in `test-quality-check` is a JUnit 5 one*, because PIT runs a service's own unit tests.
+
+**D31 — How the Java web UI, accessibility, visual and grid samples differ from the .NET ones (2026-12-26, J6).** They follow D28 and D29 in what each test proves.
+- *The WebMCP schema test checks `type` and `required`*, where .NET checks `type` alone: the old Java test did, and dropping it would lose a check.
+- *`ProductPage.inputSchema` and `callTool` return a `Map` and fail with the tool's name on nothing.* Cost: a tool that answers `null` or text needs a method of its own, and the page says so.
+- *The Lighthouse probe returns the categories under the minimum*, and the test expects none. TestNG has no "every value is at least" check, and one line per category would repeat the list the probe already holds.
+- *The scan still takes a test id, not a locator*: `AxeBuilder.include` takes selectors only.
+- *A hosted visual test says that it has no assertion in Allure's `@Description`*, not in prose alone: a reader of the report sees it, and the result keeps the test's name. It follows D30, and the .NET samples' `[Description]`.
 
 ## Answered questions (2026-12-26)
 
@@ -1370,6 +1377,22 @@ report what §2 excludes; D19.
 
 **Not in J6:** .NET.
 
+**As built (2026-12-26):**
+- **Built:** the scope has 0 findings, from 17, and `tools/qa-sample-baseline-java.json` is `{}`. 15 files changed; `tools/qa-sample-exempt-java.txt` keeps its four lines, and no sample got a `bad` marker. D31 says what is Java's own.
+- **Proof:** SAMPLES and BASE java `0 findings`; PARSE `42 samples, 0 new, 0 known` on the touched files and `557 samples, 0 new, 0 known` over all of the Java scope; LINT clean, `token-audit.py` with its three known violations.
+- **Proof of the types:** every class of the scope's web UI pages, with the writer's assets, compiled on JDK 21 against the real packages (Playwright 1.63, axe 4.13, image-comparison 4.4.0, Percy 1.2.1, Eyes 5.86.9, java-client 11,
+  browserstack-local-java 1.1.6, TestNG 7.12.0, allure-testng 3.0.0), with no deprecation warning.
+- **Run:** 27 tests against a stub site in Chromium 153, all green: WebMCP, sign-up accessibility, Lighthouse 13.5.0, the breakpoints, the visual comparison, Percy without its agent, and the receipt. 13 faults planted one at a
+  time each turned the test they aim at red and no unrelated one: among them a breakpoint off by one, a schema without `quantity`, a negative quantity accepted, a missing label, low contrast, an error message that is not linked.
+- **Faults a build or a run found, fixed here:**
+  - *grid:* `Capabilities.bstack` did not compile: `Map.of` takes ten pairs and it had eleven. It is `Map.ofEntries` now.
+  - *WebMCP:* Chromium 153 leaves `consequentialHint` out here too, so that test is gone.
+  - *evidence:* the page said that nobody had run a receipt beside `BaseTest`'s own video. It works, and the page says so.
+- **`BROWSER=true` does not touch the Playwright Java suite.** The Selenium one reads `BROWSER` as the browser's name, and its page now says to unset it.
+- **The renamed description was read in the Allure results:** the Percy test keeps its name and has the description beside it.
+- **Found, not fixed (.NET, given to `G1`):** the .NET visual job still reads the single vault `kv-qa`.
+- **Unverified:** nothing ran against Percy, Applitools or BrowserStack; the Applitools, grid and HAR classes only compiled; the visual comparison ran on macOS, not in the pinned image; the nightly job on GitHub.
+
 ### E1 — An eval suite that shows whether agents write the tests we want
 
 **Stack:** `docs` · **Agent:** `general-purpose`
@@ -1470,64 +1493,9 @@ Run them in dependency order, one session each. No prompt pushes, starts the met
 | user, after E1 | — | the user | E1 | G1 | the metered eval run (D9): one case first, then all |
 | user, after G1 | — | the user | G1 | none | update both plugins, restart, rerun `/qa-dotnet:rules` and `/qa-java:rules` in each project |
 
-Landed: L1, R2, R1, W1, S1, W2, S2, T1, N1, W3, N2, T2, N3, J1, N4, J2, J3, N5, N6, N7, J4, J5. Live below: J6, E1, G1.
+Landed: L1, R2, R1, W1, S1, W2, S2, T1, N1, W3, N2, T2, N3, J1, N4, J2, J3, N5, N6, N7, J4, J5, J6. Live below: E1, G1.
 
 ---
-
-### J6 — Java samples: web UI, visual, accessibility and evidence (general-purpose, docs)
-
-````
-Depends on: J5
-Agent: general-purpose · Stack: docs
-
-You are improving the qa-java plugin of this repo, from docs/plans/022-how-tests-are-written.md ("this plan").
-
-Deliverable: `python3 tools/qa-sample-lint.py` reports nothing for the rest of `qa/java/` and `qa/_shared/webmcp-testing/`'s Java files, every sample there parses, and each still teaches what it taught.
-
-Read, in this order:
-1. this plan's §2, §3, §6
-2. `qa/java/skills/rules/qa-java.md` and `qa/java/skills/test-shapes/SKILL.md`
-3. the checker's output for the scope, then only the files it names, among: `ui-test-author/{playwright,selenium,review}/`, `page-object-design/`, `page-objects-from-url/`, `responsive-testing/`, `visual-regression/`, `accessibility-testing/`, `evidence-capture/`, `browser-cloud-setup/`
-4. this plan's "Close-out — every task"
-
-Build:
-- Replace AssertJ with TestNG `Assert` or `SoftAssert` and a message. A collection check compares what a client or probe method returns.
-- After this task the Java baseline is empty. Whatever is left in it is fixed here.
-- A comment that taught something moves to the prose above or below the fence; one that repeated the code goes.
-- A sample test that §2 excludes is replaced by one that proves a rule of that domain, or deleted when a neighbour already shows the technique.
-
-Traps:
-- TestNG stays at 7.12.0, the version the scaffolds pin: 7.13.0 deprecates `org.testng.Assert` (the open question O-J2). Do not raise it, and do not change assertion library.
-- `visual-regression/references/playwright-snapshots.md:402-404` reads the vault `kv-qa`; since `T2` there is one per environment, `"kv-qa-$TEST_ENVIRONMENT"`.
-- `ui-project-setup` and the two "A link that opens a new tab" sections are `T2`'s, built and run.
-- `ui-test-author/{selenium,review}/SKILL.md` are clean since `W3`.
-- `visual-regression` states a missing assertion in `@Test(description = …)`, which takes the place of the test's name in the Allure report (D19): say it in the prose or on the class. Allure's own `@Description` does not hide the name (D30).
-- The Java baseline holds 17 findings, all of one kind (`C04`), since `J5`. `mobile-*`, `desktop-*`, `device-cloud` and `ui-test-author/appium/` are clean: leave them.
-- TestNG 7.12.0 prints only the two sizes when two lists differ in length: a check against `List.of()` carries the list in its message. It has no `assertEquals(Long, long)`: put the boxed value into a `long` first (D29).
-- D28 and `N7`'s `As built` list the faults of the .NET twins, `BROWSER=true` and the WebMCP `consequentialHint` among them. Check each. `Performance.enable` goes out before the page opens, or a layout budget cannot fail (D29).
-- A `SKILL.md` stays under 16,000 characters (`token-audit.py`): move a section to `references/` when it goes over.
-- Clear a finding by making the sample better, never by the `bad` marker or an exemption. An exemption needs a true reason, in the file.
-- A technique sample may need its wait, probe or client: keep the point of the page and cut the noise around it.
-- Read only the fences the checker names and their prose, not whole files.
-- Playwright's `assertThat(locator)` stays. Only `org.assertj` goes.
-- `ui-test-author/playwright/` is clean since `S2`, assets and references. Its `BaseTest` has `cleanup`: a sample that seeds data registers the deletion there.
-
-- D28 and `N7`'s `As built` say what the .NET pages prove now and list the faults a build found: check each twin. Known ones here:
-  - `_shared/webmcp-testing/assets/WebMcpTest.java:57` asserts `consequentialHint`, which Chromium 153 (Playwright 1.63) does not report: the test cannot pass. Delete it, say why in `references/java.md:54-57,90` (copy `references/dotnet.md` §3)
-    and correct the Java row of the Files table in its `SKILL.md`.
-  - `accessibility-testing/references/axe-playwright.md:186-204`: `submitEmpty()` and "email required" prove a field's own message. The .NET twin submits an email that already has an account.
-  - A shell that sets `BROWSER=true` breaks a Playwright .NET run; check what the Java suite reads before you run it.
-
-Not in this task: .NET.
-
-Gate (own tests only, never another task's): SAMPLES and PARSE on every file in scope; BASE java; LINT.
-Commands in capitals are defined in this plan's §6. Work that no check covers is reported as unverified. Look up any API,
-version or limit on its official page before you write it.
-
-Commit message: qa-java: web UI samples obey the test rules, and the baseline is empty
-
-Close out per the plan's "Close-out — every task" before you stop.
-````
 
 ### E1 — An eval suite that shows whether agents write the tests we want (general-purpose, docs)
 
@@ -1598,6 +1566,9 @@ Traps:
 - `qa/_shared/security-testing/active-scan/SKILL.md:61,64` calls ZAP's script `passive-scan.py`: it is `zap-baseline.py` (found by `N5`). No other task owns that file.
 - `qa/dotnet/skills/network-mocking/references/cdp.md:121` sends `Performance.enable` inside `MetricsAsync`, after the page has rendered, so `LayoutCount < 60` cannot fail (found by `J4`): send it when the session is attached, and say why, as the Java page does.
 - The mobile `OrdersTest` deletes an order that may not have been created: `ui-test-author/appium/assets/OrdersTest.java:46`, and `OrdersTests.cs` in the .NET twin (found by `J5`). The failed setup is then reported twice.
+- `qa/dotnet/skills/visual-regression/references/playwright-snapshots.md:397-399` reads the vault `kv-qa`; since `T1` there is one per environment: `"kv-qa-$TEST_ENVIRONMENT"`, as the Java twin has it (found by `J6`). The frozen
+  TypeScript recipes keep `kv-qa`.
+- The scaffolds of both stacks use Playwright 1.63, whose Chromium 153 does not report WebMCP's `consequentialHint`: a missing Java or .NET test for it is no gap (D28).
 - `src/main/java` stays in `test-quality-check/references/separate-repo.md` (the service's own code) and in `production-uptime-checks` (the probe is a deployed app).
 - Four Java list checks print sizes only (D29); add the list to the message: `file-storage-testing/references/azure-blob.md:515`, `s3.md:551,657`, `messaging-testing/references/kafka.md:430`.
 - Fix by the loop in the plan format: the whole set once, each failure with its narrowest command, then the whole set once more.

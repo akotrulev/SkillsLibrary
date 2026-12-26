@@ -36,7 +36,7 @@ removed in Lighthouse 12; never configure or assert it.
 | Way | What it audits | Gate |
 |---|---|---|
 | `lhci autorun` with `lighthouserc.cjs` (§3) | A list of public URLs, each run three times, median kept | `lhci`'s assertions; a pipeline step |
-| A TestNG test that runs `npx lighthouse` against `BaseTest`'s browser (§4) | One public page per test, reported in TestNG and Allure | AssertJ on the parsed scores |
+| A TestNG test that runs `npx lighthouse` against `BaseTest`'s browser (§4) | One public page per test, reported in TestNG and Allure | TestNG's `Assert` on the scores under the minimum |
 
 The first is the default: it needs no Java at all. Use the second when the score belongs in the test report
 beside the suite's other results.
@@ -102,7 +102,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 public final class Lighthouse {
-    public static final List<String> GATED_CATEGORIES = List.of("accessibility", "best-practices", "seo");
+    private static final List<String> GATED_CATEGORIES = List.of("accessibility", "best-practices", "seo");
     private static final Path ARTIFACTS = Path.of("build", "playwright-artifacts");
     private static final long AUDIT_TIMEOUT_SECONDS = 120;
 
@@ -115,7 +115,15 @@ public final class Lighthouse {
         }
     }
 
-    public static Map<String, Double> audit(String url, int port, String evidenceName) throws IOException, InterruptedException {
+    public static Map<String, Double> scoresBelow(double minimum, String url, int port, String evidenceName)
+            throws IOException, InterruptedException {
+        Map<String, Double> scores = audit(url, port, evidenceName);
+        return scores.entrySet().stream()
+                .filter(score -> score.getValue() < minimum)
+                .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
+    }
+
+    private static Map<String, Double> audit(String url, int port, String evidenceName) throws IOException, InterruptedException {
         Files.createDirectories(ARTIFACTS);
         Path report = ARTIFACTS.resolve(evidenceName + ".lighthouse.json");
         Path log = ARTIFACTS.resolve(evidenceName + ".lighthouse.log");
@@ -151,6 +159,7 @@ package com.example.uitests.tests;
 import com.example.uitests.support.BaseTest;
 import com.example.uitests.support.Lighthouse;
 import com.microsoft.playwright.BrowserType;
+import org.testng.Assert;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
 
@@ -159,9 +168,9 @@ import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Map;
 
-import static org.assertj.core.api.Assertions.assertThat;
-
 public class PricingLighthouseTest extends BaseTest {
+    private static final double MINIMUM_SCORE = 0.9;
+
     private final int debuggingPort;
     private String evidenceName;
 
@@ -181,10 +190,10 @@ public class PricingLighthouseTest extends BaseTest {
 
     @Test(groups = "lighthouse")
     public void Should_ScoreAtLeast90InEveryGatedCategory_When_PricingIsAudited() throws IOException, InterruptedException {
-        Map<String, Double> scores = Lighthouse.audit(requiredEnv("BASE_URL") + "/pricing", debuggingPort, evidenceName);
+        Map<String, Double> tooLow = Lighthouse.scoresBelow(
+                MINIMUM_SCORE, requiredEnv("BASE_URL") + "/pricing", debuggingPort, evidenceName);
 
-        assertThat(scores).as("Lighthouse scores of the public pricing page")
-                .allSatisfy((category, score) -> assertThat(score).as(category).isGreaterThanOrEqualTo(0.9));
+        Assert.assertEquals(tooLow, Map.of(), "Lighthouse scores under 0.9 on the public pricing page: " + tooLow);
     }
 }
 ```
@@ -195,8 +204,9 @@ public class PricingLighthouseTest extends BaseTest {
   check and the launch; the window is short, and a collision fails the launch loudly.
 - **The test's own context is unused.** `BaseTest` still opens one per test (and keeps its evidence on
   failure); Lighthouse opens its own tab. That is why this lane audits public pages only.
-- **Every gated category is one assertion.** `allSatisfy` checks accessibility, best-practices and SEO
-  against 0.9 and reports every category that missed; performance is not gated here (§5). Scores are
+- **Every gated category is one assertion.** `scoresBelow` returns the categories of accessibility, best-practices and
+  SEO that missed the minimum, and the test expects none; the message names each with its score. A category missing from
+  the report throws in the probe, so it never counts as a pass. Performance is not gated here (§5). Scores are
   **0–1** in the JSON report (the TS `playwright-lighthouse` thresholds are 0–100).
 - **The subprocess has a bounded wait** — `waitFor(timeout)` is a deadline, not a sleep — and its output goes
   to `build/playwright-artifacts/<Class>.<method>.lighthouse.log`, beside the JSON report, so a failure
@@ -248,7 +258,7 @@ noisier. Accessibility, best-practices and SEO are deterministic rule checks.
 - The URL-list gate is `lhci autorun`; a TestNG audit extends `BaseTest`, adds the port through
   `launchOptions()`, and bounds the subprocess.
 - Gate accessibility, best-practices and SEO (`≥ 0.9`); warn on performance; no PWA.
-- Scores are 0–1; one `allSatisfy` assertion per audited page, with `.as(...)`.
+- Scores are 0–1; one assertion per audited page: no gated category is under the minimum.
 - Reports are attached with `Allure.attachment(..., AttachmentOptions)` and kept in `build/playwright-artifacts/`.
 
 ## Cross-references

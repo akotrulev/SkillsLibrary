@@ -51,7 +51,7 @@ pixel-level diffing is `visual-regression`'s job and pairs with this skill, it d
 
 - Java 21, **Playwright for Java** and **TestNG** at the pins in the **Versions** table of
   `qa/java/skills/ui-test-author/playwright/SKILL.md` (this skill pins nothing); `PlaywrightAssertions.assertThat`
-  for locators, AssertJ for measured numbers.
+  for locators, TestNG's `Assert` for measured numbers.
 - Every class **extends J1's `BaseTest`** (`ui-test-author/playwright/assets/BaseTest.java`): a browser per class,
   a context and page per test, failure evidence, `BASE_URL`, `parallel="classes"`. No second base class.
 - **Viewport per class, in `contextOptions()`** (`emulation-and-mobile-web.md` §3). Each test then loads at its
@@ -168,22 +168,24 @@ public class ProductGridBoundaryTest extends BaseTest {
     public void Should_ShowTheRowsColumnCount_When_LoadedAtTheRowsWidth() {
         productsPage.open();
 
-        assertThat(layout.columnCount(productsPage.cards())).as("columns at " + row).isEqualTo(row.columns());
+        long columns = layout.columnCount(productsPage.cards());
+        Assert.assertEquals(columns, row.columns(), "columns at " + row);
     }
 
     @Test
     public void Should_NotScrollHorizontally_When_LoadedAtTheRowsWidth() {
         productsPage.open();
 
-        assertThat(layout.horizontalOverflow()).as("overflow at " + row).isZero();
+        int overflow = layout.horizontalOverflow();
+        Assert.assertEquals(overflow, 0, "horizontal overflow at " + row);
     }
 
     @Test
     public void Should_KeepFiltersBesideResults_When_LoadedAtTheRowsWidth() {
         productsPage.open();
 
-        assertThat(layout.overlapDepth(productsPage.filters(), productsPage.results()))
-                .as("overlap at " + row).isLessThanOrEqualTo(Layout.TOLERANCE_PX);
+        double overlap = layout.overlapDepth(productsPage.filters(), productsPage.results());
+        Assert.assertTrue(overlap <= Layout.TOLERANCE_PX, "filters overlap the results by " + overlap + " px at " + row);
     }
 
     public record GridRow(String name, int width, int columns) {
@@ -192,9 +194,9 @@ public class ProductGridBoundaryTest extends BaseTest {
 ```
 
 - `productsPage.open()` returns once the first card is visible, and the viewport is fixed for the whole test, so
-  the measurement reads a settled layout; `.as(...)` carries the row into the failure.
-- Alignment is the same shape:
-  `assertThat(layout.leftEdgeSpread(List.of(form.title(), form.email(), form.submit()))).isLessThanOrEqualTo(Layout.TOLERANCE_PX)`.
+  the measurement reads a settled layout. The message carries the row into the failure.
+- Alignment is the same shape: `double spread = layout.leftEdgeSpread(List.of(form.title(), form.email(), form.submit()))`,
+  asserted with the same tolerance.
 
 ## Live resize — the JS-breakpoint code path (idea #4)
 

@@ -20,7 +20,7 @@ adds one `percy.snapshot(...)` call to a flow the page objects drive.
 | Baselines made in the pinned image | Mandatory | **Not needed** |
 | Updating a baseline | `UPDATE_BASELINES=1` in the image, reviewed in the PR diff | **Approve in the review UI** |
 | Tolerance | Comparator settings and masks | `percyCSS`, `scope`, ignore regions — no pixel ratio |
-| Gate | An AssertJ assertion on the comparison | **The Percy status check** |
+| Gate | A TestNG assertion on the comparison | **The Percy status check** |
 | Cost | Free | Paid, per snapshot |
 
 ## 1. Setup
@@ -86,6 +86,7 @@ package com.example.uitests.tests;
 import com.example.uitests.pages.PricingPage;
 import com.example.uitests.support.BaseTest;
 import io.percy.playwright.Percy;
+import io.qameta.allure.Description;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
 
@@ -103,8 +104,8 @@ public class PricingPercyTest extends BaseTest {
         pricingPage = new PricingPage(page);
     }
 
-    @Test(groups = "visual",
-          description = "No assertion: Percy renders and diffs this snapshot server-side; the build's Percy status check, approved in Percy's review UI, is the verdict.")
+    @Test(groups = "visual")
+    @Description("No assertion: Percy renders and diffs this snapshot server-side; the build's Percy status check, approved in Percy's review UI, is the verdict.")
     public void Should_UploadPlanTableSnapshot_When_PlansLoad() {
         pricingPage.open();
 
@@ -122,8 +123,9 @@ public class PricingPercyTest extends BaseTest {
 - One `Percy` per page, built in the class's own `@BeforeMethod`, where the page `BaseTest` opened already
   exists. Nothing to close: there is no Percy session per test.
 - The clock is frozen before the page loads, so dates in the captured DOM are stable.
-- **The test has no assertion, and says so** in `@Test(description = …)` — the TestNG form of the TS lane's
-  `no-assertion` annotation (plan D50). The description reaches the TestNG report and Allure.
+- **The test has no assertion, and says so** in Allure's `@Description("No assertion: …")`, the form the TS lane's
+  `no-assertion` annotation (plan D50) takes here. It fills the description in the report; `@Test(description = …)`
+  would replace the test's name there.
 
 ## 5. Snapshot options
 
@@ -171,7 +173,7 @@ grants it: approving or rejecting a build stays with a person in Percy's review 
 - **`Thread.sleep` or `waitForTimeout` before `percy.snapshot`.** *Fix:* the page object's ready signal.
 - **Loosening the diff to stop a flake.** *Fix:* `percyCSS` on the specific region; `scope` to the element.
 - **Running the visual task without `percy exec` and expecting coverage.** Every snapshot is a no-op.
-- **A Percy test without the `description`.** It reads as a forgotten assertion.
+- **A Percy test without the `@Description("No assertion: …")`.** It reads as a forgotten assertion.
 - **Committing baseline PNGs beside Percy.** *Fix:* Percy keeps the baselines; delete them.
 - **Logging or committing `PERCY_TOKEN`.** It is a write credential.
 - **A Maven `+` range or an unpinned `@percy/cli`.** *Fix:* the exact versions in §1.
@@ -182,7 +184,7 @@ grants it: approving or rejecting a build stays with a person in Percy's review 
 - Stabilize on the page object's condition and the frozen clock; never a sleep.
 - Run under `percy exec`; `PERCY_TOKEN` comes from the secret store only.
 - Hide dynamic regions with `percyCSS`, narrow with `scope`, built from test ids.
-- The test has no assertion and states it in `@Test(description = "No assertion: …")`; the Percy status
+- The test has no assertion and states it in `@Description("No assertion: …")`; the Percy status
   check is the gate.
 - `io.percy:percy-playwright-java:1.2.1` and `@percy/cli@1.32.11`, exact.
 

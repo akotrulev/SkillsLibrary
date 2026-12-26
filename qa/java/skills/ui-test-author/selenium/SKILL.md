@@ -289,7 +289,7 @@ The standards this skill's output must meet are the qa-java rule files, not a li
 - Region components (cards, rows) take their root `WebElement`; control components (`Dropdown`, a date picker, a grid) take the widget's root and live in `pom/components/controls/`. Neither extends `BasePage`.
 - Tests extend `BaseTest`, build their pages and reach the screen under test in `@BeforeMethod(alwaysRun = true)`, and keep the body to the action and its outcome. Groups: `@Test(groups = "smoke" | "regression" | ...)`.
 - Waits are `BasePage`'s, a `WebDriverWait` with `ExpectedConditions`; a wait a page needs beyond `find` is a named method on that page, and the app's own busy signal (loading bar, snackbar) is a named wait on `BasePage`, called by the action that triggers it.
-- The driver comes from `DriverFactory.setDriver()` / `getDriver()` / `quitDriver()`, one per test thread (`ThreadLocal`). The browser is `BROWSER` (default `chrome`), and URLs and credentials come from `Env`. A certificate no authority signed is accepted through `setAcceptInsecureCerts(Env.acceptsUntrustedCertificates())` on the browser's options, which production refuses (`ui-project-setup`).
+- The driver comes from `DriverFactory.setDriver()` / `getDriver()` / `quitDriver()`, one per test thread (`ThreadLocal`). The browser is `BROWSER` (default `chrome`; some shells and agents set it to `true`, so `unset BROWSER` before a local run), and URLs and credentials come from `Env`. A certificate no authority signed is accepted through `setAcceptInsecureCerts(Env.acceptsUntrustedCertificates())` on the browser's options, which production refuses (`ui-project-setup`).
 
 ## Generation steps
 

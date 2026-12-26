@@ -23,7 +23,7 @@ builds the free lane from three parts that do exist:
    state;
 2. an image comparator, `com.github.romankh3:image-comparison`, against a PNG baseline committed in the
    repo;
-3. an AssertJ assertion on the comparator's result, with the actual, expected and diff images kept and
+3. a TestNG assertion on the comparator's result, with the actual, expected and diff images kept and
    attached to Allure when they differ.
 
 Baselines are written **only** in `mcr.microsoft.com/playwright/java:v1.63.0-noble`, the image whose tag
@@ -281,13 +281,12 @@ import com.github.romankh3.image.comparison.model.ImageComparisonResult;
 import com.github.romankh3.image.comparison.model.ImageComparisonState;
 import com.microsoft.playwright.Browser;
 import com.microsoft.playwright.options.ReducedMotion;
+import org.testng.Assert;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
 
 import java.io.IOException;
 import java.lang.reflect.Method;
-
-import static org.assertj.core.api.Assertions.assertThat;
 
 public class PricingVisualTest extends BaseTest {
     private PricingPage pricingPage;
@@ -316,9 +315,8 @@ public class PricingVisualTest extends BaseTest {
         ImageComparisonResult result = visual.compare(
                 pricingPage.planTable(), pricingPage.rotatingContent(), "Pricing.PlanTable");
 
-        assertThat(result.getImageComparisonState())
-                .as("Pricing.PlanTable against its baseline, %.3f%% mean colour difference", result.getDifferencePercent())
-                .isEqualTo(ImageComparisonState.MATCH);
+        Assert.assertEquals(result.getImageComparisonState(), ImageComparisonState.MATCH,
+                "Pricing.PlanTable against its baseline, mean colour difference in percent: " + result.getDifferencePercent());
     }
 }
 ```
@@ -328,7 +326,7 @@ public class PricingVisualTest extends BaseTest {
   (`ui-test-author/playwright/references/lifecycle.md` §6).
 - The clock is frozen in the class's `@BeforeMethod`, which TestNG runs after `BaseTest.openContext` and
   before the test, so the app's first `Date.now()` already reads the fixed instant.
-- One logical assertion: the comparison state equals `MATCH`. The description carries the difference, and
+- One logical assertion: the comparison state equals `MATCH`. The message carries the difference, and
   the three images are already in Allure.
 - One comparison per test, so the evidence name `<Class>.<method>` identifies the images.
 
@@ -399,9 +397,9 @@ container job, so the credential fetch stays on the runner, where the cloud CLI 
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       - name: Fetch test credentials from Key Vault
         run: |
-          echo "BASE_URL=$(az keyvault secret show --vault-name kv-qa --name base-url --query value -o tsv)" >> "$GITHUB_ENV"
-          echo "E2E_USER=$(az keyvault secret show --vault-name kv-qa --name e2e-user --query value -o tsv)" >> "$GITHUB_ENV"
-          PASSWORD=$(az keyvault secret show --vault-name kv-qa --name e2e-password --query value -o tsv)
+          echo "BASE_URL=$(az keyvault secret show --vault-name "kv-qa-$TEST_ENVIRONMENT" --name base-url --query value -o tsv)" >> "$GITHUB_ENV"
+          echo "E2E_USER=$(az keyvault secret show --vault-name "kv-qa-$TEST_ENVIRONMENT" --name e2e-user --query value -o tsv)" >> "$GITHUB_ENV"
+          PASSWORD=$(az keyvault secret show --vault-name "kv-qa-$TEST_ENVIRONMENT" --name e2e-password --query value -o tsv)
           echo "::add-mask::$PASSWORD"
           echo "E2E_PASSWORD=$PASSWORD" >> "$GITHUB_ENV"
       - name: Visual tests in the pinned image
@@ -420,7 +418,8 @@ container job, so the credential fetch stays on the runner, where the cloud CLI 
           retention-days: 14
 ```
 
-- **GitHub Actions** — as above; the job sits in the workflow `qa-java:ci-pipelines` gates to the schedule.
+- **GitHub Actions** — as above; the job sits in the workflow `qa-java:ci-pipelines` gates to the schedule, whose
+  `env` sets `TEST_ENVIRONMENT`, the name that picks the vault.
   A `container:` job would run `azure/login` inside the image, which has no Azure CLI.
 - **Azure Pipelines** — the same `docker run` in a `script` step on the Microsoft-hosted `ubuntu-latest`
   agent, after the `AzureCLI@2` fetch; a secret variable reaches the step only through its `env:` mapping
@@ -456,7 +455,7 @@ document, or screenshot the HTML that the PDF is printed from — with this refe
 ## Rules
 
 - Java has no screenshot assertion: capture with `locator.screenshot`, compare with the comparator, assert
-  the state with AssertJ and `.as(...)`.
+  the state with TestNG's `Assert`, the difference in the message.
 - Baselines live in `src/test/resources/baselines/<os>-<browser>/`, are committed, and are written only in
   `mcr.microsoft.com/playwright/java:v1.63.0-noble`, by a person, with `UPDATE_BASELINES=1`.
 - Stabilize through the page object, the frozen clock, `contextOptions()` and masks — never a sleep.

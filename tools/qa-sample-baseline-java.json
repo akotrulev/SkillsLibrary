@@ -1,17 +1,1 @@
-{
-  "qa/_shared/webmcp-testing/assets/WebMcpTest.java": {
-    "C04": 6
-  },
-  "qa/java/skills/accessibility-testing/references/axe-playwright.md": {
-    "C04": 3
-  },
-  "qa/java/skills/accessibility-testing/references/lighthouse-ci.md": {
-    "C04": 3
-  },
-  "qa/java/skills/responsive-testing/SKILL.md": {
-    "C04": 3
-  },
-  "qa/java/skills/visual-regression/references/playwright-snapshots.md": {
-    "C04": 2
-  }
-}
+{}

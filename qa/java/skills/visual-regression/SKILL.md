@@ -15,7 +15,7 @@ and `matchesAriaSnapshot`; `toHaveScreenshot` belongs to the Node test runner, a
 (playwright-java #1040) is open with its community PR closed unmerged. `assertThat(page).hasScreenshot()`,
 `assertThat(locator).hasScreenshot()` and `HasScreenshotOptions` do not exist — never write them. The free
 lane is therefore `locator.screenshot(...)` compared against a committed baseline by an image library, and
-the verdict is an AssertJ assertion on that library's result.
+the verdict is a TestNG assertion on that library's result.
 
 ## Versions
 
@@ -73,8 +73,8 @@ diffs across many browsers stay noisy, or a page whose *content* changes must ke
   `@AfterMethod(alwaysRun = true)`, files in `build/playwright-artifacts/<Class>.<method>.<kind>.<ext>`,
   attached with `Allure.attachment(name, type, stream, AttachmentOptions.withFileExtension(ext))`
   (allure-java 3.0), and no `try`/`catch`/`finally` in a test or a hook body.
-- **Non-locator results are AssertJ with `.as(...)`** — the comparator's state, with its difference as the
-  description.
-- **A hosted-tool test has no assertion.** The vendor's review is the verdict. TestNG records that
-  exception in the test itself: `@Test(description = "No assertion: …")`, so a reader never mistakes it for a
-  forgotten assertion.
+- **Non-locator results are asserted with TestNG's `Assert`** — the comparator's state, with its difference in the
+  message.
+- **A hosted-tool test has no assertion.** The vendor's review is the verdict. The test records that
+  exception on itself with Allure's `@Description("No assertion: …")`, so a reader never mistakes it for a
+  forgotten assertion. Never `@Test(description = …)`: allure-testng shows it in place of the test's name.
