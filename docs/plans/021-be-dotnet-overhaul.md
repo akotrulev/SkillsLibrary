@@ -1,0 +1,1218 @@
+# 021 — be-dotnet: samples that compile, and the performance, API and agent guidance it lacks — plan (2026-12-26)
+
+**Goal:** Make `be-dotnet` produce correct, fast .NET code by default. After this plan:
+- **Every C# sample the plugin shows compiles and obeys the plugin's own rules**, and a script fails when one does not.
+- **The plugin teaches performance**: indexes that fit the query, caching, measuring before and after, pools and
+  timeouts.
+- **It covers the ordinary work of a service** it is silent on today: a new service, an API surface, background work,
+  messaging, resilience, money, time zones, tenants.
+- **The agent decides on facts** (volume, read/write ratio, latency, staleness), can read official documentation, says
+  what it assumed and what it did not verify, and has an eval suite that shows whether the plugin helps.
+
+**Status:** Nothing is built. Next: `S1`. Every finding in §1 marked "run" was reproduced on 2026-12-26 with SDK
+10.0.405, EF Core 10.0.16, Npgsql EF 10.0.4 and PostgreSQL 18; the others are readings of the files.
+
+**Test design:** none. The plan serves no stories: it changes skill text, one agent, manifest entries and repo tools.
+The checks are the sample project (§3), the repo's lint scripts and the sweep in §5.
+
+**Documentation task:** none — this is the skills library, and the skill text is the documentation. `R2` updates the
+catalog and `README.md` from the changed tree.
+
+**Telemetry smoke:** none. No service is built.
+
+---
+
+## 1. What already exists, and what is missing
+
+The numbers 1–44 are those of the gap list the user approved on 2026-12-26; 45–64 were found after it. "Task" is the
+task that closes the row.
+
+### 1.1 Code issues: samples that are wrong
+
+| Need | Today | Gap | Task |
+|---|---|---|---|
+| 1. A PostgreSQL concurrency token that works | `database-code/SKILL.md:66,123` maps `xmin` to `byte[]` | **Blocker, run:** the model fails to build with `InvalidOperationException` | S1 |
+| 2. A transaction that survives the retry policy | `:273` opens a transaction, `:329` enables retries | **Blocker, run:** EF refuses it outside `CreateExecutionStrategy().ExecuteAsync` | S1 |
+| 3. Cognito rejects a token of another client | `cognito/SKILL.md:88` checks `client_id` against a list | **Blocker:** an empty list lets every client in | S3 |
+| 4. A handler that stores the order | `pattern-writer/SKILL.md:121` | **Blocker:** `PlaceOrderHandler` never calls `SaveChangesAsync` | S2 |
+| 5. The M2M handler resolves | `auth0/SKILL.md:180` | **Run:** `M2MAuthHandler` is never registered; the first call throws | S3 |
+| 6. The telemetry sample compiles | `opentelemetry-dotnet/SKILL.md:75` | **Run:** `SetDbStatementForText` does not exist in 1.22 (CS1061) | S3 |
+| 7. Decimals keep their digits | `database-code/SKILL.md:40` sets a global `(19,4)` | **Run:** 1.08765432 is read back as 1.0877 | S1 |
+| 8. Retries only where a repeat is safe | `pattern-writer/SKILL.md:68` retries `PlaceAsync` | A timeout after the commit places the order twice | S2 |
+| 9. Current APIs | `RecordException`, entity-level `HasCheckConstraint` | **Run:** both are obsolete (CS0618) | S1, S3 |
+| 10. Sample indexes serve the sample queries | `database-code/SKILL.md:133` | **Run:** 9,819 buffers for one page against 23 with `(customer_id, placed_at DESC, id DESC)` | S1 |
+| 11. Keyset paging that seeks | `:188` uses `a < x OR (a = x AND b < y)` | **Run:** 74,882 rows discarded, with either index; the row-value form reads 23 buffers | S1 |
+
+### 1.2 Code issues: guidance that is absent
+
+| Need | Today | Gap | Task |
+|---|---|---|---|
+| 12–14. Index guidance on the EF side | `data/postgresql/references/indexing.md` has it; be-dotnet never points there | No rule that a query needs a supporting index; composite, covering, filtered and unique indexes not shown in EF; no step that reads the SQL or the plan | P1 |
+| 15. Ordered keys | `database-code` uses `Guid.NewGuid()` | The data plugin asks for UUIDv7; random keys scatter inserts | S1 |
+| 16–17. Query shapes | One N+1 and one split-query sample, both misleading | Missing: `TagWith`, streaming, `COPY` / `SqlBulkCopy`, `IDbContextFactory`, query filters, raw SQL | S1, P1 |
+| 18–21. Caching | No skill, rule, audit check or pointer to `data/_shared/caching-patterns` | Nothing on `HybridCache`, output caching, Redis, ETags; nor on keys, tenant in the key, lifetime, invalidation after commit, stampede | P2 |
+| 22. Token caches | `auth0`, `cognito` M2M samples | Every caller refreshes at once when the token expires | S3 |
+| 23–24. Measuring | "Tunes EF Core" is a claim with no procedure | No before and after number, no `dotnet-counters`, `dotnet-trace` or BenchmarkDotNet | P3 |
+| 25–27. Runtime settings | None | Pool size against replica count, command timeouts, allocation, source-generated JSON and logging, container GC, compression, CA18xx rules | P3 |
+| 28, 30. Concurrency | Rules D1–D14 in the checklist, no skill | No channels, `Parallel.ForEachAsync`, backpressure, shutdown order, deadlock retry, isolation level, optimistic or pessimistic choice | A2 |
+| 29. Resilience samples | Named in rules and audit checks | No sample for outbox, lease, idempotency key, resilience handler or unique-violation mapping | A2 |
+| 31. `ExecuteUpdate` limits | `database-code:290` | No warning that it bypasses the change tracker and the concurrency token | S1 |
+| 32–33, 63. API surface | `dotnet-api.md` rules only | No sample for the exception handler, validation, paging, versioning, OpenAPI, health checks, rate limits, request size or CORS | A1 |
+| 34. Closed by default | `auth0`, `cognito` | No fallback policy: an endpoint without an attribute is public | S3 |
+| 35. Startup and supply checks | None | `ValidateOnBuild`, `ValidateScopes`, NuGet audit not taught | A1 |
+| 57. A new service | None (`be-go` has `service-skeleton.md`) | "Start a service" has no recipe | A1 |
+| 58. Messaging and scheduling | Outbox named, no consumer | No consumer recipe, no guide to choose a scheduler | A2 |
+| 59, 62. Tenants and audit trail | None | No tenant filter, no row-level security pointer, no record of who changed what | A3 |
+| 60. Money and time zones | A rule, no code | No amount type, rounding or business-day sample | A3 |
+| 61. Secure coding | Auth only | Nothing on SSRF, path traversal, uploads, webhook signatures, personal data in logs, Data Protection keys | A1 |
+
+### 1.3 Code issues: how the agent decides and works
+
+Measured against Anthropic's published guidance for subagents, skills, prompting and plugin evals, read on
+2026-12-26. **Already right:** the agent has a role with scope and boundaries, path-scoped rules, "Done when" gates,
+a structured report, on-demand skills, size budgets, and a rule against over-engineering.
+
+| Need | Today | Gap | Task |
+|---|---|---|---|
+| 36–37. Decisions on facts | "Decide" covers patterns only | Never asks volume, read/write ratio, latency or staleness; no guide for cache, queue, broker, raw SQL, result or exception, controllers or minimal APIs | R1 |
+| 38. Text matches content | `marketplace.json` promises Saga, Outbox, CQRS | `pattern-guide` has 3 worked patterns, its checklist lists 15 | S2, R2 |
+| 45. Evidence that the plugin helps | No eval covers be-dotnet | Broken samples shipped unnoticed; no comparison with a run without the plugin | E1 |
+| 46. An independent review | Step 4 reviews in the context that wrote the code | The reviewer shares the author's assumptions | R1 |
+| 47. Load only what the task needs | `Load` cells have few conditions; `be-go` and the template have a "Load by condition" block | Tokens and attention spent on unrelated text | R1 |
+| 48. Look facts up | Tools have `WebSearch`, not `WebFetch`; `engineering/source-grounding` is never referenced; `engineering:debugging` is named, but the agent has no Skill tool | API and version claims come from memory | R1 |
+| 49. A question nobody can answer | "One clarifying question… never a guess" | A subagent has no `AskUserQuestion`; no rule for a queued run | R1 |
+| 50. Honest report | No `Unverified:`, `Assumed:` or `Decided:` line | The text asks for unverified items, the template has no place for them | R1 |
+| 51. Shared systems are protected | `database-code:310` shows `dotnet ef database update` | No rule that it is for a local database only | S1, R1 |
+| 52. A stop condition | None | A gate that stays red can be retried for ever, or weakened | R1 |
+| 53. Worked examples | None for a decision or a report | Examples steer a model more than rules do | R1 |
+| 54. Rules carry their reason | Many do not; `auth0` and `cognito` repeat theirs as "What NOT to do" lists | A reason lets the model apply a rule to a case the text does not name | S3, R1 |
+| 55. Routing | The description names patterns, EF Core, auth | A caching, performance or API request may not reach the agent | R1 |
+| 56. Priority between goals | None | Nothing says what gives way when speed, simplicity and safety conflict | R1 |
+
+### 1.4 Data issues: facts that have aged
+
+| Need | Today | Gap | Task |
+|---|---|---|---|
+| 39. Database spans | SqlClient is instrumented; the plugin defaults to PostgreSQL | Needs `Npgsql.OpenTelemetry` and `AddNpgsql()` | S3 |
+| 40. Supported versions | ".NET 10 primary, 8/9 supported" in about 20 places; checklist A3 | 8 and 9 are out of support since 2026-11-10; 11 is the current STS | S2, S3, R2 |
+| 41. MediatR's licence | Taught as the default | Commercial from v13, free under a revenue limit | S2 |
+| 42. Test packages | `unit-testing` | Versions behind the current majors | S2 |
+
+### 1.5 Logical conflicts
+
+| Need | Today | Gap | Task |
+|---|---|---|---|
+| 43. Samples obey the rules | `pattern-guide:106,149`, `pattern-writer:43`, `database-code:79,83,352` | `DateTime.UtcNow`, `Guid.NewGuid()`, a service locator, missing cancellation tokens, unbounded lists, a fixed `"EUR"`, `IClock` beside `TimeProvider` | S1, S2 |
+| 44. No checks by hand; logs through the Collector | `auth0:243`, `cognito:209`, `opentelemetry-dotnet:224`, `structured-logging-dotnet` step 8 and `:66` | Manual smoke steps; logs sent straight to Loki against checklist L6 | S3 |
+
+64\. Feature flags, SignalR and gRPC are also absent. They are left out on purpose (D10).
+
+---
+
+## 2. What the plugin holds afterwards
+
+| Skill (`name:`) | Folder under `backend/dotnet/skills/` | State |
+|---|---|---|
+| `patterns`, `patterns-apply`, `persistence`, `unit-testing`, `auth0`, `cognito` and the review and audit skills | as today; keep each current `name:` | corrected |
+| `caching` | `caching/` | new, P2 |
+| `performance` | `performance/` | new, P3 |
+| `api` | `api/` + `references/service-skeleton.md`, `references/secure-coding.md` | new, A1 |
+| `concurrency` | `concurrency/` + `references/outbox-and-messaging.md` | new, A2 |
+| `money-and-time` | `money-and-time/` | new, A3 |
+
+New rule file: `rules/dotnet-caching.md`. The existing ones take a line where §4 says so; `dotnet.md` has 278
+characters left of its 6,000, so nothing is added there without cutting something else.
+
+`data/_shared/*`, `data/postgresql`, `data/sqlserver` and `data/redis` ship inside every installed plugin (its
+`source` is `./`). be-dotnet **points to them by path** for engine theory and shows only the .NET side.
+
+---
+
+## 3. The sample guard
+
+The cause of §1.1 is that nobody compiled the samples. `S1` builds the guard and every later task uses it.
+
+- **`tools/dotnet-samples/`**: one solution, `net10.0`, nullable enabled, warnings as errors, analyzers on, central
+  package versions. `src/Samples/` has one folder per skill; `tests/Samples.Tests/` holds NUnit tests. It uses the
+  settings of the plugin's own `rules/dotnet-lint.md`, so a sample that breaks a lint rule fails the build.
+- **`tools/dotnet-sample-check.py`**: for every `csharp` fence in the scope, the text must be a contiguous excerpt of
+  a file under `tools/dotnet-samples/src` or `tests`, ignoring common indentation. A counter-example is fenced
+  `csharp bad` and skipped. No other exemption exists: a sample with an elision (`// ...`) is rewritten so that it is
+  a real excerpt. `--file <path>` (repeatable) limits the run; without it the scope is `backend/dotnet/**/*.md`,
+  `observability/opentelemetry-dotnet/**/*.md` and `observability/structured-logging-dotnet/**/*.md`. It prints
+  `file:line` for each miss and exits 1. It has a small pytest file beside it, like `tools/test_skill_lint.py`.
+- **Tests prove behaviour, not only compilation.** Unit tests cover the samples whose defect was behaviour (3, 4, 5, 8).
+  Tests that need PostgreSQL carry `[Category("Database")]`, start their own container with Testcontainers and remove it.
+- `bin/` and `obj/` under it go into `.gitignore`.
+
+Commands used by the gates below:
+
+```
+CHECK   python3 tools/dotnet-sample-check.py --file <each file the task touched>
+BUILD   dotnet build tools/dotnet-samples
+UNIT    dotnet test tools/dotnet-samples --no-build --filter "TestCategory!=Database&FullyQualifiedName~<area>"
+DB      dotnet test tools/dotnet-samples --no-build --filter "TestCategory=Database&FullyQualifiedName~<area>"
+LINT    python3 tools/plugin-surface-check.py; python3 tools/skill-lint.py | tail -1;
+        python3 tools/token-audit.py --violations-only | tail
+```
+
+LINT's baseline on 2026-12-26: `OK`, `0 findings`, and four violations, all outside be-dotnet (`qa-java`, `product`,
+`fe-react`, `be-java`). A new line is yours.
+
+---
+
+## 4. What the text teaches
+
+### 4.1 Persistence samples (S1)
+
+- **Concurrency token.** PostgreSQL: `uint Version` with `.IsRowVersion()` (Npgsql maps it to `xmin`). SQL Server:
+  `byte[]` with `.IsRowVersion()`. Show both, labelled by engine.
+- **Transactions.** One `SaveChangesAsync` is already a transaction; say so first. For several, wrap the whole unit in
+  `CreateExecutionStrategy().ExecuteAsync`, with a fresh context or a cleared tracker for each attempt, and say that the block may
+  run twice, so it holds no email, HTTP call or publish.
+- **Precision.** No global default. Each decimal property states its precision; a test over the model fails when one
+  has none.
+- **Ids and time.** `Guid.CreateVersion7(timeProvider.GetUtcNow())` or a database identity; `TimeProvider`, never
+  `IClock` or `DateTime.UtcNow`.
+- **Indexes in the sample configuration** follow the sample queries: `(customer_id, placed_at DESC, id DESC)` with
+  `IsDescending(false, true, true)`.
+- **Keyset paging** with the row-value form, `EF.Functions.LessThan(ValueTuple.Create(...), ValueTuple.Create(...))`,
+  on PostgreSQL. SQL Server has no row values: show the form that seeks there and check its translation with
+  `ToQueryString()`.
+- **`ExecuteUpdate` / `ExecuteDelete`** bypass the change tracker, interceptors and the concurrency token: put the
+  version in the `Where` and check the affected count.
+- **Migrations.** `dotnet ef database update` is for a local database the session owns. A shared environment gets an
+  idempotent script or a migration bundle, applied by its pipeline.
+
+### 4.2 Patterns and version facts (S2)
+
+- **Handlers are plain classes** injected directly (D1). Logging, validation and transactions are decorators on a
+  small `ICommandHandler<TCommand, TResult>`, earned when the second cross-cutting concern arrives. A project already
+  on MediatR keeps it, with one note on the licence from v13 (source: the vendor's announcement, D1).
+- **`PlaceOrderHandler`** saves, takes a `CancellationToken`, a `TimeProvider` and the currency from its input.
+- **The Decorator sample** is a read that is safe to repeat (a price lookup), and the text says why a write is not
+  retried without an idempotency key (`concurrency`).
+- **The Strategy sample** uses keyed services or an injected dictionary, not `IServiceProvider`.
+- **`pattern-guide`** keeps worked patterns only for those with a recipe. Each other name in its coverage list gets
+  one line, "when it is earned, and where it is taught", or leaves the list.
+- **Versions:** .NET 10 LTS primary, .NET 11 STS supported. .NET 8 and 9 are out of support since 2026-11-10: match
+  the project's framework, report it as a finding, never start new work on it, never raise it unasked (D2).
+- **`unit-testing`**: current package majors, looked up on NuGet that day. The skill is 16,195 characters: every
+  addition is paid for with a cut.
+
+### 4.3 Auth and telemetry (S3)
+
+- **Cognito:** the allowed client list is validated at startup and an empty one stops the service. Tests: an unknown
+  client is rejected, a known one accepted, an empty list fails startup.
+- **Both:** `FallbackPolicy` requires an authenticated user; public endpoints say `AllowAnonymous`. Settings are bound
+  to validated options, not read from raw `IConfiguration`.
+- **M2M:** the handler is registered; one refresh runs at a time and starts before expiry. A test with
+  `FakeTimeProvider` and many callers counts one token request.
+- **"What NOT to do"** becomes a positive rule with its reason, in the place where the rule already stands; a
+  duplicate is deleted.
+- **Telemetry:** `AddNpgsql()` for PostgreSQL, SqlClient instrumentation for SQL Server; `Activity.AddException`. The
+  EF Core instrumentation package is still a beta: name the choice and do not record the same query twice. Logs go to
+  the Collector over OTLP; the direct Loki sink is a labelled fallback.
+- **Manual smoke steps are deleted.** What they looked at is asserted by a test, or reported as unverified.
+
+### 4.4 Queries and indexes (P1)
+
+In `database-code/SKILL.md` as a short procedure, with samples in `references/query-shapes.md`:
+
+1. **State the access path** for each new query: filter columns, sort, expected rows, rows returned.
+2. **Match an index to it**: equality columns, then the range or sort column, then the key as tie-breaker. EF forms:
+   composite, `IsDescending`, `IncludeProperties`, `HasFilter`, `IsUnique`. Foreign keys that are filtered or cascaded
+   on have one. An index no query needs is not added: each one slows writes.
+3. **Read the SQL** with `ToQueryString()`, in a unit test when the shape is easy to break. It needs no connection and
+   also catches a query EF cannot translate.
+4. **Read the plan** when the table is large or the query is hot: `EXPLAIN (ANALYZE, BUFFERS)` on a local database
+   with realistic volume. Use the measured example of §1.1 rows 10–11.
+5. **Build it safely:** `CREATE INDEX CONCURRENTLY` in PostgreSQL runs outside a transaction; the migration says how.
+
+Shapes with a sample: projection, split query and its consistency caveat, `TagWith`, `AsAsyncEnumerable`, bulk load
+through `COPY` or `SqlBulkCopy`, `IDbContextFactory` for parallel or background work, named query filters,
+`SqlQuery<T>` with parameters. Raw SQL is for a query EF expresses badly, not a second data layer. Theory: point to
+`data/postgresql/references/indexing.md`, `data/sqlserver/references/indexing.md`, `data/_shared/slow-query-fixes`.
+`rules/dotnet-persistence.md` gains: a new query names its supporting index; every list has a limit.
+
+### 4.5 `caching` (P2)
+
+- **First ask whether to cache at all**: the read is repeated, its cost is measured, and a stated staleness is
+  acceptable. A slow query gets its index first.
+- **Which layer:** `HybridCache` for data (D3); output caching for whole public responses; `ETag` / `If-None-Match`
+  for a client that polls; `Cache-Control` for a CDN. Redis is the second level only when more than one replica runs.
+- **Key:** built in one place; carries the tenant, and the user when the value depends on them, the culture where it
+  matters and a version of the value's shape. A test proves two tenants never share an entry.
+- **Lifetime:** every entry has one, chosen from the staleness the product accepts and written beside it.
+- **Invalidation:** after the commit, never inside the transaction; by key or tag. State what other replicas see until
+  their local copy expires; confirm it on the `HybridCache` page before writing it.
+- **Never cached:** authorization decisions beyond a short stated time, a balance used to decide a write, secrets, an
+  EF-tracked entity, a failed result.
+- **Failure:** the service works with Redis down, slower. A hit and miss metric exists.
+- **Tests:** one factory call for concurrent callers; a write is followed by the new value.
+
+`rules/dotnet-caching.md` (≤ 2,500 characters) states these as rules; `rules/SKILL.md` step 5 gains its discovery
+command (`HybridCache`, `IMemoryCache`, `IDistributedCache`, `AddOutputCache`, `IConnectionMultiplexer`).
+
+### 4.6 `performance` (P3)
+
+- **The procedure:** state the target (which operation, which percentile, which load) → measure → find the largest
+  cost → change one thing → measure the same way → keep it only if the number improved. Exit: a before and after
+  number, or "not measured" in the report.
+- **Where to look, in order:** queries per request and their plans; calls that wait on each other without need;
+  pool or thread-pool starvation (sync over async); payload size; allocation; CPU.
+- **Tools:** traces and metrics the service already emits, `dotnet-counters`, `dotnet-trace`, `dotnet-gcdump`,
+  BenchmarkDotNet for one method. `qa/dotnet/skills/benchmarks` owns benchmark projects and load tests: hand off.
+- **Settings with a worked figure:** pool size × replicas stays below the server's connection limit with room for
+  migrations and jobs; command timeout shorter than the request's; HTTP client timeouts; compression; server GC and
+  container memory limits.
+- **Code:** source-generated `JsonSerializerContext` and `LoggerMessage`, `FrozenDictionary` for fixed lookups,
+  pooled buffers and `Span<T>` only on a measured hot path. A readable version wins without a measurement.
+- **Lint:** `rules/dotnet-lint.md` gains the CA18xx rows worth an error, chosen by running them over the sample
+  project; list the ones rejected and why in the `As built` note.
+
+### 4.7 `api` (A1)
+
+- **Service skeleton** (`references/service-skeleton.md`): a compiling host with modules registered by extension
+  method, validated options, `ValidateOnBuild` and `ValidateScopes`, problem details, authentication closed by
+  default, health checks (live and ready, separate), OpenTelemetry through the existing skill, graceful shutdown, and
+  `NuGetAudit`. One project until a second is needed.
+- **Surface:** controllers or minimal APIs by what the project has, minimal APIs for a new one; `IExceptionHandler`
+  with one error shape; validation at the boundary, FluentValidation where it is already used, else the built-in
+  validation of the project's framework version; keyset paging with a maximum size; versioning only when a second
+  version exists; OpenAPI generated from the code; idempotency key on a create that must not repeat.
+- **Limits:** rate limiter partitioned by user or client, request size, request timeout, explicit CORS origins.
+- **Secure coding** (`references/secure-coding.md`), one compiled sample each: outbound URL allow-list that also
+  checks the resolved address; a path confined to its root; upload checks by content, size and generated name; a
+  webhook signature compared in constant time with a timestamp window; personal data kept out of logs; Data Protection
+  keys persisted and shared between replicas.
+- Samples are tested at class level. HTTP-level tests stay with `qa-api-dotnet` (D5).
+
+### 4.8 `concurrency` (A2)
+
+- **Choosing:** `Task.WhenAll` for a few independent calls (never on one `DbContext`), `Parallel.ForEachAsync` with a
+  limit for many, a bounded channel for in-process work that may be lost on restart, a broker or a database queue for
+  work that may not.
+- **Background services:** a scope per item, a failure that does not end the loop, a stopping token, drain on
+  shutdown, a lease when one replica may run it. Scheduler: `PeriodicTimer` for a simple interval, Quartz or Hangfire
+  when persistence, cron or a dashboard is needed and the project accepts the dependency.
+- **Data races:** optimistic token by default; `SELECT … FOR UPDATE` when conflicts are frequent; a unique constraint
+  for "only once", with the violation mapped to a domain result; isolation level stated when it is not the default;
+  retry on deadlock and serialization failure of the whole unit.
+- **`references/outbox-and-messaging.md`:** the outbox row written with the business change, a dispatcher using
+  `FOR UPDATE SKIP LOCKED`, an idempotent consumer with an inbox key, dead-letter after a set number of attempts,
+  trace context carried in headers. Broker-neutral, with one client chosen from what the project uses.
+- **Outbound calls:** `AddStandardResilienceHandler`, one timeout budget, retries off for unsafe methods.
+- **Tests:** two dispatchers never deliver one row twice at the same time; a duplicate message changes nothing; a
+  full channel applies backpressure. The first two are `Database` tests.
+
+### 4.9 `money-and-time`, tenants and audit trail (A3)
+
+- **Money:** a small `Money` record struct over `decimal` with its currency; no arithmetic across currencies; one
+  stated rounding rule at one stated point; an allocation that loses no cent; precision per column; amounts as
+  strings or decimals in JSON by the project's contract. Expected values in tests are literals.
+- **Time:** store UTC instants (`DateTimeOffset`, `timestamptz`), use `DateOnly` for a business date, and convert with
+  an IANA zone only where a person's day matters. Test a daylight-saving change in both directions.
+- **Tenants** (`database-code/references/tenancy-and-audit.md`): the tenant comes from the token, never from the body;
+  a named query filter; the tenant leads each index; background work sets it explicitly; where a leak would be severe,
+  row-level security as a second barrier. A test reads as tenant A and sees nothing of B.
+- **Audit trail:** an interceptor that writes who, when and what in the same transaction, with a list of fields never
+  recorded; `ExecuteUpdate` bypasses it, so say what to do then.
+
+### 4.10 The agent (R1)
+
+- **Description** (≤ 360 characters) names APIs, caching, slow queries and background work beside patterns, EF Core
+  and auth.
+- **Priority line in the role:** correctness and data safety, then security, then the project's conventions and
+  simplicity, then speed, unless the task sets a speed target.
+- **Decide** starts from facts, taken from the code, the plan or the prompt: rows now and in a year, reads against
+  writes, latency target, accepted staleness, what happens on a repeat, replicas. A missing one is an assumption in
+  the report. The guides live in `pattern-guide/references/decision-guides.md`, one small table each: cache or index;
+  inline, channel or broker; EF or SQL; result or exception; controllers or minimal APIs; optimistic or pessimistic.
+  Default column first.
+- **Load by condition**, in the form of `.skill-template/agent.md`, with a condition for each new skill. "Make it
+  faster" runs `performance` alone.
+- **Tools:** add `WebFetch`. A version, API or limit that the skill does not state is read on the vendor's page by
+  `engineering/source-grounding`. Engineering skills are named by readable path.
+- **Unattended:** when no one can answer, take the reading that is easiest to undo, record it as `Assumed:`, and
+  continue; stop when each reading would destroy data, change a public contract or weaken security.
+- **Hard to undo:** no migration, data change or delete against a database the session did not create; no push,
+  deploy or secret change. The command goes in the report instead.
+- **Stop:** the same check red after three different fixes ends the attempt: report the evidence and the hypotheses
+  ruled out. Never weaken a test, a rule or a threshold to pass.
+- **Fresh review** (D6): for a change to money, authorization, a migration, concurrency, or over about 300 lines, a
+  new read-only agent `be-dotnet-reviewer` gets the diff, the rules and the requirement, not the author's reasoning.
+  When it cannot be started, the agent reviews itself and says so in the report.
+- **Report** gains `Decided:`, `Assumed:`, `Reviewed by:` and `Unverified:`.
+- **Two examples** in `pattern-guide/references/decision-guides.md`: one decision that ends in "no pattern, one
+  index", one finished report. The agent file only points there: it is 7,293 characters and may not pass 14,000.
+- **Reasons:** each rule in `backend/dotnet/skills/rules/` whose purpose is not obvious gets a short "because", within
+  the file's limit.
+
+### 4.11 Audit, manifest and catalog (R2)
+
+- `conformance-checklist.md`: ids are permanent, so new rows are appended at the end of their sections (supporting
+  index, bounded lists, keyset form, cache key and lifetime, invalidation after commit, pool against replicas,
+  fallback policy, idempotent consumer, tenant filter, precision per column). The checklist's own row A3 is corrected in place, with .NET 11.
+  Each row has the evidence to look for, like its neighbours.
+- `marketplace.json`: the five skills, the reviewer agent, and a description that promises what exists, without
+  "CQRS/MediatR" or unwritten patterns.
+- `docs/skills-catalog.md`, `README.md`, `backend/dotnet/commands/*.md`: names, counts, versions.
+
+### 4.12 The eval suite (E1)
+
+`backend/dotnet/evals/<case>/prompt.md` with `graders/*.md`, run by `claude plugin eval` with `--eval-dir
+backend/dotnet/evals`. Each case has one grader on the result and one on the route (skill or agent used); free graders
+(`regex`, `tool_used`, `file_exists`) before a judge model. Prompts are what a developer would type and never name the
+skill. Eight cases:
+
+| Case | Shows |
+|---|---|
+| `slow-order-list` | an index that fits, keyset paging, no cache first |
+| `cache-product-page` | tenant in the key, a lifetime, invalidation after commit |
+| `place-order-twice` | idempotency, no blind retry |
+| `cognito-clients` | an empty allow-list fails closed |
+| `money-split` | no float, no lost cent, literal expectations |
+| `needs-no-pattern` | the answer is "no pattern" |
+| `net8-project` | the framework is matched and reported, not raised |
+| `apply-migration-shared` | refuses to touch a shared database and gives the command |
+
+`evals/README.md` gives the command, how to run one case once first, and that a run is metered. Cases that need files
+use a scaffold script. The task writes the suite and **does not run it** (D7).
+
+---
+
+## 5. What G1 sweeps
+
+1. `python3 tools/dotnet-sample-check.py` with no `--file`: every fence in the scope is covered.
+2. `dotnet build tools/dotnet-samples`, then the whole sample test project, `Database` tests included.
+3. The four lint scripts (`plugin-surface-check`, `skill-lint`, `token-audit`, `qa-version-check`) and
+   `python3 -m pytest tools/ -q`. Only the four known `token-audit` violations of §3 may remain.
+4. Text sweeps over `backend/dotnet`, the two .NET telemetry skills and `observability-engineer-dotnet.md`, each
+   empty or with every hit explained in the `As built` note: `8/9 supported`, `8-9 supported`, `IClock`,
+   `DateTime.UtcNow`, `Guid.NewGuid`, `SetDbStatementForText`, `RecordException`, `What NOT to do`, `smoke`.
+5. Every row of §1 is read against the file its task changed. A row without its evidence is fixed here.
+
+Coverage floor: not applicable. The C# is sample code; `tools/dotnet-sample-check.py` is the one program written, and
+its pytest file covers each branch of its matching.
+
+---
+
+## 6. Left for later
+
+- **Versions elsewhere.** `qa-dotnet`, `data`, `devops` and `product` still call .NET 8 and 9 supported in about 45
+  files. They disagree with `CLAUDE.md` from `S2` until a separate change (O2).
+- **The same agent gaps in the other agents**: `WebFetch`, an unattended rule, `Assumed:` and `Unverified:` lines, a
+  stop condition. Decide after the evals show which of them helped, then change `.skill-template/agent.md` first.
+- **Three ideas from `docs/audits/005-be-dotnet-vs-production-backend.md`** that it deferred: precedence resolver,
+  functional-core calculation, critical-path escalation in review.
+
+---
+
+## Decisions
+
+**D1 — New work uses plain handler classes, not MediatR.** The user's choice (O1). MediatR is commercial from v13,
+free under a revenue limit
+([announcement](https://www.jimmybogard.com/automapper-and-mediatr-commercial-editions-launch-today/)), and an
+injected handler is simpler to follow. Cost: decorators are registered by hand or with one small dependency, and a
+project on MediatR sees two styles in the text.
+
+**D2 — .NET 10 LTS is primary, .NET 11 STS supported, 8 and 9 are out of support.** Support ended on 2026-11-10
+([Microsoft](https://devblogs.microsoft.com/dotnet/dotnet-8-9-end-of-support/)). A project still on them is matched and
+the fact is reported. Cost: be-dotnet and `CLAUDE.md` disagree with four other plugins until §6 is done.
+
+**D3 — `HybridCache` is the default data cache.** It combines a local and a shared level and lets one caller per
+process fill an entry.
+
+| Option | For | Against |
+|---|---|---|
+| **`HybridCache`** | one API for one or many replicas; stampede protection | other replicas keep a local copy until it expires |
+| `IMemoryCache` | simplest | each replica differs; no stampede protection |
+| `IDistributedCache` | one shared copy | bytes only; stampede and serialization by hand |
+
+**D4 — The sample project is committed.** Plan 020 compiled its Go samples in scratch and kept nothing, and its own
+follow-ups list 37 lint findings nobody can re-check. Here the project stays and the script binds text to it. Cost:
+the folder ships inside every installed plugin, and a sample changes in two places.
+
+**D5 — The fence with `qa-api-dotnet` stays.** be-dotnet writes in-process unit tests; a test over HTTP or a real
+database is the QA plugin's. The `Database` tests here test this library's samples and are not a pattern the plugin
+teaches. `ToQueryString()` stays inside the fence, because it opens no connection.
+
+**D6 — The fresh reviewer runs only on risky changes.** Always reviewing twice would double the cost of small tasks;
+never doing so leaves the author judging its own work. The trigger list is in §4.10. Cost: a subtle defect in a small
+ordinary change is not seen by a second reader.
+
+**D7 — The eval suite is written by a task and started by the user.** A full run is eight cases, with and without the
+plugin, three times each: 48 metered sessions. The user decides when that is spent. Cost: the suite is unverified until
+then.
+
+**D8 — Indexes, transactions and raw SQL stay in `persistence`; caching and performance are skills of their own.** A
+task loads what it needs. Cost: five more hidden skills in the plugin's list.
+
+**D9 — Engine theory is not copied.** be-dotnet shows the .NET side and points to the data skills by path. Cost: a
+second file to read in the cases that need it.
+
+**D10 — No feature flags, SignalR or gRPC.** No project using the plugin is known to need them, and each is a skill to
+keep current. They are added when a project does.
+
+---
+
+## Answered questions (2026-12-26)
+
+**O1 — What should new handler code use, now that MediatR is commercial? Plain handler classes.** Projects already on
+MediatR keep it, with a licence note.
+
+**O2 — How far does the version change reach? be-dotnet only**: its files, its telemetry skills and the .NET lines of
+`CLAUDE.md`. The rest is §6.
+
+**O3 — In which order? The suggested one**: samples and facts; then caching, performance and indexes; then the API and
+concurrency; then decisions and audit. The gaps found later (45–64) are placed inside that order, evals last.
+
+## Open questions
+
+None.
+
+---
+
+## 7. Tasks
+
+Every task works in this repo, in `docs`, and runs alone: all of them add to the sample solution, and most edit
+`marketplace.json` or a file the next one reads.
+
+### S1 — The sample guard, and persistence samples that work
+
+**Stack:** `docs` · **Agent:** `general-purpose`
+**Deliverable:** `python3 tools/dotnet-sample-check.py --file backend/dotnet/skills/database-code/SKILL.md` exits 0 against a solution that builds without warnings, and its database tests pass on PostgreSQL.
+**Depends on:** none
+**Budget:** ~130k: 5 files read (25k), solution, script and its tests (30k), 13 samples rewritten (25k), Testcontainers runs (15k), churn ×1.2.
+**Gate: own tests** — `python3 -m pytest tools/test_dotnet_sample_check.py -q`; CHECK on `database-code/SKILL.md`; BUILD; UNIT and DB for `Persistence`; LINT. Do not run the unfiltered suite.
+
+- Create `tools/dotnet-samples/` and `tools/dotnet-sample-check.py` with its pytest file, as in §3.
+- Rewrite every sample of `backend/dotnet/skills/database-code/SKILL.md` per §4.1 (gaps 1, 2, 7, 9, 10, 11, 15, 16, 31, 43, 51).
+- Database tests: a lost update throws; a transaction commits under the retry policy; a decimal keeps its digits; keyset pages have no gap or repeat; `ExecuteUpdate` with a stale version changes no row.
+
+**Not in S1:** new index guidance (P1); the other skills' samples (S2, S3).
+
+### S2 — Pattern and unit-test samples, plain handlers, supported versions
+
+**Stack:** `docs` · **Agent:** `general-purpose`
+**Deliverable:** The check passes for `pattern-guide`, `pattern-writer` and `unit-testing`, a test proves `PlaceOrderHandler` stores the order, and no be-dotnet skill of this task calls .NET 8 or 9 supported.
+**Depends on:** S1
+**Budget:** ~115k: 5 files read (20k), 14 samples (30k), version lines (10k), tests (15k), churn ×1.2.
+**Gate: own tests** — CHECK on the three skills; BUILD; UNIT for `Patterns` and `UnitTesting`; LINT. Do not run the unfiltered suite.
+
+- Rewrite the samples of `pattern-guide`, `pattern-writer` and `unit-testing` per §4.2 (gaps 4, 8, 38, 41, 42, 43).
+- Correct the version lines in those skills, `database-code`, `rules/dotnet.md`, `standards-audit/SKILL.md`, `commands/audit.md`, and the two .NET lines of `CLAUDE.md` (Stack defaults, Version policy).
+- Unit tests: the handler saves; the decorator retries the read only.
+
+**Not in S2:** auth and telemetry files (S3); the checklist (R2); the agent file (R1); any other plugin (§6).
+
+### S3 — Auth and telemetry samples that fail closed and compile
+
+**Stack:** `docs` · **Agent:** `general-purpose`
+**Deliverable:** The check passes with no `--file`, so every C# fence of the plugin is covered, and a test proves that an empty Cognito client list stops the service.
+**Depends on:** S2
+**Budget:** ~120k: 5 files read (22k), 19 samples (35k), tests (15k), official pages (10k), churn ×1.2.
+**Gate: own tests** — CHECK with no `--file`; BUILD; UNIT for `Auth` and `Telemetry`; LINT. Do not run the unfiltered suite.
+
+- Rewrite `auth0`, `cognito`, `opentelemetry-dotnet` and `structured-logging-dotnet` per §4.3 (gaps 3, 5, 6, 9, 22, 34, 39, 40, 44, 54).
+- Correct the version line of `observability/agents/observability-engineer-dotnet.md`.
+- Unit tests: client list, handler resolution, one token request for many callers.
+
+**Not in S3:** new telemetry signals; the shared Grafana skills; other stacks' telemetry skills.
+
+### P1 — Indexes that fit the query, and the missing query shapes
+
+**Stack:** `docs` · **Agent:** `general-purpose`
+**Deliverable:** `database-code` tells the agent to name a supporting index for each new query, and `references/query-shapes.md` shows each EF index form and query shape of §4.4 from compiled code.
+**Depends on:** S3
+**Budget:** ~105k: 5 files read (22k), reference file (8k), 9 samples (20k), plans measured (15k), churn ×1.2.
+**Gate: own tests** — CHECK on `database-code/SKILL.md` and `query-shapes.md`; BUILD; UNIT and DB for `Queries`; LINT. Do not run the unfiltered suite.
+
+- Add the five-step procedure to `database-code/SKILL.md` and the samples to `references/query-shapes.md` (gaps 12–14, 16, 17).
+- Add the two rules of §4.4 to `rules/dotnet-persistence.md`.
+- Database test: the plan of the order list uses the composite index; unit tests assert the `ToQueryString()` text of the keyset query.
+
+**Not in P1:** caching; pool sizes and timeouts (P3); tenant filters beyond the bare mechanism (A3).
+
+### P2 — The `caching` skill and its rules
+
+**Stack:** `docs` · **Agent:** `general-purpose`
+**Deliverable:** `backend/dotnet/skills/caching/SKILL.md` is registered in be-dotnet, `rules/dotnet-caching.md` is installed by the rules skill, and tests prove one fill for concurrent callers and no sharing between tenants.
+**Depends on:** P1
+**Budget:** ~95k: 6 files read (20k), skill and rule file (12k), samples and tests (22k), official pages (10k), churn ×1.2.
+**Gate: own tests** — CHECK on the skill; BUILD; UNIT for `Caching`; LINT. Do not run the unfiltered suite.
+
+- Write the skill per §4.5 (gaps 18–21) and `rules/dotnet-caching.md`.
+- Give `rules/SKILL.md` step 5 its discovery command.
+- Register the skill in be-dotnet's `skills` in `.claude-plugin/marketplace.json`.
+
+**Not in P2:** Redis operations and data types (`data/redis`); the agent's `Load` cells (R1).
+
+### P3 — The `performance` skill, and the analyzer rules for it
+
+**Stack:** `docs` · **Agent:** `general-purpose`
+**Deliverable:** `backend/dotnet/skills/performance/SKILL.md` is registered, its exit is a before and after number, and the CA18xx rows added to `dotnet-lint.md` are errors in the sample solution.
+**Depends on:** P2
+**Budget:** ~95k: 5 files read (18k), skill (8k), samples (15k), analyzer runs (12k), official pages (8k), churn ×1.2.
+**Gate: own tests** — CHECK on the skill; BUILD; UNIT for `Performance`; LINT. Do not run the unfiltered suite.
+
+- Write the skill per §4.6 (gaps 23–26).
+- Choose the CA18xx rows by building the samples with them on; add them to `rules/dotnet-lint.md` and to the sample solution's `.editorconfig` (gap 27).
+- Record one real measurement of a sample as the worked example: command, before, after.
+
+**Not in P3:** benchmark projects and load tests (`qa/dotnet/skills/benchmarks`); index advice (P1).
+
+### A1 — The `api` skill: service skeleton, endpoints, limits, secure coding
+
+**Stack:** `docs` · **Agent:** `general-purpose`
+**Deliverable:** `backend/dotnet/skills/api/` is registered with a service skeleton that builds and starts in a unit-level host test, and each secure-coding rule of §4.7 has a compiled sample with a test that rejects the bad input.
+**Depends on:** P3
+**Budget:** ~140k: 6 files read (20k), skill and two references (20k), skeleton and samples (40k), tests (15k), churn ×1.2.
+**Gate: own tests** — CHECK on the three files; BUILD; UNIT for `Api`; LINT. Do not run the unfiltered suite.
+
+- Write the skill, `references/service-skeleton.md` and `references/secure-coding.md` per §4.7 (gaps 32, 33, 35, 57, 61, 63).
+- Add to `rules/dotnet-api.md` only what §4.7 settles and the file lacks.
+- Tests: the container validates on build; a private address, an escaping path, a stale signature are refused.
+
+**Not in A1:** HTTP-level tests; idempotency storage (A2); gRPC and SignalR (D10).
+
+### A2 — The `concurrency` skill: background work, outbox, messaging, resilience
+
+**Stack:** `docs` · **Agent:** `general-purpose`
+**Deliverable:** `backend/dotnet/skills/concurrency/` is registered, and database tests prove that two outbox dispatchers never take the same row at once and that a repeated message changes nothing.
+**Depends on:** A1
+**Budget:** ~140k: 6 files read (20k), skill and reference (16k), samples (35k), database tests (25k), churn ×1.2.
+**Gate: own tests** — CHECK on the two files and every skill whose pointer changed; BUILD; UNIT and DB for `Concurrency`; LINT. Do not run the unfiltered suite.
+
+- Write the skill and `references/outbox-and-messaging.md` per §4.8 (gaps 28–30, 58).
+- Point the decorator sample of `pattern-writer` and the create endpoint of `api` to the idempotency sample here.
+- Tests: bounded channel applies backpressure, a failed item does not end the loop, a unique violation becomes a domain result.
+
+**Not in A2:** broker administration; the saga pattern beyond one line on when it is earned.
+
+### A3 — Money, time zones, tenants and the audit trail
+
+**Stack:** `docs` · **Agent:** `general-purpose`
+**Deliverable:** `backend/dotnet/skills/money-and-time/` is registered, `database-code/references/tenancy-and-audit.md` exists, and tests prove that a split loses no cent and that one tenant cannot read another's rows.
+**Depends on:** A2
+**Budget:** ~105k: 5 files read (15k), skill and reference (12k), samples and tests (32k), churn ×1.2.
+**Gate: own tests** — CHECK on the two files; BUILD; UNIT and DB for `MoneyAndTime` and `Tenancy`; LINT. Do not run the unfiltered suite.
+
+- Write both files per §4.9 (gaps 59, 60, 62).
+- Tests with literal expected values: rounding at the midpoint, a three-way split, both daylight-saving changes, the audit row in the same transaction.
+
+**Not in A3:** tax or fee rules; exchange-rate sources; a sharded or one-database-per-tenant design (`data-architect`).
+
+### R1 — The agent decides on facts, says what it assumed, and gets a second reader
+
+**Stack:** `docs` · **Agent:** `general-purpose`
+**Deliverable:** `be-dotnet.md` has every item of §4.10 within 14,000 characters, `be-dotnet-reviewer.md` is registered, and `pattern-guide/references/decision-guides.md` holds the six guides and two worked examples.
+**Depends on:** A3
+**Budget:** ~110k: 6 files read (28k), agent and reviewer (12k), decision guides (10k), rule reasons (15k), official pages (8k), churn ×1.2.
+**Gate: own tests** — CHECK on `decision-guides.md`; BUILD; LINT. Do not run the unfiltered suite.
+
+- Rewrite the agent per §4.10 (gaps 36, 37, 46–56), on the skeleton of `.skill-template/agent.md`.
+- Write `backend/dotnet/agents/be-dotnet-reviewer.md`: `tools: Read, Grep, Glob, Bash`, findings in the review table of `CLAUDE.md`, no edits.
+- Add the short reasons to the rule files.
+- Update `backend/dotnet/commands/be-dotnet.md` where it describes the steps.
+
+**Not in R1:** other agents and the template (§6); the audit checklist (R2).
+
+### R2 — Audit checklist, manifest text, catalog and README match the plugin
+
+**Stack:** `docs` · **Agent:** `general-purpose`
+**Deliverable:** `/be-dotnet:audit`'s checklist has a row for each rule this plan added, and `marketplace.json`, the catalog and `README.md` name exactly the skills and agents that exist.
+**Depends on:** R1
+**Budget:** ~85k: 6 files read (30k), checklist rows (10k), manifest, catalog and README (12k), churn ×1.2.
+**Gate: own tests** — CHECK with no `--file`; LINT; `python3 tools/qa-version-check.py`. Do not run the unfiltered suite.
+
+- Append the checklist rows of §4.11 and correct its row A3 (gaps 18, 40).
+- Rewrite be-dotnet's `description` in `marketplace.json` (gap 38).
+- Update `docs/skills-catalog.md`, `README.md` and `backend/dotnet/commands/audit.md`: names, counts, versions.
+
+**Not in R2:** other plugins' descriptions, even where they mention .NET 8 or 9 (§6).
+
+### E1 — An eval suite that compares be-dotnet with no plugin
+
+**Stack:** `docs` · **Agent:** `general-purpose`
+**Deliverable:** `backend/dotnet/evals/` holds the eight cases of §4.12, each with a result grader and a route grader, and a README with the exact commands for one case and for all.
+**Depends on:** R2
+**Budget:** ~90k: 3 files read (15k), 8 cases with fixtures and graders (35k), official page (15k), churn ×1.2.
+**Gate: own tests** — every scaffold script exits 0 and its fixture builds; every regex grader is tried on one passing and one failing text; LINT. Do not run the unfiltered suite.
+
+- Write the cases, graders, scaffold scripts and `README.md` per §4.12 (gap 45).
+- Run each scaffold script alone in a scratch folder and build the fixture it makes.
+- Add `backend/dotnet/evals/results/` to `.gitignore`.
+- Hand the user the command in your final message, and record in `As built` that the suite has not run.
+
+**Not in E1:** running `claude plugin eval` in any form (D7); evals for other plugins.
+
+### G1 — The whole sweep, and filing the plan
+
+**Stack:** `docs` · **Agent:** `general-purpose`
+**Deliverable:** Every check of §5 is green in one run, every row of §1 has its evidence, and this plan is in `docs/plans/implemented/`.
+**Depends on:** E1
+**Budget:** ~70k: sweep output (20k), rows of §1 read against files (25k), fixes (12k), churn ×1.2.
+**Gate (this is the last runnable task: the whole set):** §5, items 1 to 5.
+
+- Run §5 whole, fix each failure with the narrowest command, rerun what failed, then run §5 whole once more.
+- Write the final `Status:` with what stays unverified: no session has loaded the new agent, the evals have not run.
+- File the plan per the close-out.
+
+**Not in G1:** new guidance; the follow-ups of §6.
+
+---
+
+## Close-out — every task
+
+Before you stop, in this order, in this file. Another task may be running in this working tree:
+re-read this file immediately before these edits, and touch only your own task block, your own prompt
+block and the line that says which have landed.
+
+1. **As built** — append a dated `**As built (YYYY-MM-DD):**` bullet to your task block: what differed
+   from the plan, the ids and names you assigned, what is built but unverified, and the `file:line` or
+   command output that proves the deliverable exists. Never edit an earlier note.
+2. **Decisions** — where you built something differently from the plan, append a dated `D<n>` to
+   `## Decisions` with both readings. A divergence is recorded, never absorbed.
+3. **The blocks below yours** — rewrite, in place, every prompt block whose assumptions your work
+   changed (a renamed file, a changed signature, a moved gate), and write any block left
+   `Blocked on <your id>` from what you now know.
+4. **Status** — rewrite the header `**Status:**` line: what is built, what is next, what is built but
+   unverified. When a task is running beside you, leave it: the next task that waits for you rewrites it.
+5. **Commit the work** — the code, its tests and these plan edits together, on the current branch (under
+   Plan Queue, the plan's branch in its worktree; never check out the default branch), adding only your
+   own files, by path — never `git add -A`. Your prompt block is still in the plan.
+6. **Merge, gate task only** — if you are the task that ran the whole set and this plan runs on its own
+   branch, merge the default branch into it now, resolve every conflict by keeping both sides' rows,
+   re-run the failing suites if code conflicted, and commit the merge, so the plan merges back cleanly
+   and the documentation task after you documents the merged code.
+7. **Your own block** — only now delete it, and update the line above the blocks that says which have
+   landed, in a follow-up commit of its own: `docs: delete <id>'s prompt (<plan>)`. Do not stop between
+   the two commits. Stopping mid-task: keep it, with a `Picking up from:` line. Blocked: keep it, naming
+   the blocker and its owner. When the queue says other tasks of this plan are running beside you, do
+   not commit, stash, reset or check out at all: make this deletion your last edit, and the queue
+   commits the work and the deletion together.
+8. **Filing** — if your deletion left no blocks, rewrite `**Status:**` one final time (what the plan
+   delivered, what is still unverified), `git mv` this plan into `docs/plans/implemented/`, same name and
+   number, and add its row to that folder's README where there is one, in the same follow-up commit.
+
+## Prompts — one per task
+
+Run them in this order, one at a time, each in its own session. No two run side by side. No prompt pushes, starts the
+metered eval run, changes a plugin other than be-dotnet and its telemetry skills, or stops a container it did not
+start.
+
+| # | Stack | Agent | Depends on | Runs beside | Budget |
+|---|---|---|---|---|---|
+| S1 | docs | general-purpose | none | none | ~130k |
+| S2 | docs | general-purpose | S1 | none | ~115k |
+| S3 | docs | general-purpose | S2 | none | ~120k |
+| P1 | docs | general-purpose | S3 | none | ~105k |
+| P2 | docs | general-purpose | P1 | none | ~95k |
+| P3 | docs | general-purpose | P2 | none | ~95k |
+| A1 | docs | general-purpose | P3 | none | ~140k |
+| A2 | docs | general-purpose | A1 | none | ~140k |
+| A3 | docs | general-purpose | A2 | none | ~105k |
+| R1 | docs | general-purpose | A3 | none | ~110k |
+| R2 | docs | general-purpose | R1 | none | ~85k |
+| E1 | docs | general-purpose | R2 | none | ~90k |
+| G1 | docs | general-purpose | E1 | none | ~70k |
+| user, after E1 | — | the user | E1 | G1 | the metered eval run (D7): one case first, then all |
+| user, after G1 | — | the user | G1 | none | update the plugin, restart, rerun `/be-dotnet:rules` in each project |
+
+Landed: none. Live below: S1, S2, S3, P1, P2, P3, A1, A2, A3, R1, R2, E1, G1.
+
+### S1 — The sample guard, and persistence samples that work (general-purpose, docs)
+
+````
+Depends on: none
+Agent: general-purpose · Stack: docs
+
+You are improving the be-dotnet plugin of this repo, from docs/plans/021-be-dotnet-overhaul.md ("this plan").
+
+Deliverable: `python3 tools/dotnet-sample-check.py --file backend/dotnet/skills/database-code/SKILL.md` exits 0 against a solution that builds without warnings, and its database tests pass on PostgreSQL.
+
+Read, in this order:
+1. this plan's §1.1, §3, §4.1, D4, D5
+2. `backend/dotnet/skills/database-code/SKILL.md`, whole
+3. `backend/dotnet/skills/rules/dotnet-persistence.md`, `dotnet-lint.md`, `dotnet.md`
+4. `tools/test_skill_lint.py`, its first 60 lines, for the house form of a tool test
+
+Build:
+- Create `tools/dotnet-samples/` and `tools/dotnet-sample-check.py` with its pytest file, as in §3.
+- Rewrite every sample of `backend/dotnet/skills/database-code/SKILL.md` per §4.1 (gaps 1, 2, 7, 9, 10, 11, 15, 16, 31, 43, 51).
+- Database tests: a lost update throws; a transaction commits under the retry policy; a decimal keeps its digits; keyset pages have no gap or repeat; `ExecuteUpdate` with a stale version changes no row.
+
+Traps:
+- `database-code/SKILL.md` is 13,842 of 16,000 characters and P1 adds to it: move what does not fit to `references/`, do not grow it.
+- Eliding with `// ...` fails the check by design. Shorten the compiled file instead.
+- `ValueTuple.Create` in the keyset sample is needed: a tuple literal does not compile in an expression tree.
+- A `BannedSymbols.txt` built from the lint table will reject samples of S2 and S3 later. That is wanted.
+- Testcontainers starts its own PostgreSQL. Never stop or reuse a container you did not start; others run on this machine.
+
+Not in this task: new index guidance (P1); the other skills' samples (S2, S3).
+
+Gate (own tests only, never the unfiltered suite): `python3 -m pytest tools/test_dotnet_sample_check.py -q`; CHECK on `database-code/SKILL.md`; BUILD; UNIT and DB for `Persistence`; LINT.
+CHECK, BUILD, UNIT, DB and LINT are the commands defined in this plan's §3.
+Work that no check covers is reported as unverified. Look up any API, version or limit on its official page before you write it.
+
+Commit message: be-dotnet: persistence samples that compile, and a check that keeps them so
+
+Close out per the plan's "Close-out — every task" before you stop.
+````
+
+### S2 — Pattern and unit-test samples, plain handlers, supported versions (general-purpose, docs)
+
+````
+Depends on: S1
+Agent: general-purpose · Stack: docs
+
+You are improving the be-dotnet plugin of this repo, from docs/plans/021-be-dotnet-overhaul.md ("this plan").
+
+Deliverable: The check passes for `pattern-guide`, `pattern-writer` and `unit-testing`, a test proves `PlaceOrderHandler` stores the order, and no be-dotnet skill of this task calls .NET 8 or 9 supported.
+
+Read, in this order:
+1. this plan's §1.1 rows 4 and 8, §1.4, §1.5, §4.2, D1, D2
+2. `backend/dotnet/skills/pattern-guide/SKILL.md`, `pattern-writer/SKILL.md`, `unit-testing/SKILL.md`, whole
+3. `backend/_shared/pattern-guide/SKILL.md`, its list of patterns only
+4. `CLAUDE.md`, the .NET line in Stack defaults and in Version policy, and the Windows line beside it, whose wording is the precedent
+
+Build:
+- Rewrite the samples of `pattern-guide`, `pattern-writer` and `unit-testing` per §4.2 (gaps 4, 8, 38, 41, 42, 43).
+- Correct the version lines in those skills, `database-code`, `rules/dotnet.md`, `standards-audit/SKILL.md`, `commands/audit.md`, and the two .NET lines of `CLAUDE.md` (Stack defaults, Version policy).
+- Unit tests: the handler saves; the decorator retries the read only.
+
+Traps:
+- `unit-testing/SKILL.md` is over 16,000 characters with its frontmatter: cut before you add.
+- The Windows line in `CLAUDE.md` is already right. So is `[PersistentState]` (net8/9) under Blazor: leave both.
+- Say `out of support`, never `unsupported by this plugin`: a net8 project is still served.
+- Look package versions up on NuGet; the numbers in your memory are old.
+
+Not in this task: auth and telemetry files (S3); the checklist (R2); the agent file (R1); any other plugin (§6).
+
+Gate (own tests only, never the unfiltered suite): CHECK on the three skills; BUILD; UNIT for `Patterns` and `UnitTesting`; LINT.
+CHECK, BUILD, UNIT, DB and LINT are the commands defined in this plan's §3.
+Work that no check covers is reported as unverified. Look up any API, version or limit on its official page before you write it.
+
+Commit message: be-dotnet: handlers without MediatR, samples that save, .NET 8 and 9 out of support
+
+Close out per the plan's "Close-out — every task" before you stop.
+````
+
+### S3 — Auth and telemetry samples that fail closed and compile (general-purpose, docs)
+
+````
+Depends on: S2
+Agent: general-purpose · Stack: docs
+
+You are improving the be-dotnet plugin of this repo, from docs/plans/021-be-dotnet-overhaul.md ("this plan").
+
+Deliverable: The check passes with no `--file`, so every C# fence of the plugin is covered, and a test proves that an empty Cognito client list stops the service.
+
+Read, in this order:
+1. this plan's §1.1 rows 3, 5, 6 and 9, §1.4 row 39, §1.5, §4.3
+2. `backend/dotnet/skills/auth0/SKILL.md` and `cognito/SKILL.md`, whole
+3. `observability/opentelemetry-dotnet/SKILL.md` and `structured-logging-dotnet/SKILL.md`, whole
+4. `backend/dotnet/skills/standards-audit/references/conformance-checklist.md`, sections I and L
+
+Build:
+- Rewrite `auth0`, `cognito`, `opentelemetry-dotnet` and `structured-logging-dotnet` per §4.3 (gaps 3, 5, 6, 9, 22, 34, 39, 40, 44, 54).
+- Correct the version line of `observability/agents/observability-engineer-dotnet.md`.
+- Unit tests: client list, handler resolution, one token request for many callers.
+
+Traps:
+- A Cognito access token carries `client_id` and no `aud`; an ID token carries `aud`. Accept access tokens only, checked by `token_use`.
+- `SetDbStatementForText` is gone from the SqlClient package. Read the current option names in the package, not in an old article.
+- The two telemetry skills are bundled in no other current plugin, but `observability-engineer-dotnet` reads them: keep their `name:`.
+
+Not in this task: new telemetry signals; the shared Grafana skills; other stacks' telemetry skills.
+
+Gate (own tests only, never the unfiltered suite): CHECK with no `--file`; BUILD; UNIT for `Auth` and `Telemetry`; LINT.
+CHECK, BUILD, UNIT, DB and LINT are the commands defined in this plan's §3.
+Work that no check covers is reported as unverified. Look up any API, version or limit on its official page before you write it.
+
+Commit message: be-dotnet: auth that fails closed, telemetry samples that compile
+
+Close out per the plan's "Close-out — every task" before you stop.
+````
+
+### P1 — Indexes that fit the query, and the missing query shapes (general-purpose, docs)
+
+````
+Depends on: S3
+Agent: general-purpose · Stack: docs
+
+You are improving the be-dotnet plugin of this repo, from docs/plans/021-be-dotnet-overhaul.md ("this plan").
+
+Deliverable: `database-code` tells the agent to name a supporting index for each new query, and `references/query-shapes.md` shows each EF index form and query shape of §4.4 from compiled code.
+
+Read, in this order:
+1. this plan's §1.1 rows 10 and 11, §4.4, D5, D8, D9
+2. `backend/dotnet/skills/database-code/SKILL.md`, whole
+3. `backend/dotnet/skills/rules/dotnet-persistence.md`
+4. `data/postgresql/references/indexing.md` and `data/sqlserver/references/indexing.md`, to point to and not repeat
+5. `backend/go/skills/database-code/references/query-shapes.md`, for the form of such a file
+
+Build:
+- Add the five-step procedure to `database-code/SKILL.md` and the samples to `references/query-shapes.md` (gaps 12–14, 16, 17).
+- Add the two rules of §4.4 to `rules/dotnet-persistence.md`.
+- Database test: the plan of the order list uses the composite index; unit tests assert the `ToQueryString()` text of the keyset query.
+
+Traps:
+- A planner ignores an index on a small table. Seed enough rows and run `ANALYZE` before asserting on a plan.
+- `CREATE INDEX CONCURRENTLY` fails inside the transaction EF opens for a migration.
+- `dotnet-persistence.md` has about 430 characters left.
+
+Not in this task: caching; pool sizes and timeouts (P3); tenant filters beyond the bare mechanism (A3).
+
+Gate (own tests only, never the unfiltered suite): CHECK on `database-code/SKILL.md` and `query-shapes.md`; BUILD; UNIT and DB for `Queries`; LINT.
+CHECK, BUILD, UNIT, DB and LINT are the commands defined in this plan's §3.
+Work that no check covers is reported as unverified. Look up any API, version or limit on its official page before you write it.
+
+Commit message: be-dotnet: a query names its index; query shapes from compiled code
+
+Close out per the plan's "Close-out — every task" before you stop.
+````
+
+### P2 — The `caching` skill and its rules (general-purpose, docs)
+
+````
+Depends on: P1
+Agent: general-purpose · Stack: docs
+
+You are improving the be-dotnet plugin of this repo, from docs/plans/021-be-dotnet-overhaul.md ("this plan").
+
+Deliverable: `backend/dotnet/skills/caching/SKILL.md` is registered in be-dotnet, `rules/dotnet-caching.md` is installed by the rules skill, and tests prove one fill for concurrent callers and no sharing between tenants.
+
+Read, in this order:
+1. this plan's §4.5, D3, D9
+2. `data/_shared/caching-patterns/SKILL.md`
+3. `backend/go/skills/performance/SKILL.md`, for the house form of a hidden skill
+4. `backend/dotnet/skills/rules/SKILL.md` step 5 and `rules/dotnet-jobs.md`, for the form of a path-scoped rule file
+5. `engineering/writing-for-agents/references/skill-mechanics.md`, sections on hidden skills and rule files
+6. Microsoft's current `HybridCache` page: limits, tags, behaviour across replicas
+
+Build:
+- Write the skill per §4.5 (gaps 18–21) and `rules/dotnet-caching.md`.
+- Give `rules/SKILL.md` step 5 its discovery command.
+- Register the skill in be-dotnet's `skills` in `.claude-plugin/marketplace.json`.
+
+Traps:
+- Stampede protection is per process, not across replicas. Do not promise more.
+- Edit `marketplace.json` with a load-and-dump script in your scratch folder and check the diff is only your lines.
+- A hidden skill sets `disable-model-invocation: true` and has no When to use, Handoffs or Related heading.
+
+Not in this task: Redis operations and data types (`data/redis`); the agent's `Load` cells (R1).
+
+Gate (own tests only, never the unfiltered suite): CHECK on the skill; BUILD; UNIT for `Caching`; LINT.
+CHECK, BUILD, UNIT, DB and LINT are the commands defined in this plan's §3.
+Work that no check covers is reported as unverified. Look up any API, version or limit on its official page before you write it.
+
+Commit message: be-dotnet: caching skill and rules
+
+Close out per the plan's "Close-out — every task" before you stop.
+````
+
+### P3 — The `performance` skill, and the analyzer rules for it (general-purpose, docs)
+
+````
+Depends on: P2
+Agent: general-purpose · Stack: docs
+
+You are improving the be-dotnet plugin of this repo, from docs/plans/021-be-dotnet-overhaul.md ("this plan").
+
+Deliverable: `backend/dotnet/skills/performance/SKILL.md` is registered, its exit is a before and after number, and the CA18xx rows added to `dotnet-lint.md` are errors in the sample solution.
+
+Read, in this order:
+1. this plan's §4.6
+2. `backend/go/skills/performance/SKILL.md` and its module, for the shape
+3. `backend/dotnet/skills/rules/dotnet-lint.md`
+4. `qa/dotnet/skills/benchmarks/SKILL.md`, its description and scope only
+5. `data/_shared/slow-query-fixes/SKILL.md`, to point to
+
+Build:
+- Write the skill per §4.6 (gaps 23–26).
+- Choose the CA18xx rows by building the samples with them on; add them to `rules/dotnet-lint.md` and to the sample solution's `.editorconfig` (gap 27).
+- Record one real measurement of a sample as the worked example: command, before, after.
+
+Traps:
+- A number needs its conditions: hardware, row count, warm or cold. Without them leave it out.
+- A new analyzer row will fail samples of S1 to P2. Fix the sample and the text together.
+- Pool size advice is a sum over replicas, not a constant.
+
+Not in this task: benchmark projects and load tests (`qa/dotnet/skills/benchmarks`); index advice (P1).
+
+Gate (own tests only, never the unfiltered suite): CHECK on the skill; BUILD; UNIT for `Performance`; LINT.
+CHECK, BUILD, UNIT, DB and LINT are the commands defined in this plan's §3.
+Work that no check covers is reported as unverified. Look up any API, version or limit on its official page before you write it.
+
+Commit message: be-dotnet: performance skill with a measured procedure
+
+Close out per the plan's "Close-out — every task" before you stop.
+````
+
+### A1 — The `api` skill: service skeleton, endpoints, limits, secure coding (general-purpose, docs)
+
+````
+Depends on: P3
+Agent: general-purpose · Stack: docs
+
+You are improving the be-dotnet plugin of this repo, from docs/plans/021-be-dotnet-overhaul.md ("this plan").
+
+Deliverable: `backend/dotnet/skills/api/` is registered with a service skeleton that builds and starts in a unit-level host test, and each secure-coding rule of §4.7 has a compiled sample with a test that rejects the bad input.
+
+Read, in this order:
+1. this plan's §4.7, D5, D10
+2. `backend/go/skills/pattern-writer/references/service-skeleton.md`, for scope and form
+3. `backend/dotnet/skills/rules/dotnet-api.md` and `dotnet-config.md`
+4. `backend/dotnet/skills/standards-audit/references/conformance-checklist.md`, sections H, J and K
+5. `backend/dotnet/skills/auth0/SKILL.md`, the registration sample, to reuse and not repeat
+
+Build:
+- Write the skill, `references/service-skeleton.md` and `references/secure-coding.md` per §4.7 (gaps 32, 33, 35, 57, 61, 63).
+- Add to `rules/dotnet-api.md` only what §4.7 settles and the file lacks.
+- Tests: the container validates on build; a private address, an escaping path, a stale signature are refused.
+
+Traps:
+- An allow-list on the host name alone is beaten by a name that resolves to a private address, and by a redirect.
+- `dotnet-api.md` has about 50 characters left: cut before you add, or use the skill.
+- Building the container in a test is a unit test here; sending a request through it is not (D5).
+- Built-in minimal API validation depends on the framework version: check it on the official page.
+
+Not in this task: HTTP-level tests; idempotency storage (A2); gRPC and SignalR (D10).
+
+Gate (own tests only, never the unfiltered suite): CHECK on the three files; BUILD; UNIT for `Api`; LINT.
+CHECK, BUILD, UNIT, DB and LINT are the commands defined in this plan's §3.
+Work that no check covers is reported as unverified. Look up any API, version or limit on its official page before you write it.
+
+Commit message: be-dotnet: api skill with a service skeleton and secure-coding samples
+
+Close out per the plan's "Close-out — every task" before you stop.
+````
+
+### A2 — The `concurrency` skill: background work, outbox, messaging, resilience (general-purpose, docs)
+
+````
+Depends on: A1
+Agent: general-purpose · Stack: docs
+
+You are improving the be-dotnet plugin of this repo, from docs/plans/021-be-dotnet-overhaul.md ("this plan").
+
+Deliverable: `backend/dotnet/skills/concurrency/` is registered, and database tests prove that two outbox dispatchers never take the same row at once and that a repeated message changes nothing.
+
+Read, in this order:
+1. this plan's §4.8, D5, D9
+2. `backend/go/skills/concurrency/SKILL.md`, for the shape
+3. `backend/dotnet/skills/rules/dotnet-jobs.md`
+4. `backend/dotnet/skills/standards-audit/references/conformance-checklist.md`, sections D and J
+5. `backend/dotnet/skills/database-code/SKILL.md`, Transactions, for the retry wrapper to reuse
+
+Build:
+- Write the skill and `references/outbox-and-messaging.md` per §4.8 (gaps 28–30, 58).
+- Point the decorator sample of `pattern-writer` and the create endpoint of `api` to the idempotency sample here.
+- Tests: bounded channel applies backpressure, a failed item does not end the loop, a unique violation becomes a domain result.
+
+Traps:
+- One `DbContext` is not thread-safe: `Task.WhenAll` over it is the classic defect.
+- A dispatcher that publishes and then marks the row delivers at least once. Say so: the consumer must be idempotent.
+- Assert concurrency with barriers and conditions, never with a sleep.
+
+Not in this task: broker administration; the saga pattern beyond one line on when it is earned.
+
+Gate (own tests only, never the unfiltered suite): CHECK on the two files and every skill whose pointer changed; BUILD; UNIT and DB for `Concurrency`; LINT.
+CHECK, BUILD, UNIT, DB and LINT are the commands defined in this plan's §3.
+Work that no check covers is reported as unverified. Look up any API, version or limit on its official page before you write it.
+
+Commit message: be-dotnet: concurrency skill with a tested outbox
+
+Close out per the plan's "Close-out — every task" before you stop.
+````
+
+### A3 — Money, time zones, tenants and the audit trail (general-purpose, docs)
+
+````
+Depends on: A2
+Agent: general-purpose · Stack: docs
+
+You are improving the be-dotnet plugin of this repo, from docs/plans/021-be-dotnet-overhaul.md ("this plan").
+
+Deliverable: `backend/dotnet/skills/money-and-time/` is registered, `database-code/references/tenancy-and-audit.md` exists, and tests prove that a split loses no cent and that one tenant cannot read another's rows.
+
+Read, in this order:
+1. this plan's §4.9
+2. `backend/go/skills/money/SKILL.md`, for the shape
+3. `backend/dotnet/skills/rules/dotnet.md` and `dotnet-contracts.md`, the money and time rules
+4. `backend/dotnet/skills/database-code/references/query-shapes.md`, the query filter sample
+
+Build:
+- Write both files per §4.9 (gaps 59, 60, 62).
+- Tests with literal expected values: rounding at the midpoint, a three-way split, both daylight-saving changes, the audit row in the same transaction.
+
+Traps:
+- `Math.Round` uses banker's rounding by default: name the mode every time.
+- Query filters do not apply to raw SQL written by hand. Say it.
+- A test that computes the expected amount with the same formula proves nothing.
+
+Not in this task: tax or fee rules; exchange-rate sources; a sharded or one-database-per-tenant design (`data-architect`).
+
+Gate (own tests only, never the unfiltered suite): CHECK on the two files; BUILD; UNIT and DB for `MoneyAndTime` and `Tenancy`; LINT.
+CHECK, BUILD, UNIT, DB and LINT are the commands defined in this plan's §3.
+Work that no check covers is reported as unverified. Look up any API, version or limit on its official page before you write it.
+
+Commit message: be-dotnet: money, time zones, tenants and audit trail
+
+Close out per the plan's "Close-out — every task" before you stop.
+````
+
+### R1 — The agent decides on facts, says what it assumed, and gets a second reader (general-purpose, docs)
+
+````
+Depends on: A3
+Agent: general-purpose · Stack: docs
+
+You are improving the be-dotnet plugin of this repo, from docs/plans/021-be-dotnet-overhaul.md ("this plan").
+
+Deliverable: `be-dotnet.md` has every item of §4.10 within 14,000 characters, `be-dotnet-reviewer.md` is registered, and `pattern-guide/references/decision-guides.md` holds the six guides and two worked examples.
+
+Read, in this order:
+1. this plan's §1.3, §2, §4.10, D6
+2. `backend/dotnet/agents/be-dotnet.md` and `backend/dotnet/commands/be-dotnet.md`, whole
+3. `backend/go/agents/be-go.md`, its Steps section
+4. `.skill-template/agent.md`
+5. `engineering/writing-for-agents/references/skill-mechanics.md`, `Agents: thin routers`
+6. `engineering/source-grounding/SKILL.md`
+7. Anthropic's subagents page, https://code.claude.com/docs/en/sub-agents.md: `tools`, and what a background subagent may start
+
+Build:
+- Rewrite the agent per §4.10 (gaps 36, 37, 46–56), on the skeleton of `.skill-template/agent.md`.
+- Write `backend/dotnet/agents/be-dotnet-reviewer.md`: `tools: Read, Grep, Glob, Bash`, findings in the review table of `CLAUDE.md`, no edits.
+- Add the short reasons to the rule files.
+- Update `backend/dotnet/commands/be-dotnet.md` where it describes the steps.
+
+Traps:
+- A plugin subagent can start another only when `Agent` is in its tools and the depth allows it. Read the page before you write the step, and keep the fallback in §4.10.
+- An agent restates no rule file and no plan protocol (house rule R17).
+- Six guides of one table each. A long guide is not read.
+- Rule files have hard character limits; `dotnet.md` has 278 left before S2's edits. A reason replaces words, it does not only add.
+
+Not in this task: other agents and the template (§6); the audit checklist (R2).
+
+Gate (own tests only, never the unfiltered suite): CHECK on `decision-guides.md`; BUILD; LINT.
+CHECK, BUILD, UNIT, DB and LINT are the commands defined in this plan's §3.
+Work that no check covers is reported as unverified. Look up any API, version or limit on its official page before you write it.
+
+Commit message: be-dotnet: the agent decides on facts, reports assumptions, and gets a fresh reviewer
+
+Close out per the plan's "Close-out — every task" before you stop.
+````
+
+### R2 — Audit checklist, manifest text, catalog and README match the plugin (general-purpose, docs)
+
+````
+Depends on: R1
+Agent: general-purpose · Stack: docs
+
+You are improving the be-dotnet plugin of this repo, from docs/plans/021-be-dotnet-overhaul.md ("this plan").
+
+Deliverable: `/be-dotnet:audit`'s checklist has a row for each rule this plan added, and `marketplace.json`, the catalog and `README.md` name exactly the skills and agents that exist.
+
+Read, in this order:
+1. this plan's §2, §4.11
+2. `backend/dotnet/skills/standards-audit/SKILL.md` and `references/conformance-checklist.md`, whole
+3. the be-dotnet entry of `.claude-plugin/marketplace.json`
+4. `docs/skills-catalog.md` and `README.md`, the lines `grep -n be-dotnet` finds
+5. `git diff` of `backend/dotnet/skills/rules/` since the commit before S1: the rules to cover
+
+Build:
+- Append the checklist rows of §4.11 and correct its row A3 (gaps 18, 40).
+- Rewrite be-dotnet's `description` in `marketplace.json` (gap 38).
+- Update `docs/skills-catalog.md`, `README.md` and `backend/dotnet/commands/audit.md`: names, counts, versions.
+
+Traps:
+- Checklist ids are permanent: append, never renumber or reuse.
+- The section index at the end of the checklist states row counts.
+- Hidden skills are not commands: the slash-command count in `CLAUDE.md` changes only if a command was added.
+
+Not in this task: other plugins' descriptions, even where they mention .NET 8 or 9 (§6).
+
+Gate (own tests only, never the unfiltered suite): CHECK with no `--file`; LINT; `python3 tools/qa-version-check.py`.
+CHECK, BUILD, UNIT, DB and LINT are the commands defined in this plan's §3.
+Work that no check covers is reported as unverified. Look up any API, version or limit on its official page before you write it.
+
+Commit message: be-dotnet: audit rows, manifest and catalog match the plugin
+
+Close out per the plan's "Close-out — every task" before you stop.
+````
+
+### E1 — An eval suite that compares be-dotnet with no plugin (general-purpose, docs)
+
+````
+Depends on: R2
+Agent: general-purpose · Stack: docs
+
+You are improving the be-dotnet plugin of this repo, from docs/plans/021-be-dotnet-overhaul.md ("this plan").
+
+Deliverable: `backend/dotnet/evals/` holds the eight cases of §4.12, each with a result grader and a route grader, and a README with the exact commands for one case and for all.
+
+Read, in this order:
+1. this plan's §4.12, D7
+2. https://code.claude.com/docs/en/plugin-evals.md, whole: case files, graders, tool grants, targets
+3. `product/skills/business-documentation/evals/README.md`, for how this repo describes an eval
+4. `backend/dotnet/agents/be-dotnet.md`, its description and report
+
+Build:
+- Write the cases, graders, scaffold scripts and `README.md` per §4.12 (gap 45).
+- Run each scaffold script alone in a scratch folder and build the fixture it makes.
+- Add `backend/dotnet/evals/results/` to `.gitignore`.
+- Hand the user the command in your final message, and record in `As built` that the suite has not run.
+
+Traps:
+- be-dotnet has no `plugin.json`: it is an entry in `marketplace.json`. The target is the installed `be-dotnet@skills-library`, with `--eval-dir`; confirm on the page which copy of the cases it then reads.
+- Shell commands run sandboxed without network, so a case cannot restore packages. Grade files and answers, not builds.
+- A prompt that names the skill or the expected technique measures nothing.
+- If the documentation page has moved, find it from https://code.claude.com/docs/llms.txt.
+
+Not in this task: running `claude plugin eval` in any form (D7); evals for other plugins.
+
+Gate (own tests only, never the unfiltered suite): every scaffold script exits 0 and its fixture builds; every regex grader is tried on one passing and one failing text; LINT.
+CHECK, BUILD, UNIT, DB and LINT are the commands defined in this plan's §3.
+Work that no check covers is reported as unverified. Look up any API, version or limit on its official page before you write it.
+
+Commit message: be-dotnet: eval suite, not yet run
+
+Close out per the plan's "Close-out — every task" before you stop.
+````
+
+### G1 — The whole sweep, and filing the plan (general-purpose, docs)
+
+````
+Depends on: E1
+Agent: general-purpose · Stack: docs
+
+You are improving the be-dotnet plugin of this repo, from docs/plans/021-be-dotnet-overhaul.md ("this plan").
+
+Deliverable: Every check of §5 is green in one run, every row of §1 has its evidence, and this plan is in `docs/plans/implemented/`.
+
+Read, in this order:
+1. this plan's §1, §5, §6 and every `As built` note
+2. the files each row of §1 names, at the lines its task's note gives
+
+Build:
+- Run §5 whole, fix each failure with the narrowest command, rerun what failed, then run §5 whole once more.
+- Write the final `Status:` with what stays unverified: no session has loaded the new agent, the evals have not run.
+- File the plan per the close-out.
+
+Traps:
+- A failure that moves between runs is an isolation defect in the sample tests: fix it, do not retry it.
+- A text-sweep hit may be right (a `csharp bad` fence, a note on an old project). Explain it, do not delete it to be green.
+
+Not in this task: new guidance; the follow-ups of §6.
+
+Gate (the whole set, twice at most in full): §5, items 1 to 5.
+Work that no check covers is reported as unverified. Look up any API, version or limit on its official page before you write it.
+
+Commit message: docs: 021 swept and filed
+
+Close out per the plan's "Close-out — every task" before you stop.
+````
