@@ -2,6 +2,13 @@
 
 *Deep dive for [`fe-react:state-management`](../SKILL.md). Read it when a Zustand store is added or changed, or when client state is persisted.*
 
+**Contents:**
+
+- The store and its provider (App Router)
+- The store in a Vite SPA
+- Guarded storage
+- Tests it needs
+
 ## The store and its provider (App Router)
 
 ```ts

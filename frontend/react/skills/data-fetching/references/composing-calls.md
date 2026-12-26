@@ -2,6 +2,13 @@
 
 *Deep dive for [`fe-react:data-fetching`](../SKILL.md). Read it when a page makes more than one request, or when one region of a route can fail while the rest stays useful.*
 
+**Contents:**
+
+- Critical or optional
+- Dependent calls
+- Failure scope in Server Components
+- Tests it needs
+
 ## Critical or optional
 
 Classify every call before writing the page. **Critical**: the page is meaningless without it (the order you are viewing). **Optional**: it enriches (suggestions, a badge, an activity feed). Critical calls decide the page; an optional one decides only its own region.

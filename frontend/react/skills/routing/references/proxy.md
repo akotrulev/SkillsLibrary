@@ -2,6 +2,13 @@
 
 The whole file, the variants for an auth SDK and for an app without locales, the return-path check, and their tests. An app has one `proxy.ts`; the locale library, the auth SDK and the CSP nonce ([`project-setup`](../../project-setup/SKILL.md)) all plug into this one.
 
+**Contents:**
+
+- The file
+- With an auth SDK
+- The return path
+- Tests
+
 ## The file
 
 It sits beside `app/`, so in `src/` when the app has one.
@@ -12,7 +19,7 @@ import createLocaleProxy from 'next-intl/middleware';
 import { NextResponse, type NextRequest } from 'next/server';
 import { routing } from '@/i18n/routing';
 
-const PUBLIC_PATHS = ['/', '/sign-in', '/pricing', '/api/webhooks'];
+const PUBLIC_PATHS = ['/', '/sign-in', '/pricing', '/api/webhooks', '/api/client-reports'];
 
 const handleLocale = createLocaleProxy(routing);
 
@@ -24,7 +31,7 @@ function gate(request: NextRequest, isSignedIn: boolean): NextResponse {
   const { pathname, search } = request.nextUrl;
   const isApi = pathname.startsWith('/api/');
 
-  const response = isApi ? NextResponse.next() : handleLocale(request);
+  const response = isApi ? NextResponse.next({ request: { headers: request.headers } }) : handleLocale(request);
   const isLocaleRedirect = response.headers.has('location');
   if (isLocaleRedirect || isSignedIn || isPublic(pathname) || isServerAction(request)) return response;
 
@@ -57,8 +64,10 @@ export const config = {
 - **Everything is private unless it is listed.** A new route that nobody listed asks for a sign-in; with a list of private paths it would be open.
 - **The locale answers first.** `/orders` becomes `/en/orders` before the session is read, so the return path already carries the locale.
 - **`/api` skips the locale and answers 401 in JSON.** A redirect reaches `fetch` as the sign-in page with a 200.
-- **The matcher is a constant.** Next reads it at build time and ignores a value computed at runtime. A path it skips skips its Server Actions too. Add the folders of `public/` that the sign-in page shows.
-- **No locales:** `const response = NextResponse.next()`, and `isPublic` compares `pathname` itself.
+- **`/api` passes the request's headers on**, so a handler reads what the proxy changed in them, such as a renewed session cookie. next-intl's response does that already.
+- **`/api/client-reports` is public** because an error on the sign-in page must arrive too ([`error-handling`](../../error-handling/SKILL.md), its `error-reporting.md`). Drop it in an app without that endpoint.
+- **The matcher is a constant.** Next reads it at build time and ignores a value computed at runtime. A path it skips skips its Server Actions too. Add the folders of `public/` that the sign-in page shows, and `sw.js` in an app with a service worker.
+- **No locales:** every path gets the `/api` answer, `NextResponse.next({ request: { headers: request.headers } })`, and `isPublic` compares `pathname` itself.
 
 ## With an auth SDK
 
@@ -69,12 +78,13 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
   const authResponse = await auth0.middleware(request);
   if (request.nextUrl.pathname.startsWith('/auth/')) return authResponse;
 
-  const session = await auth0.getSession(request);
-  const response = gate(request, session !== null);
+  const response = gate(request, await hasWorkingSession(request, authResponse));
   authResponse.cookies.getAll().forEach((cookie) => response.cookies.set(cookie));
   return response;
 }
 ```
+
+`hasWorkingSession` also renews an expired token, because a Server Component cannot write the new cookie. It is in `src/proxy.auth.ts`, with its tests, in [`fe-react:auth0`](../../../../../auth/auth0-react/SKILL.md)'s `app-router.md`. An app that sends the token to no API passes `(await auth0.getSession(request)) !== null` instead.
 
 Copy the cookies, not every header. The SDK's response carries `x-middleware-next`, which tells Next to render the route even when the gate refused it. Copying `set-cookie` with `headers.set` keeps only the last cookie. The sign-in path becomes `/auth/login`, which reads the same `returnTo`.
 
@@ -152,7 +162,13 @@ test('Should_Answer401InJson_When_AnApiCallHasNoSession', async () => {
   expect(await response.json()).toEqual({ title: 'Sign in to continue', status: 401 });
 });
 
-test.each(['/en', '/en/sign-in', '/en/pricing/teams', '/api/webhooks/stripe'])('Should_LetThrough_When_%sIsPublic', (path) => {
+test.each([
+  '/en',
+  '/en/sign-in',
+  '/en/pricing/teams',
+  '/api/webhooks/stripe',
+  '/api/client-reports',
+])('Should_LetThrough_When_%sIsPublic', (path) => {
   expect(send(path).headers.get('x-middleware-next')).toBe('1');
 });
 
@@ -162,6 +178,12 @@ test.each(['/en/pricing-internal', '/en/orders/sign-in'])('Should_Redirect_When_
 
 test.each(['/en/orders', '/api/orders'])('Should_LetThrough_When_%sHasASession', (path) => {
   expect(send(path, { headers: { cookie: 'session=abc' } }).headers.get('x-middleware-next')).toBe('1');
+});
+
+test('Should_PassTheCookiesOn_When_AnApiCallHasASession', () => {
+  const response = send('/api/orders', { headers: { cookie: 'session=abc' } });
+
+  expect(response.headers.get('x-middleware-request-cookie')).toBe('session=abc');
 });
 
 test('Should_LetTheActionAnswer_When_AServerActionHasNoSession', () => {

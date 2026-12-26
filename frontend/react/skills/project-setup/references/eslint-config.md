@@ -2,6 +2,14 @@
 
 The config that turns on every row of the `## Enforced by the build` table in `react-lint.md`. The table is the list of rows; this file is how they are wired.
 
+**Contents:**
+
+- Install
+- Next.js 16
+- Vite
+- Conditional rows
+- What the wiring depends on
+
 ## Install
 
 Next.js: `eslint-config-next` brings `react`, `react-hooks`, `jsx-a11y`, `import`, `@next/next` and `@typescript-eslint` with it.

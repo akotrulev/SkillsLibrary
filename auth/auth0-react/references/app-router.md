@@ -56,7 +56,7 @@ export const auth0 = new Auth0Client({
 
 An app has one `proxy.ts`, and it is [`fe-react:routing`](../../../frontend/react/skills/routing/SKILL.md)'s: its `references/proxy.md` has the whole file and the form for Auth0. Do not export `auth0.middleware` as the proxy. That mounts the login routes and leaves every page open.
 
-An app that calls an API with the user's token adds the **silent refresh** to that form:
+That form calls `hasWorkingSession`, the **silent refresh** for an app that calls an API with the user's token:
 
 ```ts
 // src/proxy.auth.ts
@@ -79,11 +79,11 @@ export async function hasWorkingSession(request: NextRequest, authResponse: Next
 }
 ```
 
-In the form for Auth0, `gate(request, await hasWorkingSession(request, authResponse))` replaces the two lines that read the session, and stays above the loop that copies the cookies. In `gate`, the `/api` branch becomes `NextResponse.next({ request: { headers: request.headers } })`.
+It runs before `gate` answers and before the loop that copies the cookies, so the browser and the page both get the renewed session.
 
 - **Why here.** A Server Component cannot write cookies. A token it renews is lost, and with rotation the next request sends a refresh token that was already used, which ends the session for good.
 - **Auth0 out of reach is not a signed-out user.** The page renders, and the region that needs the token shows its failure with a retry.
-- **Why the headers.** The SDK puts the new session into this request's cookies too. The page or handler behind the proxy reads it only when the request is passed on with them. next-intl's response does that already.
+- **Why `gate` passes the request's headers on.** The SDK puts the new session into this request's cookies too. The page or handler behind the proxy reads it only when the request is passed on with them. next-intl's response does that already.
 
 ## Who the user is, and the API token
 

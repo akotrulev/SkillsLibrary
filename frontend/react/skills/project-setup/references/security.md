@@ -2,6 +2,15 @@
 
 Read when you set up an app, change its CSP, render stored or model HTML, or turn data into a link.
 
+**Contents:**
+
+- Choose one CSP form for the app
+- The headers
+- The nonce form
+- Content that is not yours
+- Server Actions behind a reverse proxy
+- Checks
+
 ## Choose one CSP form for the app
 
 | | Header policy (default) | Nonce policy |

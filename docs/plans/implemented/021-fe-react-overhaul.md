@@ -4,7 +4,14 @@
 Next.js 16 only, its samples compile and follow its own rules, performance is decided at design time from a rule file with numbers,
 the agent's instructions are shorter and checkable, and an eval suite shows whether any of it helps.
 
-**Status:** Built: E1, R1, P1, N1, N2, C1, C2, T1, A1, M1 and E2 (2026-12-26). Next: G1. What each task could not check is under **Unverified** in its As built note.
+**Status:** Landed 2026-12-26: E1, R1, P1, N1, N2, C1, C2, T1, A1, M1, E2 and G1. `fe-react` targets Next.js 16 only; its samples were rewritten and checked outside the repo; eight rule files, two of them new,
+cover performance and server code; the agent follows one order of precedence and decides performance first; an eval suite with a runner measures the plugin. All 77 findings of the audit are closed. §8 passes on the merged tree, and the runner has 97% coverage.
+**Unverified:**
+- No project has installed the new rule files, so their loading through the new globs was not seen.
+- No real app has been built with the changed agent. The evals are its only runs, and they start from small made-up apps.
+- The samples a task could not check. Nothing ran in a browser, on a server, against an Auth0 tenant, a storage bucket, a model or an error tracker, and no CI workflow or Lighthouse run took place. Some Vite, React 18 and Zod 3
+  forms are prose or were only type-checked, and the samples in the four analytics references were not compiled. Each As built note lists its own under **Unverified**.
+**For the owner:** update the plugin in each React project and run `/fe-react:rules` there. D30 leaves one choice open: a higher JavaScript default for Next.js, whose empty page already ships 137 of the 150 KB.
 **Measured by E2** (`frontend/react/evals/RESULTS.md`): mean 0.93 with the plugin, 0.78 without; before this plan 0.83 and 0.79. The agent is picked by itself in 3 of 4 runs, before 0 of 4. No case got worse.
 **Not reliable yet, one run of two each:** picking the agent for a table, a sized loading fallback in a Vite router, preloading an editor on hover.
 
@@ -822,6 +829,18 @@ house rules, which the grader's text neither counts nor excludes. All three othe
 - **Status, when filing.** Name as unverified: the samples a task could not check, that no project has installed the new rule files, and that no real app has been built with the changed agent. Tell the owner to update the plugin in each project and run `/fe-react:rules` there.
 - **Not in G1:** new content, or another eval run.
 
+**As built (2026-12-26):**
+- **§8** passed on the first run and again after the changes below, with `master` merged in. `token-audit` also lists one `qa-java` description, which was there before this plan. The two `DevTools` lines are in `performance`'s Diagnostics, as §8 allows.
+- **Runner coverage:** 97% with branches (59 statements, 12 branches; only line 91 is not run). No test had to be added.
+- **F1–F77:** each one was compared with its As built notes and decisions, and those about the plugin's text also with the tree by search. None is open. The new files had repeated F59: five references over 100 lines had no contents list and now have one (`proxy.md`,
+  `composing-calls.md`, `eslint-config.md`, `security.md`, `zustand-store.md`). `request-helper.md` and `connection-tests.md` have at most one heading, so they have none.
+- **`routing/references/proxy.md`**: the Auth0 form calls `hasWorkingSession`, whose code and tests stay in `app-router.md`; `/api/client-reports` is public; the matcher bullet names `sw.js`. `gate` passes the request's headers on for `/api` in the base file, not only in the
+  Auth0 form, so a variant still replaces `proxy` alone. The no-locales line has the same form, because a bare `NextResponse.next()` would lose the renewed cookie there too. `app-router.md` now points at that file instead of listing changes to it.
+- **Checked** on the samples extracted from both files, with Next.js 16.5.3, next-intl 4.17 and `@auth0/nextjs-auth0` 4.35: `tsc --noEmit` clean, 33 tests pass, one of them new in `proxy.md`. Three run only in the check app: with a mocked SDK, a renewed cookie reaches both
+  the browser and the handler, and a refused refresh answers 401.
+- **The merge:** `master` held one new file, plan 022, and no conflict. Plan Queue makes the commits, so the merge is left staged for it.
+- **Unverified:** the no-locales form of the proxy was not run, and `pnpm build` was not repeated after the change to `proxy.ts`.
+
 ## Close-out — every task
 
 Before you stop, in this order, in this file. Another task may be running in this working tree:
@@ -880,44 +899,4 @@ their files do not overlap. T1 waits for N2 and C2, A1 for all of them. Then M1 
 | G1 | `docs` | `general-purpose` | M1, E2 | — | ~95k |
 | — | update the plugin and run `/fe-react:rules` in each React project | **the user** | G1 | — | — |
 
-Landed: R1, E1, P1, N1, N2, C1, C2, T1, A1, M1 and E2 (2026-12-26). G1's prompt is live.
-
----
-
-### G1 — the whole sweep, and filing the plan (general-purpose, docs)
-
-````
-Depends on: M1, E2
-Agent: general-purpose · Stack: docs
-
-Task G1 of docs/plans/021-fe-react-overhaul.md, in the SkillsLibrary repo. `R/` in the plan means `frontend/react/skills/`.
-
-Deliverable: Every command in §8 passes on the merged tree, `tools/plugin-eval.py` has at least 80% branch coverage, and the plan is filed.
-
-Read, in this order:
-1. `CLAUDE.md`.
-2. `docs/plans/021-fe-react-overhaul.md`: §1, §8, task G1, and every As built note.
-3. `docs/audits/006-fe-react-gaps.md`: the tables.
-4. In the plan, "Close-out — every task".
-
-Do:
-- Save §8 to a scratchpad file and run it with `bash` once. Fix each failure in the narrowest file, rerun only what failed, then run §8 once more.
-- Check that every finding F1–F77 is closed by an As built note or a decision. An open one goes into `Status:` by number.
-- Measure the runner's branch coverage; write the missing tests below 80%. The file name has a hyphen, so use the import name the tests use.
-- **Status, when filing.** Name as unverified: the samples a task could not check, that no project has installed the new rule files, and that no real app has been built with the changed agent. Keep E2's two lines, what it measured and what is not reliable yet. Tell the owner to update the plugin in each project and run `/fe-react:rules` there.
-- Not in this task: new content, or another eval run.
-
-Traps:
-- A `git grep` hit can be a correct sentence that says what not to do: read the line before changing it.
-- `routing/references/proxy.md` lacks two additions that `auth/auth0-react/references/app-router.md` states (C2's note "For G1"): add them there, add `/api/client-reports` to its `PUBLIC_PATHS` (T1's note "For G1"), and run that file's tests again.
-- The audit file records what was found on 2026-12-26; do not edit its findings.
-- Merge the default branch before deleting your prompt.
-
-Gate (this is the last task, so it runs the whole set once more across the plan, in run order):
-  every command of §8, in order
-  uv run --with pytest --with pytest-cov pytest tools/test_plugin_eval.py --cov=plugin_eval --cov-branch --cov-report=term-missing
-Fix what it finds: a failure may belong to an earlier task.
-
-Commit: `chore: fe-react overhaul swept`.
-Close out per the plan's "Close-out — every task" before you stop.
-````
+All twelve tasks have landed; no prompt blocks remain.
