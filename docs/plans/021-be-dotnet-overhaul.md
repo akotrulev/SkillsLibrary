@@ -9,9 +9,11 @@
 - **The agent decides on facts** (volume, read/write ratio, latency, staleness), can read official documentation, says
   what it assumed and what it did not verify, and has an eval suite that shows whether the plugin helps.
 
-**Status:** `S1`, `S2`, `S3`, `P1`, `P2` and `P3` are built: the sample guard, every sample the plugin had, auth and
+**Status:** `S1`, `S2`, `S3`, `P1`, `P2`, `P3` and `A1` are built: the sample guard, every sample the plugin had, auth and
 telemetry included, from code that compiles, the index procedure with the missing query shapes, the `caching` skill with
-its rule file, and the `performance` skill with six analyzer rules. Next: `A1`. Built but unverified: the text's claims about .NET 8, 9 and 11, because the samples are compiled on .NET 10 only; and that signals and log lines arrive in Tempo, Prometheus and Loki,
+its rule file, the `performance` skill with six analyzer rules, and the `api` skill with a whole service host and the
+secure-coding samples. Next: `A2`. Built but unverified: that a request passes the `api` host's pipeline as its text
+says, because no kept test sends one (seen once, `A1`); the text's claims about .NET 8, 9 and 11, because the samples are compiled on .NET 10 only; and that signals and log lines arrive in Tempo, Prometheus and Loki,
 because no test runs a Collector. Every finding in §1 marked "run" was reproduced on 2026-12-26 with SDK
 10.0.405, EF Core 10.0.16, Npgsql EF 10.0.4 and PostgreSQL 18; the others are readings of the files.
 
@@ -539,6 +541,26 @@ and no test covers these settings; the text has the arithmetic.
 `qa-dotnet`. The sample it measures, the losing version, the command and the conditions are in the skill. Cost: a later
 SDK needs the project written again before the figures can be refreshed.
 
+**D27 (2026-12-26, A1) — The skeleton is an orders module over the existing samples, with one outgoing call.** §4.7 asks
+for a host only. A create endpoint needs prices, and a price from the request body is a defect, so `CheckoutHandler`
+gets them from a small `QuotesClient`. Cost: about ten more small files; in return the readiness check, the typed
+client, the policies and the paging are shown working together.
+
+**D28 (2026-12-26, A1) — Expected outcomes are return values; `IExceptionHandler` handles only what nobody expected.**
+§4.7 says "`IExceptionHandler` with one error shape". The other reading maps an exception type to each status. Cost: a
+project that throws domain exceptions keeps its own mapping, as the codebase wins.
+
+**D29 (2026-12-26, A1) — The OpenAPI document is mapped in Development only, and is public there.** Everything else falls
+under the fallback policy; only the two health routes are public in production. Cost: a team that serves the document
+in production leaves the policy on it, which the skill says.
+
+**D30 (2026-12-26, A1) — No API version until a second one exists.** This is §4.7's rule, and checklist row H7 now reads
+as if a missing version segment were a finding. R2 rewords that row.
+
+**D31 (2026-12-26, A1) — Personal data is kept out of logs by a type (`EmailAddress`), not by a filter on names.**
+`structured-logging-dotnet` already has the transform for whole objects, and the skill points there. Cost: a value
+converter in EF Core and an explicit `Reveal()` in responses.
+
 ---
 
 ## Answered questions (2026-12-26)
@@ -715,6 +737,15 @@ Every task works in this repo, in `docs`, and runs alone: all of them add to the
 
 **Not in A1:** HTTP-level tests; idempotency storage (A2); gRPC and SignalR (D10).
 
+**As built (2026-12-26):**
+- **The skill:** `backend/dotnet/skills/api/`: `SKILL.md` (about 14,600 of 16,000 characters), `references/service-skeleton.md`, `references/secure-coding.md`; registered in `.claude-plugin/marketplace.json` with one line. CHECK prints `OK` on the three files, BUILD has 0 warnings, LINT is at its baseline.
+- **The skeleton:** `src/Samples/Api/OrdersApi.cs` (`Build(args)`), `OrdersModule`, `OrderEndpoints`, `OrdersPermissions`, `ProblemRegistration`, `UnexpectedErrorHandler`, `LimitsRegistration`, `LimitsOptions`, `PageToken`, `CheckoutHandler`, `QuotesClient`. New packages: `Microsoft.AspNetCore.OpenApi` and `Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore`, both 10.0.16.
+- **Secure coding:** `CallbackSender` with `PublicConnection` and `PublicAddresses`, `DocumentFolder`, `ImageUploads`, `WebhookSignature`, `EmailAddress`, `SharedKeys`.
+- **Tests:** 126 unit tests pass in `tests/Samples.Tests/Api/`. The host starts on a free port with false settings (`OrdersApiTests.Should_Start_When_TheSettingsAreComplete`) and no request is sent. Broken on purpose in a scratch copy, 41 of 42 changes made a test fail; the 42nd, a conversion of mapped IPv4 addresses, changed nothing and was removed.
+- **The rule file:** `dotnet-api.md` is v3, just under 2,500 characters: limits per caller and request, untrusted input, and shorter wording elsewhere. Readiness now checks "what the service cannot work without", so that a Redis cache is not in it.
+- **Seen once on a running scratch copy, not kept as a test (D5):** 401 with a problem body on an unknown route without a token and 404 with one; 400, 405, 413, 429 with `Retry-After`, 500 and 504 with `code` and `traceId`; 503 from readiness with the database down; the CORS preflight; one error line from the handler for each unexpected exception. The start test also finds an endpoint whose handler is not registered. `NuGetAudit` stopped a restore at NU1903 and warned at NU1901 and NU1902.
+- **Unverified:** the controller column, .NET 8 and 9, forwarded headers behind a real proxy, `SIGTERM` and the pod's grace period, a certificate change for Data Protection keys, the EF conversion for `EmailAddress`, and a real sender's webhook format were read in the documentation, not run.
+
 ### A2 — The `concurrency` skill: background work, outbox, messaging, resilience
 
 **Stack:** `docs` · **Agent:** `general-purpose`
@@ -724,7 +755,7 @@ Every task works in this repo, in `docs`, and runs alone: all of them add to the
 **Gate: own tests** — CHECK on the two files and every skill whose pointer changed; BUILD; UNIT and DB for `Concurrency`; LINT. Do not run the unfiltered suite.
 
 - Write the skill and `references/outbox-and-messaging.md` per §4.8 (gaps 28–30, 58).
-- Point the decorator sample of `pattern-writer` and the create endpoint of `api` to the idempotency sample here.
+- Point the decorator sample of `pattern-writer` and `api/SKILL.md`, "Create", to the idempotency sample here. The endpoint is `Samples.Api.OrderEndpoints.PlaceAsync`, over `CheckoutHandler` and `Samples.Patterns.PlaceOrderHandler`; `api` says to store the key with the result in the order's transaction and to answer a repeat with that result.
 - Tests: bounded channel applies backpressure, a failed item does not end the loop, a unique violation becomes a domain result.
 
 **Not in A2:** broker administration; the saga pattern beyond one line on when it is earned.
@@ -859,54 +890,7 @@ start.
 | user, after E1 | — | the user | E1 | G1 | the metered eval run (D7): one case first, then all |
 | user, after G1 | — | the user | G1 | none | update the plugin, restart, rerun `/be-dotnet:rules` in each project |
 
-Landed: S1, S2, S3, P1, P2, P3. Live below: A1, A2, A3, R1, R2, E1, G1.
-
-### A1 — The `api` skill: service skeleton, endpoints, limits, secure coding (general-purpose, docs)
-
-````
-Depends on: P3
-Agent: general-purpose · Stack: docs
-
-You are improving the be-dotnet plugin of this repo, from docs/plans/021-be-dotnet-overhaul.md ("this plan").
-
-Deliverable: `backend/dotnet/skills/api/` is registered with a service skeleton that builds and starts in a unit-level host test, and each secure-coding rule of §4.7 has a compiled sample with a test that rejects the bad input.
-
-Read, in this order:
-1. this plan's §4.7, D5, D10
-2. `backend/go/skills/pattern-writer/references/service-skeleton.md`, for scope and form
-3. `backend/dotnet/skills/rules/dotnet-api.md` and `dotnet-config.md`
-4. `backend/dotnet/skills/standards-audit/references/conformance-checklist.md`, sections H, J and K
-5. `backend/dotnet/skills/auth0/SKILL.md`, the registration sample, to reuse and not repeat
-
-Build:
-- Write the skill, `references/service-skeleton.md` and `references/secure-coding.md` per §4.7 (gaps 32, 33, 35, 57, 61, 63).
-- Add to `rules/dotnet-api.md` only what §4.7 settles and the file lacks.
-- Tests: the container validates on build; a private address, an escaping path, a stale signature are refused.
-
-Traps:
-- Handlers are plain injected classes (`pattern-writer`, Handler), and `Samples.Patterns.OrdersOptions` is the validated-options sample. Point there, do not repeat them.
-- An allow-list on the host name alone is beaten by a name that resolves to a private address, and by a redirect.
-- The page query is `Samples.Persistence.OrderPages`, with its limit and cursor: the list endpoint calls it.
-- `dotnet-api.md` has about 50 characters left: cut before you add, or use the skill.
-- Building the container in a test is a unit test here; sending a request through it is not (D5). `Microsoft.AspNetCore.TestHost` is in the test project for `Samples.Caching.PublicPrices` only: the text still sends such tests to `qa-api-dotnet`.
-- `caching/SKILL.md` has the `304` answer, output caching and its place after authorization: point there. It also says that readiness does not check a Redis used only as a cache, so the health-check sample must agree.
-- `Samples.Auth.Auth0.StockApi` is a small host with validated options, the fallback policy and `/health/live`: the skeleton extends its shape. `AddTelemetry`, `AddStructuredLogging` and `UseRequestLogging` are in `Samples.Telemetry`; call them, do not write them again.
-- `UseExceptionHandler` hides a handled exception from the tracing instrumentation, so the `IExceptionHandler` logs it.
-- The fallback policy covers OpenAPI documents and requests that match no endpoint: say which are public.
-- Built-in minimal API validation depends on the framework version: check it on the official page.
-- `performance/SKILL.md` has the table of timeouts from the pool to the request, compression with its HTTPS risk, and generated JSON for minimal APIs (`Samples.Performance.FeedJson`, `FeedRegistration`): point there. It says that a request has no limit until `AddRequestTimeouts` sets one; the sample of that is yours.
-- `CA1827`, `CA1828`, `CA1849`, `CA1851`, `CA1852` and `CA1869` are errors in the samples now. `CA1852` wants internal classes `sealed`.
-
-Not in this task: HTTP-level tests; idempotency storage (A2); gRPC and SignalR (D10).
-
-Gate (own tests only, never the unfiltered suite): CHECK on the three files; BUILD; UNIT for `Api`; LINT.
-CHECK, BUILD, UNIT, DB and LINT are the commands defined in this plan's §3.
-Work that no check covers is reported as unverified. Look up any API, version or limit on its official page before you write it.
-
-Commit message: be-dotnet: api skill with a service skeleton and secure-coding samples
-
-Close out per the plan's "Close-out — every task" before you stop.
-````
+Landed: S1, S2, S3, P1, P2, P3, A1. Live below: A2, A3, R1, R2, E1, G1.
 
 ### A2 — The `concurrency` skill: background work, outbox, messaging, resilience (general-purpose, docs)
 
@@ -932,6 +916,10 @@ Build:
 
 Traps:
 - The decorator section of `pattern-writer` already says why a write is not retried without an idempotency key; it lacks only the pointer. `Polly.Extensions` 8.9.1 is referenced in the samples, `Microsoft.Extensions.Http.Resilience` is not.
+- `Samples.Api.OrdersModule` registers `QuotesClient` with a 3 s timeout and no resilience handler, and `api/references/service-skeleton.md` shows it: a GET, so retries are allowed. If you add a handler there, the total stays below the request's 10 s, and the tests of `Api` stay green.
+- `api/references/secure-coding.md`, "A webhook", says to store the message id under a unique constraint with the change it causes: point it to your inbox sample.
+- The skeleton's `ShutdownTimeout` is 20 s, inside a pod's 30: background work stops within it.
+- `api/SKILL.md` has about 1,350 characters left; `dotnet-api.md` has none.
 - `AddInventory` in the `auth0` and `cognito` skills registers a typed client with no `Timeout` and no resilience handler, against `rules/dotnet.md`: add both there, or say in those skills where they are shown.
 - `performance/SKILL.md` shows why a blocked thread is expensive, with figures, and that retries multiply a timeout ((retries + 1) × timeout): point there from the resilience part. Its row "Calls that wait for each other" sends the reader to `query-shapes.md`: add your skill to it.
 - `CA1849` and `CA1851` are errors in the samples now.
@@ -979,6 +967,7 @@ Traps:
 - `query-shapes.md` shows a named filter (`Samples.Queries.BillingFilters`) and says that raw SQL and `COPY` know no filters and that `IgnoreQueryFilters()` without a name drops the tenant's too. Point there. A filter in an `IEntityTypeConfiguration` reads the tenant through a context field: see Microsoft's query filter page.
 - `database-code/SKILL.md` has about 590 characters left, and it needs the pointer to your reference file.
 - `tests/Samples.Tests/Queries/PlanCapture.cs` reads the plan of a query, for "the tenant leads each index".
+- `Samples.Api.CustomerIdentity` reads the customer from a claim that the policies require: take the tenant the same way. `Samples.Api.OrderPage` and the quotes hold prices as minor units (`long`).
 - A test that computes the expected amount with the same formula proves nothing.
 - `Samples.Caching.PriceListSource` takes the tenant as an argument and filters by hand, because a cache fill serves several requests. A tenant read from the request inside a fill is a leak: say so where the filter is taught, and point to `caching`.
 
@@ -1024,7 +1013,8 @@ Traps:
 - An agent restates no rule file and no plan protocol (house rule R17).
 - Six guides of one table each. A long guide is not read. For "cache or index", `caching/SKILL.md` has the three conditions and the table of layers: the guide decides and points there.
 - `performance/SKILL.md` has the order in which to look for a cost and the form of the report line (before → after, or "not measured"): the agent's report uses that form, and does not repeat the procedure.
-- Rule files have hard character limits; `dotnet.md` has 161 left after S2. A reason replaces words, it does not only add.
+- `api/SKILL.md` has the table of controllers and minimal APIs, and what is public; `references/service-skeleton.md` is what the agent loads for a new service, `references/secure-coding.md` for a URL, file name, upload or webhook. A service has no version until a second one exists (D30).
+- Rule files have hard character limits; `dotnet-api.md` has none left and `dotnet.md` has 161 left after S2. A reason replaces words, it does not only add.
 
 Not in this task: other agents and the template (§6); the audit checklist (R2).
 
@@ -1065,6 +1055,7 @@ Traps:
 - The rules of `dotnet-caching.md` are a new file since S1, so its rules need rows; "invalidate by key where several replicas run" and "the service answers with Redis down" are not in §4.11's list.
 - Section I and L rows that S3 overtook: I2 does not say that an empty client list must stop the service; L7 asks for a `static readonly` `Meter` while L17 asks for `IMeterFactory`; L9 names the obsolete `RecordException`; L10's evidence searches for `WithSpan`, of a deprecated package.
 - `dotnet-lint.md` is v2 with six CA18xx ids, one of them (`CA1849`) for a rule section D may already have. `performance` adds what no analyzer sees: `ToList()` or `First()` on an EF query in an async method, a pool size that ignores the number of replicas, a command timeout longer than the request's.
+- `dotnet-api.md` is v3: rows are missing for a rate limit per caller with body size and request timeout, for named CORS origins, and for each input of `api/references/secure-coding.md`. H7 asks for a version segment, against D30: reword it. H9 and H11 fit; readiness does not check a Redis that is only a cache. `ValidateOnBuild` and `ValidateScopes` outside Development are taught in the skeleton and are in no rule file.
 - Checklist ids are permanent: append, never renumber or reuse.
 - The section index at the end of the checklist states row counts.
 - Hidden skills are not commands: the slash-command count in `CLAUDE.md` changes only if a command was added.
