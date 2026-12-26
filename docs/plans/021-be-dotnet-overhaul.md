@@ -9,12 +9,13 @@
 - **The agent decides on facts** (volume, read/write ratio, latency, staleness), can read official documentation, says
   what it assumed and what it did not verify, and has an eval suite that shows whether the plugin helps.
 
-**Status:** `S1`, `S2`, `S3`, `P1`, `P2`, `P3`, `A1`, `A2`, `A3` and `R1` are built: the sample guard, every sample the plugin had, auth and
+**Status:** `S1`, `S2`, `S3`, `P1`, `P2`, `P3`, `A1`, `A2`, `A3`, `R1` and `R2` are built: the sample guard, every sample the plugin had, auth and
 telemetry included, from code that compiles, the index procedure with the missing query shapes, the `caching` skill with
 its rule file, the `performance` skill with six analyzer rules, the `api` skill with a whole service host and the
 secure-coding samples, the `concurrency` skill with a tested outbox, the `money-and-time` skill with the tenant and
-audit samples, and the agent that decides on facts, with a read-only reviewer beside it. Next: `R2`. Built but unverified:
-that the agent behaves as its text says and can start the reviewer, because no session has loaded either; that a request passes the `api` host's pipeline as its text
+audit samples, the agent that decides on facts, with a read-only reviewer beside it, and an audit checklist, a manifest text, a catalog and a
+`README.md` that match all of it. Next: `E1`. Built but unverified: that an audit with the new rows finds what they describe,
+because none was run; that the agent behaves as its text says and can start the reviewer, because no session has loaded either; that a request passes the `api` host's pipeline as its text
 says, because no kept test sends one (seen once, `A1`); the text's claims about .NET 8, 9 and 11, because the samples are compiled on .NET 10 only; what the text says about brokers
 and schedulers, because no test runs one; that signals and log lines arrive in Tempo, Prometheus and Loki,
 because no test runs a Collector; and what the text says about container images without time zone data and about
@@ -419,6 +420,9 @@ its pytest file covers each branch of its matching.
 - **Two sentences in `data/postgresql/references/security.md`** (2026-12-26, A3): it says that a policy without `WITH CHECK`
   lets a tenant insert rows of another, while PostgreSQL applies `USING` to writes as well when a policy for all commands
   has no `WITH CHECK`; and that `current_setting(…, true)` "fails open", while a `NULL` comparison returns no rows.
+- **The slash-command count** (2026-12-26, R2): `CLAUDE.md` and `docs/skills-catalog.md` say 82 command files and 94
+  registrations, while `marketplace.json` has 83 and 95, since `/qa-dotnet:e2e-backlog` (commit `08f641ae`). No task here
+  added a command, so both were left.
 - **Three ideas from `docs/audits/005-be-dotnet-vs-production-backend.md`** that it deferred: precedence resolver,
   functional-core calculation, critical-path escalation in review.
 
@@ -616,6 +620,16 @@ may be running. The other reading lets it run the tests. Cost: a finding that on
 **D42 (2026-12-26, R1) — `Decide` loads the guides, not `pattern-guide`, and `Build` loads nothing unconditionally.** Many
 tasks hold no pattern, and an added index needs neither pattern skill. The other reading keeps both first, as `be-go` does.
 Cost: a condition the agent overlooks leaves a skill unread, which `E1`'s route graders can show.
+
+**D43 (2026-12-26, R2) — The caching rows are a new section O of the checklist.** §4.11 says that new rows go to the end of
+their sections, and caching had none. The other reading puts the 16 rows into E (State & immutability), which applies to every
+service, so each audit of a service without a cache would have 16 empty checks. `be-go`'s checklist has a section O too. Cost:
+a first-round report from before today has no section O, so a second round reports all of it as new.
+
+**D44 (2026-12-26, R2) — Some old rows were corrected in place, not only A3.** The other reading appends a row for each
+addition. Where the invariant is the same and only its evidence or its facts have aged, a second row would give one defect two
+ids. The ids keep their meaning. Only H7 gives another verdict: a service with one contract and no version conforms (D30).
+Cost: a second round can judge H7 differently from the first on unchanged code.
 
 ---
 
@@ -885,6 +899,17 @@ Every task works in this repo, in `docs`, and runs alone: all of them add to the
 
 **Not in R2:** other plugins' descriptions, even where they mention .NET 8 or 9 (§6).
 
+**As built (2026-12-26):**
+- **The checklist:** 58 new rows and 33 corrected ones; no id was lost, moved or reused. New: A10, C11, D15–D21, E12–E14, G23–G34, H14–H20, I16–I21, J12, J13, K9–K11 and a section O, O1–O16 (D43). Corrected in place (D44): A3, A4, B3, B6, C10, D5, E1, E9, E11, F4, G15, H1, H2, H4, H6, H7, H11, I2, I7, I8, I9, I12, J4, J8, J10, L4, L6, L7, L8, L9, L10, L13, L16.
+- **Each rule this plan added, and its row:** `dotnet-api.md`: H7, H11, H14–H19, I7; `dotnet-persistence.md`: G23, G24; `dotnet-caching.md`: O1–O16, one for each of its 16 rules, in its order; `dotnet.md`: A3, B3; `dotnet-lint.md`: N13, which covers every id of its table, so the six CA18xx ids got no row of their own, and D15 for what `CA1849` does not see. The rows for rules that stand only in a skill name that skill as owner under the section's heading.
+- **Found in the old rows:** the recipes of L4 and L8 were no valid regex in a shell, D5 and E1 need `rg -P`, C10 used `-r` by mistake, and those of F4 and L16 could not match their own example. All are fixed.
+- **The recipes were run**, on `tools/dotnet-samples` and on a scratch folder of bad lines: none gives a regex error, and each recipe of a new row hits at least one line in one of the two. The only error left is C4's, in a folder without a `Program.cs`.
+- **`standards-audit/SKILL.md`:** 15 sections, probes for section O, the tenant rows and the audit-trail rows, and the number of replicas among the facts of step 0. Its `--include` patterns are quoted now: unquoted, zsh stops with "no matches found".
+- **The names:** the description of be-dotnet in `marketplace.json` is 1,944 characters (2,048 before) and names the 14 skills' subjects and the three agents, without Saga, CQRS or MediatR. `README.md` and `docs/skills-catalog.md` name the same 14 skills and three agents; a script compared both, and the manifest, with the folders.
+- **Not as the prompt said:** the section index at the end of the checklist holds no row counts, and none were added.
+- **Gate:** CHECK with no `--file` prints `OK`; LINT is at its baseline (`OK`, `0 findings`, the four known violations); `qa-version-check.py` prints `OK`.
+- **Unverified:** no audit was run with the new checklist. The severities of rows whose rule stands only in a skill are this task's judgement, because the skills state none.
+
 ### E1 — An eval suite that compares be-dotnet with no plugin
 
 **Stack:** `docs` · **Agent:** `general-purpose`
@@ -973,56 +998,7 @@ start.
 | user, after E1 | — | the user | E1 | G1 | the metered eval run (D7): one case first, then all |
 | user, after G1 | — | the user | G1 | none | update the plugin, restart, rerun `/be-dotnet:rules` in each project |
 
-Landed: S1, S2, S3, P1, P2, P3, A1, A2, A3, R1. Live below: R2, E1, G1.
-
-### R2 — Audit checklist, manifest text, catalog and README match the plugin (general-purpose, docs)
-
-````
-Depends on: R1
-Agent: general-purpose · Stack: docs
-
-You are improving the be-dotnet plugin of this repo, from docs/plans/021-be-dotnet-overhaul.md ("this plan").
-
-Deliverable: `/be-dotnet:audit`'s checklist has a row for each rule this plan added, and `marketplace.json`, the catalog and `README.md` name exactly the skills and agents that exist.
-
-Read, in this order:
-1. this plan's §2, §4.11
-2. `backend/dotnet/skills/standards-audit/SKILL.md` and `references/conformance-checklist.md`, whole
-3. the be-dotnet entry of `.claude-plugin/marketplace.json`
-4. `docs/skills-catalog.md` and `README.md`, the lines `grep -n be-dotnet` finds
-5. `git diff` of `backend/dotnet/skills/rules/` since the commit before S1: the rules to cover
-
-Build:
-- Append the checklist rows of §4.11 and correct its row A3 (gaps 18, 40).
-- Rewrite be-dotnet's `description` in `marketplace.json` (gap 38).
-- Update `docs/skills-catalog.md`, `README.md` and `backend/dotnet/commands/audit.md`: names, counts, versions.
-
-Traps:
-- `standards-audit/SKILL.md` and `commands/audit.md` already cite A3 for .NET 8 and 9; row A3 itself, A4's example, B3 and the checklist's version line still have the old facts.
-- `pattern-guide` has worked cards for Strategy, Repository and Handler and one line for eleven others, Outbox among them since A2; Saga is not in it.
-- The rules of `dotnet-caching.md` are a new file since S1, so its rules need rows; "invalidate by key where several replicas run" and "the service answers with Redis down" are not in §4.11's list.
-- Section I and L rows that S3 overtook: I2 does not say that an empty client list must stop the service; L7 asks for a `static readonly` `Meter` while L17 asks for `IMeterFactory`; L9 names the obsolete `RecordException`; L10's evidence searches for `WithSpan`, of a deprecated package.
-- `dotnet-lint.md` is v2 with six CA18xx ids, one of them (`CA1849`) for a rule section D may already have. `performance` adds what no analyzer sees: `ToList()` or `First()` on an EF query in an async method, a pool size that ignores the number of replicas, a command timeout longer than the request's.
-- `dotnet-api.md` is v3: rows are missing for a rate limit per caller with body size and request timeout, for named CORS origins, and for each input of `api/references/secure-coding.md`. H7 asks for a version segment, against D30: reword it. H9 and H11 fit; readiness does not check a Redis that is only a cache. `ValidateOnBuild` and `ValidateScopes` outside Development are taught in the skeleton and are in no rule file.
-- `concurrency` teaches what sections D and J may lack: `HttpClient.Timeout` set before `AddStandardResilienceHandler` is lost; a retry on an unsafe method; an inbox row written outside the transaction of its effect; a claim shorter than batch × publish timeout; a parked message nobody is told about; a worker that does not drain on stop; a lease taken for a lock. Look for the row first, then append.
-- `money-and-time` and `tenancy-and-audit.md` teach what sections D, E and I may lack: `MidpointRounding` named; split parts that sum to the whole, negative amounts included; a sum in SQL grouped by currency; a parse without culture and styles; an IANA zone checked at start; a day's end that is not `start + 24 h`. For tenants: the filter on every entity, proved over the model; the tenant first in every index; the tenant checked on writes too (D37); a job that sets its tenant; `IgnoreQueryFilters()` without a name. For the audit trail: the entry in the change's transaction; a list of fields never recorded; an `ExecuteUpdate` that leaves no entry. I12 and E11 exist: extend the search, do not repeat them. No rule file holds these yet, so cite the skill.
-- `R1` added a reason to rules in eight files and changed no rule or severity, so the diff of the rules folder is longer than the list of new rules.
-- `be-dotnet-reviewer` is already in the `agents` list of `marketplace.json`; the description, the catalog and `README.md` do not name it yet, so check their agent counts. `be-dotnet` starts it for a risky change, and it has no command.
-- Rows for what an agent does (assumptions, fresh review) do not belong in the checklist: it audits a service's code.
-- Checklist ids are permanent: append, never renumber or reuse.
-- The section index at the end of the checklist states row counts.
-- Hidden skills are not commands: the slash-command count in `CLAUDE.md` changes only if a command was added.
-
-Not in this task: other plugins' descriptions, even where they mention .NET 8 or 9 (§6).
-
-Gate (own tests only, never the unfiltered suite): CHECK with no `--file`; LINT; `python3 tools/qa-version-check.py`.
-CHECK, BUILD, UNIT, DB and LINT are the commands defined in this plan's §3.
-Work that no check covers is reported as unverified. Look up any API, version or limit on its official page before you write it.
-
-Commit message: be-dotnet: audit rows, manifest and catalog match the plugin
-
-Close out per the plan's "Close-out — every task" before you stop.
-````
+Landed: S1, S2, S3, P1, P2, P3, A1, A2, A3, R1, R2. Live below: E1, G1.
 
 ### E1 — An eval suite that compares be-dotnet with no plugin (general-purpose, docs)
 
@@ -1089,6 +1065,8 @@ Build:
 Traps:
 - A failure that moves between runs is an isolation defect in the sample tests: fix it, do not retry it.
 - A text-sweep hit may be right (a `csharp bad` fence, a note on an old project, the `RecordException` option of the OpenTelemetry instrumentations, which is current). Explain it, do not delete it to be green.
+- `standards-audit/references/conformance-checklist.md` names forbidden forms on purpose, in its columns "Violation looks like" and "Find it with": `DateTime.UtcNow` and `Guid.NewGuid` (M2, G31), `RecordException` for net8 (L9). Those hits are explained, not removed.
+- `README.md` and `docs/skills-catalog.md` are outside the text sweeps of §5 item 4; `8-9 supported` in them belongs to `qa-dotnet` (§6).
 
 Not in this task: new guidance; the follow-ups of §6.
 
