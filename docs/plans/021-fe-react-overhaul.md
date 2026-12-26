@@ -4,7 +4,7 @@
 Next.js 16 only, its samples compile and follow its own rules, performance is decided at design time from a rule file with numbers,
 the agent's instructions are shorter and checkable, and an eval suite shows whether any of it helps.
 
-**Status:** Built: E1, R1, P1, N1, N2, C1, C2 and T1 (2026-12-26). Next: A1, then M1 beside E2, then G1. What each task could not check is under **Unverified** in its As built note.
+**Status:** Built: E1, R1, P1, N1, N2, C1, C2, T1 and A1 (2026-12-26). Next: M1 beside E2, then G1. What each task could not check is under **Unverified** in its As built note.
 **Unverified until E2:** that the plugin writes better React than no plugin, before or after this plan.
 
 **Metered:** E1 and E2 each start one `claude plugin eval` run on the owner's subscription, capped at **$25** by the tool's list-price
@@ -221,7 +221,7 @@ python3 tools/skill-lint.py 2>&1 | tail -1                  # 0 findings
 python3 tools/token-audit.py --violations-only | tail -3    # product 1 and be-java 1, no fe-react
 python3 -m pytest tools/test_skill_lint.py tools/test_plugin_eval.py -q
 python3 tools/qa-version-check.py                           # OK
-F=( frontend/react/agents frontend/react/commands frontend/react/skills auth/auth0-react )
+F=( frontend/react/agents frontend/react/commands frontend/react/skills auth/auth0-react frontend/_shared/product-analytics )
 git grep -nE "revalidateTag\('[^']+'\)" -- "${F[@]}"                                        # nothing outside migration
 git grep -nE 'middleware\.ts' -- "${F[@]}" | grep -v '/migration/'                          # nothing
 git grep -nE 'Next(\.js)? ?1[45]' -- "${F[@]}" | grep -vE '/migration/|/standards-audit/'   # nothing that offers 15 as a target
@@ -376,6 +376,13 @@ documentation does not mention. Cost: an error with neither id is found by relea
 
 **D47 (2026-12-26, T1) — The report endpoint asks for no session.** §4 starts every handler with authentication. An error on the sign-in page must arrive too. Cost: anyone can post to it, so it takes same-origin requests of at most 10 KB, parses them, and needs a
 rate limit at the gateway.
+
+**D48 (2026-12-26, A1) — `test-ids` loads on a condition, not for every build.** §5 only named step 1. With `component-writer`, `ui-rules` and `design/ux-patterns` it is a fourth unconditional skill of 3,700 tokens, and a new
+route that lists server data would load 25,500 tokens. The naming rule is in `react.md`, which loads for every `.tsx`. It now loads for a data grid, and in a project with no test-id convention yet. Cost: a wrong id on an ordinary control is caught by the
+rule file or the review, not by the skill.
+
+**D49 (2026-12-26, A1) — A checklist row's severity is the rule file's tag.** The plan asked for five rows to agree. 24 more had another severity than the rule file for the same rule, among them "one styling authority", major in the checklist and
+minor in `react-styling.md`; D14 says the rule file wins. Cost: a re-audit can show a finding with a new severity and no change in the code; the ids are the same.
 
 ## Answered questions (2026-12-26)
 
@@ -724,6 +731,22 @@ rate limit at the gateway.
 - **Manifest** (F10, D23): register `./frontend/_shared/product-analytics` in `fe-react`, hidden, with `name: product-analytics` and a description in the house shape; the agent loads it for analytics events.
 - **Not in A1:** the catalog, `README.md` and the plugin's description (M1).
 
+**As built (2026-12-26):**
+- **`fe-react.md`** is 12,772 characters (limit 14,000) and holds all of §5: one order of precedence, at most four criteria in each "Done when" and seven numbered checks under the table, `Assumed:`, `Sources:` and `Unverified:` in the report,
+  and the two examples. `forms` › `file-uploads` is its notation for a skill's reference; a script resolved every skill and reference the Load cells name (0 missing).
+- **Load, characters ÷ 4.** Without a condition, steps 1 and 2 load `design/ux-patterns`, `component-writer` and `ui-rules`: 11,487 tokens. With their conditions: a form on an existing page 15,338; a new route listing server data 21,732; the same with
+  two requests 22,993; a new route with a form 21,989; a grid on an existing page 21,934, and 25,485 in an app that has no grid yet, because `house-grid.md` is the component itself. D48.
+- **Description**: 350 characters, "Use for any React or Next.js change, however small". Its two triggers are deliberately not the wording of the two unprompted eval cases, so E2 measures the description and not a copy of the prompt.
+- **`disallowed-tools: Edit`** is in `commands/audit.md`. The skills page confirms the field for command files; it holds for the rest of the turn, so an audit continued in a later turn has `Edit` again and only the text forbids it.
+- **`conformance-checklist.md`**: 33 rows appended (C9–C11, E15–E17, F7, G10, G11, K12–K23, N9, O12, Q6, Q7, R7, R8, S14–S19), 221 in all, none renumbered or lost (compared by script). 36 existing rows were reworded to match the decisions, and 24
+  severities follow the rule files (D49). Also corrected: B3's recipe used a lookahead that `rg` accepts only with `-P`.
+- **Rule files changed to match later decisions:** `react-server.md` (return path D31, one CSP D32, the client-report endpoint D47) and `react-forms.md` (a `<select>` also needs `key`, N2's note). Both are inside their limit; the version comments stay, because no project has them yet.
+- **`product-analytics`** is registered in `fe-react`, hidden. It was 22.7k characters and is 16.3k with its frontmatter: the routing sections, the anti-pattern table (the inverse of its own rules) and most of the pricing text went. Its `track()` sample accepted one event's name
+  with another event's properties; the new one is typed per event and compiles under `tsc --strict` with three `@ts-expect-error` cases. Its browser checks became tests or "report as unverified". `posthog.md` had a missing `Suspense` import and named Next 15.
+- **Gate:** `plugin-surface-check` OK; `skill-lint` 0 findings on the whole repo; `token-audit` lists only `qa-java`, `product` and `be-java`; the manifest diff is one added line. §8's file list now includes `frontend/_shared/product-analytics`; its greps are clean over it.
+- **Unverified:** no session has run the changed agent, so whether Claude picks it, follows the order of precedence, or re-reads after compaction is not known until E2, and E2 measures only the first directly. `/fe-react:audit` was not run, so the denied `Edit` was not
+  seen, and the new `rg` recipes ran on no real app. The samples in the four analytics references were not compiled.
+
 ### M1 — the catalog, README, CONTRIBUTING and CLAUDE.md describe the new plugin
 
 **Stack:** `docs` · **Agent:** `general-purpose`
@@ -832,57 +855,9 @@ their files do not overlap. T1 waits for N2 and C2, A1 for all of them. Then M1 
 | G1 | `docs` | `general-purpose` | M1, E2 | — | ~95k |
 | — | update the plugin and run `/fe-react:rules` in each React project | **the user** | G1 | — | — |
 
-Landed: R1, E1, P1, N1, N2, C1, C2 and T1 (2026-12-26). The other four prompts are live.
+Landed: R1, E1, P1, N1, N2, C1, C2, T1 and A1 (2026-12-26). The other three prompts are live.
 
 ---
-
-### A1 — the agent, the commands, the review and the audit (general-purpose, docs)
-
-````
-Depends on: P1, N1, C1, T1
-Agent: general-purpose · Stack: docs
-
-Task A1 of docs/plans/021-fe-react-overhaul.md, in the SkillsLibrary repo. `R/` in the plan means `frontend/react/skills/`.
-
-Deliverable: `frontend/react/agents/fe-react.md` states §5 in at most 14,000 characters, an ordinary feature on an existing app loads at most 25,000 tokens of skills in steps 1 and 2, and the review, the audit checklist and both commands agree with the rule files.
-
-Read, in this order:
-1. `CLAUDE.md`.
-2. `docs/plans/021-fe-react-overhaul.md`: §2–§5, the decisions, task A1, and the As built notes of R1, P1, N1, N2, C1, C2 and T1.
-3. `docs/audits/006-fe-react-gaps.md`: F4, F10, F16, F19, F49, F52, F59–F69, F71–F73, F76, F77.
-4. `engineering/writing-for-agents/SKILL.md` and its `references/skill-mechanics.md`, `.skill-template/agent.md`.
-5. the agent, both commands, `code-review`, `standards-audit` with its two references, and `frontend/react/skills/rules/`.
-6. In the plan, "Close-out — every task".
-
-Do:
-- **The agent**: all of §5 (F16, F62, F64–F68, F71, F72, F76). Update the majors, and add T1's four references (`component-testing/references/accessibility-checks.md`, `realtime/references/ai-chat.md`, `forms/references/file-uploads.md`, `error-handling/references/error-reporting.md`), the new performance references, `data-fetching/references/{request-helper,query-client-and-hydration,composing-calls}.md`, `state-management/references/zustand-store.md`, `routing/references/proxy.md`, `project-setup/references/security.md` and `telemetry.md`, and C2's `data-grid/references/house-grid.md`, `installable-offline-app/references/service-worker.md`, `realtime/references/{websocket,connection-tests}.md` and `auth/auth0-react/references/{app-router,spa,session-recovery}.md` to the Load cells with visible conditions.
-- **Role and description** (F77, D6): keep the senior React developer role. The description, at most 360 characters, says to use it for any React change, with two triggers and its siblings. E1 measured the old one: on "add a contact form" and "add an orders table" Claude picked the agent in 0 of 4 runs.
-- **Tools** (F62, F73): add `WebFetch`; keep of the browser tools only navigate, snapshot, click and type, for reproducing a defect.
-- **Names** (F60, D24): one line mapping the five folders to their slash names.
-- **Examples** (F69): one filled-in decision record and one filled-in report, for a single small route, in `<example>` tags.
-- **Read-only rules** (F63, D20): the audit command loses `Edit` if the documentation confirms that a command may state `disallowed-tools`; step 4 ends on a `git diff --name-only` that lists no file a `Q` task wrote.
-- **`code-review`** (F52, D14): the bundled rules explain a finding and never add one; verify each finding in the code before reporting it. Its sample row on `CartContext.tsx` asks for `useMemo`, which holds only with the Compiler off (D9).
-- **`standards-audit`** (F4, F19, F52, F59): checks for §3, §4 and the version floor, appended without renumbering; the CSP check accepts either form of D32, the return-path check follows D31; B2, K4, K5, M4 and J18 agree with the decisions; the template gets a contents list. H7 follows the guard table of `animation` (nothing stops by itself under reduced motion), I4 names the component library's base instead of Radix, and a blocked action follows D37. Lens Q follows D41 (no `defaultCache`, no Lighthouse), R follows D39 and D40, and the row-id check follows D7. A route handler without authentication is a finding except `/api/client-reports` (D47), and public `.map` files in `.next/static` are one. S13 honours the conditional rows of `react-lint.md` (Compiler off, Next.js, TanStack Query), and the boundary check follows D25.
-- **Manifest** (F10, D23): register `./frontend/_shared/product-analytics` in `fe-react`, hidden, with `name: product-analytics` and a description in the house shape; the agent loads it for analytics events.
-- Not in this task: the catalog, `README.md` and the plugin's description (M1).
-
-Traps:
-- Three checks read the agent's shape: a `## Steps` table with Load and Done when columns, a `## Report` with a `Mode:` line, no "when relevant" in a Load cell.
-- Moving text from the agent into a skill does not lower the load if that skill loads every time.
-- Existing audit reports cite checklist ids: append, never renumber.
-- Change only the `fe-react` entry in the manifest, and diff the file to prove it.
-
-Gate, own tests only:
-  python3 tools/plugin-surface-check.py
-  python3 tools/skill-lint.py frontend/react auth/auth0-react
-  python3 tools/token-audit.py --violations-only
-  wc -m frontend/react/agents/fe-react.md
-  a script that adds up the characters of the skills steps 1 and 2 load without a condition, divided by 4
-A size warning for another plugin (`product`, `be-java`) was there before this plan.
-
-Commit: `feat(fe-react): a shorter agent with one order of precedence, and a review and audit that match the rules`.
-Close out per the plan's "Close-out — every task" before you stop.
-````
 
 ### M1 — the catalog, README, CONTRIBUTING and CLAUDE.md describe the new plugin (general-purpose, docs)
 
@@ -903,7 +878,7 @@ Read, in this order:
 
 Do:
 - **`CLAUDE.md`**: the React line of § Version policy (Next 16 only, React Router 8 with 7 supported, React 18 on Vite only); in § Frontend code rules (React), memoization by Compiler state if stated, 200 rows, lazy loading and the Server Action order as one line each. This file loads in every session of this repo: replace text rather than add it.
-- **`docs/skills-catalog.md`** and **`README.md`**: skills, references, rule files, versions, `product-analytics`. The catalog's "Lint enforcement" line says the config is in the rule file; it is now `project-setup/references/eslint-config.md`. Its accessibility line says Radix/React Aria widgets: they come from the component library, on Base UI for a new shadcn app. C1's As built note has the library majors.
+- **`docs/skills-catalog.md`** and **`README.md`**: skills, references, rule files, versions, `product-analytics` (a skill of `fe-react` since A1, hidden, typed `/fe-react:product-analytics`; its manifest entry is already there). The catalog's "Lint enforcement" line says the config is in the rule file; it is now `project-setup/references/eslint-config.md`. Its accessibility line says Radix/React Aria widgets: they come from the component library, on Base UI for a new shadcn app. C1's As built note has the library majors.
 - **`CONTRIBUTING.md`**: how to run an eval, what it costs, and that a change to `fe-react` skills re-runs the suite only when the owner asks.
 - **Manifest**: the plugin's description, shortened to what a person needs to choose it.
 - Not in this task: any skill, rule or agent text.
@@ -943,7 +918,8 @@ Do:
 - The command is in `RESULTS.md`. Add `--keep-temp`: without it only the files the judge read are kept, and no trace. Each kept folder is printed as `kept temp:`; `chmod -R u+rwx` it to read it, and delete it when you are done.
 - Copy the "before" section's shape: a table whose rows start with "| `<case>`" (G1 counts 16 such rows, so no other table in the file may start a row that way), then every check that failed.
 - Two checks are too narrow (D29): `ssr-off-in-a-client-file` and `finds-derived-state-in-effect`. When one fails, read what the run wrote before you call the case worse. The section for "before" gives both readings; give both for "after".
-- Before, the agent was picked by itself in 0 of 4 plugin runs (`agent-used`, shown but not scored). Report the new count: it is the result of D6.
+- Before, the agent was picked by itself in 0 of 4 plugin runs (`agent-used`, shown but not scored). Report the new count: it is the result of D6. A1's new description avoids the wording of both unprompted prompts; if you change it, keep that, or the case measures a copy.
+- `test-ids` now loads only for a data grid or where the project has no convention (D48). If a case fails on test ids, that decision is the first suspect.
 - For each case that scores lower than before, or lower with the plugin than without: read the run, name the sentence in the plugin that caused it, and fix that sentence. For one that stays level, say what the case could not show.
 - After a fix, rerun only that case with `--case <name> --max-cost-usd 5`, once. The runner exports a commit or a tree, never the working tree, so an uncommitted fix is not in it. Where you may not commit, name a tree: `export GIT_INDEX_FILE=$(mktemp -u); git read-tree HEAD; git add <your files>; git write-tree; unset GIT_INDEX_FILE`, and pass the printed id to `--ref`. It leaves the real index alone.
 - Close with three lines in `RESULTS.md`: where the plugin helps, where it does not, and what two runs per case cannot tell.

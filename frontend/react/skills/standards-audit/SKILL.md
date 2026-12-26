@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # fe-react Conformance Audit
 
-Audit an existing React / Next.js codebase against **the conventions this plugin defines** — the FE React code rules in `CLAUDE.md` plus the hard rules each `frontend/react/skills/*` skill owns — and produce **one saved report** someone can act on without re-doing the work: every finding evidenced at `file:line`, severity-tabled, mapped to the skill that owns the fix.
+Audit an existing React / Next.js codebase against **the conventions this plugin defines** — the fe-react rule files plus the hard rules each `frontend/react/skills/*` skill owns — and produce **one saved report** someone can act on without re-doing the work: every finding evidenced at `file:line`, severity-tabled, mapped to the skill that owns the fix.
 
 The rule set is fixed and known in advance (unlike a spec audit) and the scope is the whole app (unlike a feature audit). That is what makes it a **one-call** job: no spec to consolidate, no feature to scope — point it at the repo and it sweeps.
 
@@ -16,9 +16,9 @@ This is **read-only analysis on product code**. The audit points; the `fe-react`
 
 1. [`references/conformance-checklist.md`](references/conformance-checklist.md) — the 19 lettered sections, every check, how to find violations, and the severity each carries. **Read it end-to-end** before Step 2; it is the audit's spine.
 2. [`references/report-template.md`](references/report-template.md) — the Round-1 and Round-N report skeletons. Read it before Step 3.
-3. The project's installed fe-react rule files, `.claude/rules/fe-react/`, when present (`/fe-react:rules` installs them). A rule the team edited or deleted there is the project's convention: a check that contradicts it is a noted deviation, not a finding.
+3. The fe-react rule files: the project's `.claude/rules/fe-react/` when present (`/fe-react:rules` installs them), else `frontend/react/skills/rules/`. A rule the team edited or deleted there is the project's convention: a check that contradicts it is a noted deviation, not a finding.
 
-Load the **owning skill's `SKILL.md`** (named per section in the checklist) whenever a check is ambiguous, version-keyed, or you are about to write a fix direction for it. The checklist carries the invariant; the skill carries the reasoning and the correct form. When the checklist and the owning skill disagree, **the skill wins** — and that disagreement is itself worth reporting.
+Load the **owning skill's `SKILL.md`** (named per section in the checklist) whenever a check is ambiguous, version-keyed, or you are about to write a fix direction for it. The checklist carries the invariant; the skill carries the reasoning and the correct form. **A rule file wins over a skill, and a skill over the checklist**; a disagreement between them is itself worth reporting.
 
 ## The fence — what this is not
 
@@ -73,9 +73,9 @@ ls .eslintrc* eslint.config.* .prettierrc* 2>/dev/null
 git log --oneline -5                               # recency, active lane
 ```
 
-Record: **React major** (18/19) · **Next major** (14/15/none) · **render target** (App Router / Pages Router / Vite SPA) · **React Compiler** on/off (`experimental.reactCompiler` or `babel-plugin-react-compiler`) · **component library** · **styling authority** · **TS strictness** · **package manager** · **repo size** (file counts).
+Record: **React major** (18/19) · **Next version** (16, older, none; A6 holds the security floor) · **render target** (App Router / Pages Router / Vite SPA) · **React Compiler** on/off (`reactCompiler` in `next.config`; `compiler: true` or `reactCompilerPreset` in `vite.config`) · **component library** · **styling authority** · **TS strictness** · **package manager** · **repo size** (file counts).
 
-**The version rule binds every finding.** `forwardRef` is a finding only on React 19. Hand-rolled `useMemo`/`useCallback` are a finding only where the Compiler is on. Missing `useActionState`/`useOptimistic`/`use()` is *never* a finding on React 18. Missing App-Router APIs is never a finding on a Vite SPA. Never flag a down-level project for lacking an up-level API — write the detected lane at the top of the report so every reader can check your work.
+**The version rule binds every finding.** `forwardRef` is a finding only on React 19. Memoization by hand is a finding only where the Compiler is on, an unmemoized Context value only where it is off. Missing `useActionState`/`useOptimistic`/`use()` is *never* a finding on React 18. Missing App-Router APIs is never a finding on a Vite SPA. Next.js below 16 is one finding (A6, handed to `migration`), not one per missing API. Never flag a down-level project for lacking an up-level API — write the detected lane at the top of the report so every reader can check your work.
 
 Then read **2–3 representative files** (a route/page, a shared component, a data hook or server util) to calibrate what "normal here" looks like. A deliberate project convention that differs from the plugin's default is a **noted deviation**, not automatically a finding — say which it is.
 
@@ -149,16 +149,16 @@ The library's standard table (`CLAUDE.md`), applied to conformance:
 
 | Severity | Means here | Examples |
 |---|---|---|
-| **blocker** | Ships a bug, breaks a hard rule, or leaks something | Server secret imported into a `'use client'` module · hook inside a conditional · `await` in a client component body · mutable module-level state holding user data |
-| **major** | Design/correctness issue that will hurt soon | Blanket `'use client'` on a route · `useEffect` deriving state · server data in a client store · no three-state data region · `<div onClick>` navigation · index keys on reorderable lists · two styling authorities |
-| **minor** | Style, naming, or small inconsistency | Missing `data-testid` on an interactive element · unmemoized non-hot context · missing page title |
+| **blocker** | Ships a bug, breaks a hard rule, or leaks something | Server secret imported into a `'use client'` module · hook inside a conditional · `await` in a client component body · mutable module-level state holding user data · a Server Action that writes before it authenticates |
+| **major** | Design/correctness issue that will hurt soon | Blanket `'use client'` on a route · `useEffect` deriving state · server data in a client store · no three-state data region · `<div onClick>` navigation · index keys on reorderable lists |
+| **minor** | Style, naming, or small inconsistency | Missing `data-testid` on an interactive element · two styling authorities · missing page title |
 | **nit** | Optional preference | kebab-case testid segments · import ordering |
 
 Impact qualifiers after the severity are welcome (`major (8 sites, all in the orders feature)`).
 
 ## Read-only contract
 
-`Write`/`Edit` exist **solely** for the report under `docs/audits/`. Never fix, refactor, reformat, add a missing `data-testid`, or "quickly correct" anything found, however trivial — even when the fix is one character. Note it as a finding like any other and hand it to the `fe-react` agent. An auditor that edits product code cannot be trusted about what it found.
+`Write` exists **solely** for the report under `docs/audits/`; `Edit` is not used, and `/fe-react:audit` denies it. Never fix, refactor, reformat, add a missing `data-testid`, or "quickly correct" anything found, however trivial — even when the fix is one character. Note it as a finding like any other and hand it to the `fe-react` agent.
 
 ## Output contract
 
@@ -166,7 +166,7 @@ Report back in chat (the file holds the detail):
 
 ```
 Mode A — BASELINE · fe-react conformance — <repo/path>
-Detected: React <18|19> · Next <14|15|n/a> · <App Router|Pages Router|Vite SPA> · Compiler <on|off> · <library> · <styling authority> · TS strict <on|off>
+Detected: React <18|19> · Next <version|n/a> · <App Router|Pages Router|Vite SPA> · Compiler <on|off> · <library> · <styling authority> · TS strict <on|off>
 Evidence mode: static | static + <opted-in commands>
 Applicability: <n> sections applicable · <n> N/A (<letters>) · <n> unknown
 Coverage: <n> files in scope · <n> read · excluded: <dirs>
@@ -191,4 +191,3 @@ Highest-leverage remaining: <one line>
 - The codebase consistently does something different on purpose → note it as a **deviation** with one question for the owner, not a finding. Consistency plus intent is a convention; inconsistency is a finding.
 - A verdict you can't settle statically → `Unverifiable` + what would settle it (a run, a screenshot, an owner's answer). Never guess to complete a row.
 - Scope ambiguity that changes what gets audited (monorepo with three apps, a legacy directory) → ask **one** question; smaller ambiguities become a stated assumption in the report.
-- Tempted to fix while auditing → don't. Read-only is the contract.

@@ -13,12 +13,12 @@ paths:
 
 Severity tags as in the core React rules.
 
-- Every Server Action and Route Handler, in this order: authenticate, parse the input with Zod, authorize this user for this record, write, invalidate, return a typed result. It is a public endpoint whoever renders the form. *blocker*
+- Every Server Action and Route Handler, in this order: authenticate, parse the input with Zod, authorize this user for this record, write, invalidate, return a typed result. It is a public endpoint whoever renders the form; only the client-report endpoint asks for no session. *blocker*
 - A validation error returns the submitted values with the errors; multi-value fields are read with `formData.getAll`. *major*
 - One `proxy.ts` with a scoped `matcher`: locale, then session, then redirect. It is never the only authorization: a path the matcher skips skips its actions too. A `middleware` file is renamed to it. *blocker; the name minor*
 - `/api` answers a missing session with a 401 in JSON, never a redirect. *major*
-- A return path is followed only when it is same-origin: it starts with one `/`, not `//` or `/\`. *blocker*
-- CSP: a nonce from `proxy.ts` where pages are dynamic, a `next.config` header where they are static, because a nonce makes every page dynamic. *major*
+- A return path is followed only when, parsed as a URL, it keeps this origin: `/<tab>/evil.example` passes a check of its first characters. *blocker*
+- One CSP for the app: a `next.config` header by default, or a nonce from `proxy.ts` everywhere, which makes every page dynamic. *major*
 - Also sent: `frame-ancestors`, `Referrer-Policy`, `Permissions-Policy`, HSTS. *major*
 - Behind a proxy that changes the host, list the public one in `experimental.serverActions.allowedOrigins`. *major*
 - Env is Zod-parsed once at startup; a missing variable stops the boot. *major*

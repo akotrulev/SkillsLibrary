@@ -56,7 +56,7 @@ Mount it once from `app/layout.tsx`, wrapping `{children}`. It is a client islan
 'use client';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { usePostHog } from 'posthog-js/react';
-import { useEffect } from 'react';
+import { Suspense, useEffect } from 'react';
 
 function PageView() {
   const pathname = usePathname();
@@ -176,7 +176,7 @@ await posthogServer.shutdown();         // serverless: flush before the function
 ```
 
 - **The `distinctId` must match the client's identify id**, or the user splits into two people and every funnel spanning the boundary breaks.
-- In serverless, `shutdown()` (or `flush()`) before the invocation ends — the node SDK batches, and an un-flushed batch is a silently dropped event. Next 15: `after()` is the right place for it.
+- In serverless, `shutdown()` (or `flush()`) before the invocation ends — the node SDK batches, and an un-flushed batch is a silently dropped event. On Next.js, `after()` is the right place for it.
 
 ## Feature flags
 
