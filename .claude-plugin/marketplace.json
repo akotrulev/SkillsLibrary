@@ -1120,6 +1120,7 @@
         "./backend/dotnet/skills/code-review",
         "./backend/dotnet/skills/database-code",
         "./backend/dotnet/skills/caching",
+        "./backend/dotnet/skills/performance",
         "./backend/dotnet/skills/unit-testing",
         "./backend/dotnet/skills/auth0",
         "./backend/dotnet/skills/cognito",

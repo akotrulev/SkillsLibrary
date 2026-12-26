@@ -6,6 +6,12 @@ indent_size = 4
 insert_final_newline = true
 
 dotnet_diagnostic.CA1031.severity = error
+dotnet_diagnostic.CA1827.severity = error
+dotnet_diagnostic.CA1828.severity = error
+dotnet_diagnostic.CA1849.severity = error
+dotnet_diagnostic.CA1851.severity = error
+dotnet_diagnostic.CA1852.severity = error
+dotnet_diagnostic.CA1869.severity = error
 dotnet_diagnostic.CA2016.severity = error
 dotnet_diagnostic.CA2200.severity = error
 dotnet_diagnostic.CA2254.severity = error

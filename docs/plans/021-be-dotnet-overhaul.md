@@ -9,9 +9,9 @@
 - **The agent decides on facts** (volume, read/write ratio, latency, staleness), can read official documentation, says
   what it assumed and what it did not verify, and has an eval suite that shows whether the plugin helps.
 
-**Status:** `S1`, `S2`, `S3`, `P1` and `P2` are built: the sample guard, every sample the plugin had, auth and telemetry
-included, from code that compiles, the index procedure with the missing query shapes, and the `caching` skill with its
-rule file. Next: `P3`. Built but unverified: the text's claims about .NET 8, 9 and 11, because the samples are compiled on .NET 10 only; and that signals and log lines arrive in Tempo, Prometheus and Loki,
+**Status:** `S1`, `S2`, `S3`, `P1`, `P2` and `P3` are built: the sample guard, every sample the plugin had, auth and
+telemetry included, from code that compiles, the index procedure with the missing query shapes, the `caching` skill with
+its rule file, and the `performance` skill with six analyzer rules. Next: `A1`. Built but unverified: the text's claims about .NET 8, 9 and 11, because the samples are compiled on .NET 10 only; and that signals and log lines arrive in Tempo, Prometheus and Loki,
 because no test runs a Collector. Every finding in §1 marked "run" was reproduced on 2026-12-26 with SDK
 10.0.405, EF Core 10.0.16, Npgsql EF 10.0.4 and PostgreSQL 18; the others are readings of the files.
 
@@ -531,6 +531,14 @@ servers is not affected. 11.1.0 has the same code there. Cost: a group of entrie
 commit can store the old value after the removal, and a removal can fail with Redis down. The skill therefore states
 two ages: the usual one and the bound. Cost: a stricter promise makes the Redis entry short-lived too.
 
+**D25 (2026-12-26, P3) — Pool size and database timeouts are shown as a connection string, not as code.** The share of
+one replica depends on how many replicas run, which the deployment knows and the code does not. Cost: no compiled sample
+and no test covers these settings; the text has the arithmetic.
+
+**D26 (2026-12-26, P3) — The benchmark project behind the figures is not committed.** §4.6 leaves benchmark projects to
+`qa-dotnet`. The sample it measures, the losing version, the command and the conditions are in the skill. Cost: a later
+SDK needs the project written again before the figures can be refreshed.
+
 ---
 
 ## Answered questions (2026-12-26)
@@ -683,6 +691,15 @@ Every task works in this repo, in `docs`, and runs alone: all of them add to the
 - Record one real measurement of a sample as the worked example: command, before, after.
 
 **Not in P3:** benchmark projects and load tests (`qa/dotnet/skills/benchmarks`); index advice (P1).
+
+**As built (2026-12-26):**
+- **The skill:** `backend/dotnet/skills/performance/SKILL.md`, about 15,100 of 16,000 characters, registered in `.claude-plugin/marketplace.json` with one line. CHECK prints `OK`, BUILD has 0 warnings, LINT is at its baseline.
+- **The samples:** `src/Samples/Performance/`: `PaymentFeed`, `FeedJson` (generated JSON), `FeedLog` (generated log method), `FeedRegistration`, `CurrencyDigits` (`FrozenDictionary`), `StatementLine` (`Span`). 15 unit tests pass in `tests/Samples.Tests/Performance/`. Broken on purpose in a scratch copy, five changes each made a test fail; the sixth, new JSON options for each payment, does not build: `error CA1869`.
+- **The worked example:** `PaymentFeed`, 1,000 payments, `dotnet run -c Release -- --filter '*FeedBenchmarks*'` with BenchmarkDotNet 0.15.8: 554 µs and 397 KB before, 135 µs and 55 KB after. The machine was running other builds, which the text says; allocated bytes do not depend on that.
+- **The analyzer rows:** `CA1827`, `CA1828`, `CA1849`, `CA1851`, `CA1852`, `CA1869`, as errors in `dotnet-lint.md` (now v2) and in the samples' `.editorconfig`. A probe file with one violation of each fails the build with all six ids. No sample of S1 to P2 broke one, so no text changed.
+- **Rejected, after a build with the whole Performance category on:** `CA1848` (8 hits: a generated method for every log line) and `CA1873` (4: calls it expensive to read a `Count`); `CA1861` (15, all constant arrays in tests); `CA1812` (5: classes that DI or JSON creates); `CA1819` (2: a bound options array and a `rowversion`). `CA1862` had no hit, but it fires inside EF queries, and its fix, `string.Equals` with a `StringComparison`, throws "could not be translated" (run). The others save nanoseconds.
+- **Also measured, with conditions in the text:** 500 blocked calls 5,488 ms against 108 ms awaited; `Command Timeout=2` with three EF retries fails after 12.4 s; PostgreSQL's 97 slots for an ordinary role; the collector, processors and heap limit of the ASP.NET Core image under nine sets of limits, among them `DOTNET_GCHeapHardLimitPercent=50`, which means 80%; compressed sizes of a page.
+- **Unverified:** the `Npgsql` counter names, `dotnet-trace collect-linux`, tools from a sidecar container, SqlClient's defaults, `EnableForHttps` and the JSON line for controllers were read in the documentation, not run. `CA1849` and `CA1851` were tried on SDK 10.0.405 only.
 
 ### A1 — The `api` skill: service skeleton, endpoints, limits, secure coding
 
@@ -842,48 +859,7 @@ start.
 | user, after E1 | — | the user | E1 | G1 | the metered eval run (D7): one case first, then all |
 | user, after G1 | — | the user | G1 | none | update the plugin, restart, rerun `/be-dotnet:rules` in each project |
 
-Landed: S1, S2, S3, P1, P2. Live below: P3, A1, A2, A3, R1, R2, E1, G1.
-
-### P3 — The `performance` skill, and the analyzer rules for it (general-purpose, docs)
-
-````
-Depends on: P2
-Agent: general-purpose · Stack: docs
-
-You are improving the be-dotnet plugin of this repo, from docs/plans/021-be-dotnet-overhaul.md ("this plan").
-
-Deliverable: `backend/dotnet/skills/performance/SKILL.md` is registered, its exit is a before and after number, and the CA18xx rows added to `dotnet-lint.md` are errors in the sample solution.
-
-Read, in this order:
-1. this plan's §4.6
-2. `backend/go/skills/performance/SKILL.md` and its module, for the shape
-3. `backend/dotnet/skills/rules/dotnet-lint.md`
-4. `qa/dotnet/skills/benchmarks/SKILL.md`, its description and scope only
-5. `data/_shared/slow-query-fixes/SKILL.md`, to point to
-
-Build:
-- Write the skill per §4.6 (gaps 23–26).
-- Choose the CA18xx rows by building the samples with them on; add them to `rules/dotnet-lint.md` and to the sample solution's `.editorconfig` (gap 27).
-- Record one real measurement of a sample as the worked example: command, before, after.
-
-Traps:
-- A number needs its conditions: hardware, row count, warm or cold. Without them leave it out.
-- A new analyzer row will fail samples of S1 to P2. Fix the sample and the text together.
-- Pool size advice is a sum over replicas, not a constant.
-- `caching/SKILL.md` has "Cache at all?" and the Redis timeouts with their measurement: point there for both. `Samples.Caching` came with P2, so the new analyzer rows hit it too.
-
-- `database-code/references/query-shapes.md` already has the plan figures, the `COPY` timing and why retries stop streaming: point there. The worked example here measures something else.
-
-Not in this task: benchmark projects and load tests (`qa/dotnet/skills/benchmarks`); index advice (P1).
-
-Gate (own tests only, never the unfiltered suite): CHECK on the skill; BUILD; UNIT for `Performance`; LINT.
-CHECK, BUILD, UNIT, DB and LINT are the commands defined in this plan's §3.
-Work that no check covers is reported as unverified. Look up any API, version or limit on its official page before you write it.
-
-Commit message: be-dotnet: performance skill with a measured procedure
-
-Close out per the plan's "Close-out — every task" before you stop.
-````
+Landed: S1, S2, S3, P1, P2, P3. Live below: A1, A2, A3, R1, R2, E1, G1.
 
 ### A1 — The `api` skill: service skeleton, endpoints, limits, secure coding (general-purpose, docs)
 
@@ -918,6 +894,8 @@ Traps:
 - `UseExceptionHandler` hides a handled exception from the tracing instrumentation, so the `IExceptionHandler` logs it.
 - The fallback policy covers OpenAPI documents and requests that match no endpoint: say which are public.
 - Built-in minimal API validation depends on the framework version: check it on the official page.
+- `performance/SKILL.md` has the table of timeouts from the pool to the request, compression with its HTTPS risk, and generated JSON for minimal APIs (`Samples.Performance.FeedJson`, `FeedRegistration`): point there. It says that a request has no limit until `AddRequestTimeouts` sets one; the sample of that is yours.
+- `CA1827`, `CA1828`, `CA1849`, `CA1851`, `CA1852` and `CA1869` are errors in the samples now. `CA1852` wants internal classes `sealed`.
 
 Not in this task: HTTP-level tests; idempotency storage (A2); gRPC and SignalR (D10).
 
@@ -954,6 +932,9 @@ Build:
 
 Traps:
 - The decorator section of `pattern-writer` already says why a write is not retried without an idempotency key; it lacks only the pointer. `Polly.Extensions` 8.9.1 is referenced in the samples, `Microsoft.Extensions.Http.Resilience` is not.
+- `AddInventory` in the `auth0` and `cognito` skills registers a typed client with no `Timeout` and no resilience handler, against `rules/dotnet.md`: add both there, or say in those skills where they are shown.
+- `performance/SKILL.md` shows why a blocked thread is expensive, with figures, and that retries multiply a timeout ((retries + 1) × timeout): point there from the resilience part. Its row "Calls that wait for each other" sends the reader to `query-shapes.md`: add your skill to it.
+- `CA1849` and `CA1851` are errors in the samples now.
 - `rules/dotnet.md` forbids save-then-publish, and `pattern-guide`'s table sends Observer to `pattern-writer`, Module boundaries: add the outbox there as the durable case.
 - `Samples.Telemetry.TraceHeaders` already writes and reads trace context as string headers, and `opentelemetry-dotnet` explains it: use it in the outbox and point there.
 - One `DbContext` is not thread-safe: `Task.WhenAll` over it is the classic defect. `query-shapes.md` shows `IDbContextFactory` and `Samples.Queries.PaymentDashboard` with two parallel queries: point there.
@@ -1042,6 +1023,7 @@ Traps:
 - A plugin subagent can start another only when `Agent` is in its tools and the depth allows it. Read the page before you write the step, and keep the fallback in §4.10.
 - An agent restates no rule file and no plan protocol (house rule R17).
 - Six guides of one table each. A long guide is not read. For "cache or index", `caching/SKILL.md` has the three conditions and the table of layers: the guide decides and points there.
+- `performance/SKILL.md` has the order in which to look for a cost and the form of the report line (before → after, or "not measured"): the agent's report uses that form, and does not repeat the procedure.
 - Rule files have hard character limits; `dotnet.md` has 161 left after S2. A reason replaces words, it does not only add.
 
 Not in this task: other agents and the template (§6); the audit checklist (R2).
@@ -1082,6 +1064,7 @@ Traps:
 - `pattern-guide` has worked cards for Strategy, Repository and Handler and one line for ten others; Saga and Outbox are not in it.
 - The rules of `dotnet-caching.md` are a new file since S1, so its rules need rows; "invalidate by key where several replicas run" and "the service answers with Redis down" are not in §4.11's list.
 - Section I and L rows that S3 overtook: I2 does not say that an empty client list must stop the service; L7 asks for a `static readonly` `Meter` while L17 asks for `IMeterFactory`; L9 names the obsolete `RecordException`; L10's evidence searches for `WithSpan`, of a deprecated package.
+- `dotnet-lint.md` is v2 with six CA18xx ids, one of them (`CA1849`) for a rule section D may already have. `performance` adds what no analyzer sees: `ToList()` or `First()` on an EF query in an async method, a pool size that ignores the number of replicas, a command timeout longer than the request's.
 - Checklist ids are permanent: append, never renumber or reuse.
 - The section index at the end of the checklist states row counts.
 - Hidden skills are not commands: the slash-command count in `CLAUDE.md` changes only if a command was added.
