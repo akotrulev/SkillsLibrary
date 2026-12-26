@@ -256,7 +256,7 @@ public async Task<bool> ReplaceAsync(Guid id, uint version, Order replacement, C
 }
 ```
 
-- **The block may run twice.** It holds no email, HTTP call or publish; those go through an outbox
+- **The block may run twice.** It holds no email, HTTP call or publish; those go through an outbox (`../concurrency/SKILL.md`)
 - Clear the tracker, or create a context, at the start of each attempt: a change the failed attempt saved is marked unchanged and is not written again
 - A commit can succeed while its answer is lost. The version check then makes the second run return `false`, a conflict to re-read, instead of writing twice. Without such a check use `ExecuteInTransactionAsync` with `verifySucceeded`
 

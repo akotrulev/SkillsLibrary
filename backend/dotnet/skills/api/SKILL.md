@@ -15,6 +15,7 @@ An endpoint reads the request, calls one handler and turns the outcome into a st
 | JWT, policies, tokens for other APIs | `../auth0/SKILL.md` or `../cognito/SKILL.md` |
 | `ETag` and `304`, output caching | `../caching/SKILL.md` |
 | Timeouts below the request, compression, generated JSON | `../performance/SKILL.md` |
+| Work after the response, a call to another service | `../concurrency/SKILL.md` |
 
 ## Version policy
 
@@ -69,7 +70,7 @@ private static async Task<Results<CreatedAtRoute<PlacedOrder>, ValidationProblem
 ```
 
 - **The request holds only what the caller decides.** Price, exchange rate, customer and status are not in it: the server looks them up. A request type of its own, never the entity, keeps it that way
-- **A create that must not happen twice takes an `Idempotency-Key` header.** A client that got no answer sends again. Store the key with the result, in the transaction of the order, and answer a repeat with that result. Without a key, do not tell clients that they may retry
+- **A create that must not happen twice takes an `Idempotency-Key` header.** A client that got no answer sends again. Store the key with the result, in the transaction of the order, and answer a repeat with that result: the handler, its table and the statuses are in `../concurrency/references/outbox-and-messaging.md`. Without a key, do not tell clients that they may retry
 
 ## Input
 

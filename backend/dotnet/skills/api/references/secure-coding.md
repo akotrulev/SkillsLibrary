@@ -194,7 +194,7 @@ public sealed class WebhookSignature(IOptions<WebhookOptions> options, TimeProvi
 - **Read the body as bytes, check, then deserialize.** Take a `Stream` in the endpoint and copy it; the server's body limit applies. A body that was parsed and written again has other bytes, and the signature no longer fits
 - **Compare with `FixedTimeEquals`.** `==` stops at the first different character, and the time it takes tells how many were right
 - **The timestamp is inside the signature and at most 5 minutes old**, in either direction. Without it, a recorded message works for ever
-- **Within the 5 minutes it can still come twice**, and senders repeat on purpose. Store the message id under a unique constraint, together with the change it causes
+- **Within the 5 minutes it can still come twice**, and senders repeat on purpose. Store the message id under a unique constraint, together with the change it causes: `../../concurrency/references/outbox-and-messaging.md`, "The consumer"
 - Each sender has its own format: other headers, `id.timestamp.body`, Base64. Follow the sender's page and keep the four rules. If the sender has a maintained library, use that
 - The secret comes from the secret store, one for each sender. While it is being changed, accept the old and the new one
 - The endpoint is `AllowAnonymous()`, and answers `401` to a bad signature. Answer `2xx` once the message is stored and work on it afterwards, or the sender gives up and repeats

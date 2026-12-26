@@ -151,3 +151,4 @@ public sealed class GetOrderHandler(OrdersDbContext db)
 | Builder | Test data with four or more fields. Production code uses `required` members | `unit-testing`, Test data |
 | Adapter | A vendor's types would otherwise spread through your code | `unit-testing`, "never substitute a type you don't own" |
 | Observer | A second consumer must react without the publisher knowing it | `pattern-writer`, Module boundaries |
+| Outbox | The same, and the event may not be lost in a crash | `concurrency`, `references/outbox-and-messaging.md` |

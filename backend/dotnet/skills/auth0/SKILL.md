@@ -211,10 +211,12 @@ services.AddSingleton<InventoryTokenProvider>();
 services.AddTransient<InventoryTokenHandler>();
 services.AddHttpClient<IInventoryClient, InventoryClient>((provider, client) =>
         client.BaseAddress = provider.GetRequiredService<IOptions<InventoryOptions>>().Value.BaseUrl)
-    .AddHttpMessageHandler<InventoryTokenHandler>();
+    .AddHttpMessageHandler<InventoryTokenHandler>()
+    .AddOutboundResilience();
 ```
 
 - **The handler is registered itself, as transient.** `AddHttpMessageHandler<T>` only resolves it; without the registration the first call throws.
+- **`AddOutboundResilience` sets the timeouts and the retries**, 5 seconds in all: `../concurrency/SKILL.md`, "Outbound calls". It comes after the token handler, so that one token serves every attempt.
 - **The provider is a singleton**, or each scope would hold a token of its own. It takes `IHttpClientFactory` and not a typed client, which a singleton would keep past its handler's lifetime.
 - Business code calls `IInventoryClient` and never sees a token.
 - This flow is a service's own identity. A call made on behalf of a user is a different grant, decided with the user.

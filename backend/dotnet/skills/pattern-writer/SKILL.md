@@ -88,9 +88,9 @@ public static IServiceCollection AddPriceCatalog<TCatalog>(this IServiceCollecti
 }
 ```
 
-**Only the read is retried.** A timeout does not say whether the work was done: a write that committed just before it would run twice, and an order would be placed twice. A write is retried only when the receiver recognises the repeat, through an idempotency key it stores with the result.
+**Only the read is retried.** A timeout does not say whether the work was done: a write that committed just before it would run twice, and an order would be placed twice. A write is retried only when the receiver recognises the repeat, through an idempotency key it stores with the result: `../concurrency/references/outbox-and-messaging.md`, "A create that clients repeat".
 
-The pipeline comes from `Polly.Extensions`. A typed `HttpClient` needs no such decorator: its retries belong to the resilience handler on the client. EF Core has its own retry policy (`database-code`).
+The pipeline comes from `Polly.Extensions`. A typed `HttpClient` needs no such decorator: its retries belong to the resilience handler on the client (`../concurrency/SKILL.md`, "Outbound calls"). EF Core has its own retry policy (`database-code`).
 
 ### Repository (only when there is a real abstraction need)
 
@@ -197,7 +197,7 @@ For a modular monolith built to be split later (the system plan skeleton's `Modu
 
 - **One public API per module.** `I<Module>Api` and its DTO records live in the module's root namespace (`Shop.Modules.Orders`); an entity never crosses it. Every other type is `internal` and sits in `Shop.Modules.Orders.Internal`. `internal` only stops a reach-in across assemblies, so a single-assembly monolith leans on the architecture test below; split a module into its own project when the compiler should enforce it.
 - **One schema and one `DbContext` per module.** `modelBuilder.HasDefaultSchema("orders")` and `o.MigrationsHistoryTable("__EFMigrationsHistory", "orders")`. A module holds another module's id as a plain column — no navigation property to a foreign entity, no foreign key into its schema, no `Include` across modules.
-- **A call between modules** is a constructor-injected `I<Other>Api`. **An event** is a record in the publisher's root namespace, raised through a plain in-process dispatcher, and only when a second consumer or "must not fail the publisher" earns it; no message bus.
+- **A call between modules** is a constructor-injected `I<Other>Api`. **An event** is a record in the publisher's root namespace, raised through a plain in-process dispatcher, and only when a second consumer or "must not fail the publisher" earns it; no message bus. It lives in memory: a crash after the commit loses it. **An event that may not be lost is a row saved with the change**, the outbox: `../concurrency/references/outbox-and-messaging.md`, which also works inside one process.
 - **One DI extension per module** (`AddOrdersModule`) and one test folder per module.
 - **The architecture test** fails the build on a reach-in. It uses `TngTech.ArchUnitNET` with `TngTech.ArchUnitNET.NUnit`, loads the architecture once, and runs with the unit tests. (NetArchTest.Rules has had no release since 2021 — do not use it.) Match namespaces by pattern: `ResideInNamespace` compares the whole name, so a type in `Shop.Modules.Orders.Internal.Pricing` would pass unseen.
 

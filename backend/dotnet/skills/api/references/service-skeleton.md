@@ -21,6 +21,7 @@ dotnet new web -n Orders.Api
 dotnet new nunit -n Orders.Api.Tests
 dotnet add Orders.Api package Microsoft.AspNetCore.OpenApi
 dotnet add Orders.Api package Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore
+dotnet add Orders.Api package Microsoft.Extensions.Http.Resilience
 ```
 
 `Directory.Build.props`, above both:
@@ -137,10 +138,8 @@ public static class OrdersModule
             .Validate(quotes => quotes.BaseUrl is { IsAbsoluteUri: true, Scheme: "https" }, "Quotes:BaseUrl is not an https address.")
             .ValidateOnStart();
         services.AddHttpClient<QuotesClient>((provider, client) =>
-        {
-            client.BaseAddress = provider.GetRequiredService<IOptions<QuotesOptions>>().Value.BaseUrl;
-            client.Timeout = TimeSpan.FromSeconds(3);
-        });
+                client.BaseAddress = provider.GetRequiredService<IOptions<QuotesOptions>>().Value.BaseUrl)
+            .AddOutboundResilience();
 
         services.AddScoped<OrderQueries>();
         services.AddScoped<GetOrderHandler>();
@@ -169,7 +168,7 @@ public static class OrdersPermissions
 - **The module registers its own policies and its own readiness check.** The host does not know what orders need
 - The connection string is asked for once, by name, in the host. Its pool size and timeouts are in `../../performance/SKILL.md`, "Connections and timeouts"
 - The options of a feature are validated at start (`../../pattern-writer/SKILL.md`, "Options pattern")
-- `QuotesClient` has a timeout of its own, below the one of the request. If the other service wants a token, it gets a token handler for its audience (`../../auth0/SKILL.md`, "Outbound")
+- `AddOutboundResilience` gives `QuotesClient` one budget of 5 seconds, retries included, below the 10 of the request: `../../concurrency/SKILL.md`, "Outbound calls". If the other service wants a token, it gets a token handler for its audience (`../../auth0/SKILL.md`, "Outbound")
 
 The handler takes the values the caller must not choose from the server:
 
@@ -328,7 +327,7 @@ request timeout  10 s  <  ShutdownTimeout  20 s  <  terminationGracePeriodSecond
 
 - The defaults are 30 s for the host and 30 s for a pod: the pod is killed at the moment the host would give up, and the last log lines are lost
 - A `preStop` pause of 5 s lets the load balancer forget the replica first. It counts against the 30
-- Background work gets the same token and the same 20 seconds
+- Background work shares the same 20 seconds: `../../concurrency/SKILL.md`, "A worker"
 
 ## Settings
 

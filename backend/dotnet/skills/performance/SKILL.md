@@ -31,7 +31,7 @@ The first rows cost milliseconds each, the last ones nanoseconds.
 | Look at | You see it in | Then |
 |---|---|---|
 | 1. Queries per request, and their plans | The database spans of one trace; the SQL log | `../database-code/references/query-shapes.md`, `data/_shared/slow-query-fixes`. An answer that repeats: `../caching/SKILL.md`, "Cache at all?" |
-| 2. Calls that wait for each other without need | Spans one after another where neither uses the other's result | `Task.WhenAll`, each query on its own context: `query-shapes.md`, "Parallel and background work" |
+| 2. Calls that wait for each other without need | Spans one after another where neither uses the other's result | `Task.WhenAll`, each query on its own context: `query-shapes.md`, "Parallel and background work". Many calls, with a limit: `../concurrency/SKILL.md` |
 | 3. Waiting for a connection or a thread | Low CPU while requests are slow | "Threads" and "Connections and timeouts" below |
 | 4. Payload | Response size, time in serialization | Fewer columns and a page limit first, then compression |
 | 5. Allocation | Rate of `dotnet.gc.heap.total_allocated`, `dotnet.gc.pause.time` | "Code" below |
@@ -146,7 +146,7 @@ Host=db;Database=orders;Username=orders_app;Maximum Pool Size=16;Timeout=3;Comma
 | One outgoing HTTP call (`HttpClient.Timeout`) | 100 s | Set for each client, from that service's own promise |
 | The whole request | none | ASP.NET Core has no limit until `AddRequestTimeouts` sets one, and it only cancels `RequestAborted`: code that ignores the token runs on |
 
-**Retries multiply.** EF's `EnableRetryOnFailure` repeats a command that timed out: with `Command Timeout=2` a slow query failed after 2.4 s, and with 3 retries after 12.4 s. Count (retries + 1) × timeout plus the pauses, and keep that below the request's limit.
+**Retries multiply.** EF's `EnableRetryOnFailure` repeats a command that timed out: with `Command Timeout=2` a slow query failed after 2.4 s, and with 3 retries after 12.4 s. Count (retries + 1) × timeout plus the pauses, and keep that below the request's limit. For HTTP calls: `../concurrency/SKILL.md`, "Outbound calls".
 
 Redis has its own timeouts, with a measurement: `../caching/SKILL.md`, "Registration".
 

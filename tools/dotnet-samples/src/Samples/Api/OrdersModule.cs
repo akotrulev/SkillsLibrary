@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Samples.Concurrency;
 using Samples.Patterns;
 using Samples.Persistence;
 
@@ -18,10 +19,8 @@ public static class OrdersModule
             .Validate(quotes => quotes.BaseUrl is { IsAbsoluteUri: true, Scheme: "https" }, "Quotes:BaseUrl is not an https address.")
             .ValidateOnStart();
         services.AddHttpClient<QuotesClient>((provider, client) =>
-        {
-            client.BaseAddress = provider.GetRequiredService<IOptions<QuotesOptions>>().Value.BaseUrl;
-            client.Timeout = TimeSpan.FromSeconds(3);
-        });
+                client.BaseAddress = provider.GetRequiredService<IOptions<QuotesOptions>>().Value.BaseUrl)
+            .AddOutboundResilience();
 
         services.AddScoped<OrderQueries>();
         services.AddScoped<GetOrderHandler>();
