@@ -10,7 +10,7 @@ the decision in SKILL.md, not in addition to promptfoo by default.
 research-backed metrics, an `LLMTestCase`/`EvaluationDataset` model, `assert_test` (pytest assertion) and
 `deepeval test run` (CI gate). It is **Python** — there is **no JVM library** — so from this Java suite you drive
 it the same honest way the stack drives any off-JVM tool: **as a subprocess** (`ProcessBuilder` →
-`deepeval test run`) whose JSON snapshot you parse with Jackson and gate, exactly the CLI-port shape of
+`deepeval test run`) whose exit code is the gate, exactly the CLI-port shape of
 `qa-java:passive-scan` and `qa-java:accessibility-testing`. Say so plainly to anyone reaching for
 a Maven/Gradle artifact — there isn't one.
 
@@ -40,7 +40,7 @@ python -m venv evals/.venv && source evals/.venv/bin/activate
 pip install -U deepeval                      # the eval framework; `deepeval --help` for the CLI
 # keys via env, never hardcoded:
 export ANTHROPIC_API_KEY=...                 # the judge provider (this library's house default)
-export DEEPEVAL_RESULTS_FOLDER=./evals/.results   # JSON snapshots the Java gate parses
+export DEEPEVAL_RESULTS_FOLDER=./evals/.results   # JSON results, for the report
 ```
 
 ```
@@ -51,7 +51,7 @@ evals/
 │   ├── cases/support-cases.json   ← the dataset (Goldens) — data-driven, `data-driven-testing`
 │   └── graders/correctness.txt    ← a G-Eval criteria string (a versioned test artifact)
 src/test/java/llm/
-└── support/DeepEval.java          ← ProcessBuilder → `deepeval test run` → Jackson → fail the TestNG gate
+└── support/DeepEval.java          ← ProcessBuilder → `deepeval test run` → its exit code is the gate
 ```
 
 ## Idea #2 in DeepEval — pin the judge as a metric `model`, calibrate it
@@ -60,10 +60,10 @@ Every LLM-judged metric takes a `model=` — **pin it to an explicit id+version*
 OpenAI default. Make one fixture and reuse it.
 
 ```python
-# evals/deepeval/conftest.py — the judge is a test artifact: pinned, low-temp, one source of truth
+# evals/deepeval/conftest.py — the judge is a test artifact: pinned, one source of truth
 from deepeval.models import AnthropicModel   # house default per CLAUDE.md (build AI on the latest Claude)
 
-JUDGE = AnthropicModel(model="claude-opus-4-8", temperature=0)   # pin id+version, separate from the SUT
+JUDGE = AnthropicModel(model="claude-opus-4-8")   # pin id+version, separate from the SUT
 ```
 
 > Still calibrate it against a **human-labelled gold set (30–200)** before trusting verdicts — DeepEval gives you
@@ -187,46 +187,38 @@ promptfoo `redteam` default, the OWASP LLM Top 10 map, the attack-success-rate g
 with the `qa-security` scanners. Read that file when the task turns adversarial; this spine file stays focused on
 the benign-input metric suite.
 
-## Running the spine from Java — `ProcessBuilder` → `deepeval test run` → Jackson → gate
+## Running the spine from Java — `ProcessBuilder` → `deepeval test run` → gate
 
-No JVM library embeds DeepEval, so the TestNG gate shells out and parses the JSON snapshot, exactly as the
-`passive-scan` / `lighthouse-ci` ports do.
+No JVM library embeds DeepEval, so the TestNG gate shells out, exactly as the `passive-scan` / `lighthouse-ci` ports do.
+`EvalCommand` is in `references/details.md`:
 
 ```java
-// src/test/java/llm/support/DeepEval.java — invoke DeepEval as a subprocess, gate TestNG on its exit code
 package llm.support;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import java.nio.file.*;
-import java.util.Comparator;
-import static org.assertj.core.api.Assertions.assertThat;
+import java.io.IOException;
 
 public final class DeepEval {
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private DeepEval() {
+    }
 
-    public static void runGate(String suiteDir, String resultsDir) throws Exception {
-        ProcessBuilder pb = new ProcessBuilder("evals/.venv/bin/deepeval", "test", "run", suiteDir, "--quiet")
-                .inheritIO();
-        pb.environment().put("DEEPEVAL_RESULTS_FOLDER", resultsDir);
-        Process proc = pb.start();
-        int exit = proc.waitFor();
-
-        // deepeval exits non-zero when any assert_test fails — that alone is the gate.
-        try (var files = Files.list(Path.of(resultsDir))) {
-            files.max(Comparator.comparing(Path::toString)).ifPresent(latest -> {
-                try {
-                    JsonNode report = MAPPER.readTree(latest.toFile());
-                    // map each failing test case -> Allure named result (qa-java:test-reports)
-                } catch (IOException e) {
-                    Allure.attachment("deepeval-report-unreadable", latest + " -> " + e);
-                }
-            });
-        }
-        assertThat(exit).as("DeepEval gate — a metric scored below threshold").isZero();
+    public static int run(String suitePath) throws IOException, InterruptedException {
+        return EvalCommand.run("evals/.venv/bin/deepeval", "test", "run", suitePath);
     }
 }
 ```
+
+```java
+@Test(groups = {"llm", "regression"})
+public void Should_ScoreAboveEveryThreshold_When_TheDeepEvalSuiteRuns() throws IOException, InterruptedException {
+    int exitCode = DeepEval.run("evals/deepeval");
+
+    Assert.assertEquals(exitCode, 0, "exit code of the DeepEval gate");
+}
+```
+
+`deepeval test run` exits non-zero when any `assert_test` fails, and that is the whole gate. Set
+`DEEPEVAL_RESULTS_FOLDER=evals/.results` in the job to keep the JSON results; map its failing cases to named Allure
+results (`qa-java:test-reports`) when the report has to name them.
 
 ## Anti-patterns (DeepEval-specific — the four-ideas anti-patterns from SKILL.md still apply)
 

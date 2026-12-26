@@ -7,10 +7,10 @@
 - **Rules are short, said once, and shown** with a good and a bad example where they are misread.
 - **Every sample obeys the rules**, and a script fails when one does not.
 
-**Status:** every `L`, `R`, `W`, `S`, `T` and `N` task and `J1` to `J4` are built: the sample checker, the rule files, the shared text on what is automated, the `test-shapes`, the writers,
-reviewers and agents, the scaffolds of both stacks, every .NET sample (its baseline is empty), and the Java samples up to analytics (133 findings left in the Java baseline, from 266).
-Next: `J5`, then `J6`, `E1`, `G1`. Unverified: whether agents follow the new text (`E1`); the CI recipes on a real GitHub or Azure run; the samples against real Stripe, Auth0, LaunchDarkly, SQS or a
-cluster; each task's `As built` lists the rest.
+**Status:** every `L`, `R`, `W`, `S`, `T` and `N` task and `J1` to `J5` are built: the sample checker, the rule files, the shared text on what is automated, the `test-shapes`, the writers,
+reviewers and agents, the scaffolds of both stacks, every .NET sample (its baseline is empty), and every Java sample but the web UI ones (17 findings left in the Java baseline, from 266).
+Next: `J6`, then `E1`, `G1`. Unverified: whether agents follow the new text (`E1`); the CI recipes on a real GitHub, GitLab or Azure run; the samples against real Stripe, Auth0, LaunchDarkly, SQS or a
+cluster, a real model, a phone, a desktop app or a device cloud; each task's `As built` lists the rest.
 
 **Test design:** none. The plan serves no stories: it changes skill text, agents, manifest entries and repo tools. The
 checks are the sample checker (§6), the shape projects that run against a sample API (§4), and the sweep in `G1`.
@@ -557,6 +557,16 @@ suite projects, so the `var` ban does not reach the application's code.
 - *The page signs out and waits for the socket to close in one page method*, over `page.waitForCondition(prices::isClosed)`: Playwright for Java has no `waitForClose` on a WebSocket.
 - *Two sections moved to references*, to keep each `SKILL.md` under 16,000 characters: the in-process Spring mode, to `distributed-app-testing/references/in-process-spring.md`, and the retry count and flappy
   dependency of `failure-injection-testing`, to its `details.md`. Cost: one more read for either subject.
+
+**D30 — How the Java security, AI, mobile, desktop, load and CI samples differ from the .NET ones (2026-12-26, J5).** They follow D26 and D27 in what each test proves.
+- *`permission-testing` has no policy-matrix page.* The route walk's `route-access.json` is the matrix, so a second table would be a second truth. `references/object-property.md` is new. Cost: a team that kept a role-by-route sheet moves it.
+- *The model client and the judge are LangChain4j 1.25.0*, the judge an `AiServices` interface that returns a record. Neither sets `temperature`.
+- *The Dependency-Check gate reads the highest of the CVSS v4, v3 and v2 scores.* A CVE scored only in v4 passed the old probe.
+- *Gatling moves from 3.11.5 to 3.16.1.* 3.11.5 does not run on Gradle 9, which the scaffolds pin. 3.17.0 runs too, but deprecates `assertions(...)`, the form `qa-java-perf.md` asks for. Cost: one more migration, to `slos(...)`.
+- *A simulation is named with `gatlingRun --simulation <class>`.* The task `gatlingRun-<class>` is gone, and in CI a plain `gatlingRun` fails when the module holds several. The three CI recipes name one, and pass `BASE_URL`, the name the build reads.
+- *`mobile-project-setup` and `desktop-project-setup` have a README of their own* instead of the API one as it is: their settings come from the environment only, there is no fat jar, and a run needs Appium.
+- *The `@Description` on the `RetryOnce` sample stays.* The prompt said it hides the test's name. A run with Allure 3.0.0 showed that only `@Test(description = …)` does; `@Description` fills the description.
+- *The blind test in `test-quality-check` is a JUnit 5 one*, because PIT runs a service's own unit tests.
 
 ## Answered questions (2026-12-26)
 
@@ -1324,6 +1334,26 @@ report what §2 excludes; D19.
 
 **Not in J5:** web UI skills (J6).
 
+**As built (2026-12-26):**
+- **Built:** the scope has 0 findings, from 114. New: `permission-testing/references/object-property.md`, `passive-scan/references/programmatic-path.md` and a `README.md` asset in both `*-project-setup` skills.
+  Gone: `permission-testing/references/policy-matrix.md`. `agents/qa-llm-java.md` is outside the scope and changed too: the prompt named its `temperature`. D30 says what is Java's own. No exemption, no `bad` marker.
+- **Proof:** SAMPLES `0 findings`; PARSE `92 samples, 0 new, 0 known`; BASE java from 133 to 17, all of them `J6`'s; LINT clean, `token-audit.py` with its three known violations.
+- **Proof by a run,** each broken once per rule and red as it should be:
+  - *permission:* 8 tests against a stub, eight faults. *ZAP:* the real image, with and without a CSP header. *Dependency-Check:* a hand-made report with a CVE scored only in v4.
+  - *AI:* 7 tests against a stub of the Messages API, four faults; promptfoo 0.128.0 with its `echo` provider.
+  - *load:* every simulation on the page with Gatling 3.16.1 on Gradle 9.4.1; a slow service and a failing one each end the build with an error, and the cleanup still runs.
+  - *mobile:* the Appium project compiles, Checkstyle reports nothing, and `OrdersTest` ran against a fake Appium server, with three faults. `-Ptier` accepts the three names and refuses another.
+  - *flaky, fat jar:* the quarantine task reports a rejected settlement by its state and does not fail the build; the classpath reader returns its rows (not broken on purpose).
+- **Compiled only:** the desktop, native-feature and device-cloud classes (java-client 11.0.0), and the DeepEval, Ragas and red-team gates. The desktop factory's two sessions were requested from the fake server.
+- **Faults a build or a run found, fixed here:**
+  - *Gatling:* the plugin refuses to apply without `java`; `group(name, () -> …)` does not exist, it is `group(name).on(…)`; there is no `io.gatling.enterprise` plugin; the seed task read the production source set and
+    named a cleanup task that was never registered; the spike simulation had no `assertions`, so it could not fail.
+  - *CI:* the perf jobs exported `GATLING_BASE_URL`, which no build read.
+  - *mobile:* the settings table listed two variables no class reads, and left out the two the seeder needs.
+- **Found, not fixed:** when the order cannot be created, the teardown of the mobile `OrdersTest` fails as well, on a null order (`appium/assets/OrdersTest.java:46`; the .NET twin has the same shape). Given to `G1`.
+- **Unverified:** a real model, a phone, a simulator, a desktop app or a device cloud; the pipelines on GitHub, GitLab and Azure; Gatling Enterprise; the ZAP path that throws when no report was written; the Gradle version was
+  9.4.1, not the 9.6 the scaffolds pin.
+
 ### J6 — Java samples: web UI, visual, accessibility and evidence
 
 **Stack:** `docs` · **Agent:** `general-purpose`
@@ -1440,64 +1470,9 @@ Run them in dependency order, one session each. No prompt pushes, starts the met
 | user, after E1 | — | the user | E1 | G1 | the metered eval run (D9): one case first, then all |
 | user, after G1 | — | the user | G1 | none | update both plugins, restart, rerun `/qa-dotnet:rules` and `/qa-java:rules` in each project |
 
-Landed: L1, R2, R1, W1, S1, W2, S2, T1, N1, W3, N2, T2, N3, J1, N4, J2, J3, N5, N6, N7, J4. Live below: J5, J6, E1, G1.
+Landed: L1, R2, R1, W1, S1, W2, S2, T1, N1, W3, N2, T2, N3, J1, N4, J2, J3, N5, N6, N7, J4, J5. Live below: J6, E1, G1.
 
 ---
-
-### J5 — Java samples: security, AI, mobile, desktop, performance, reports and CI (general-purpose, docs)
-
-````
-Depends on: J4
-Agent: general-purpose · Stack: docs
-
-You are improving the qa-java plugin of this repo, from docs/plans/022-how-tests-are-written.md ("this plan").
-
-Deliverable: `python3 tools/qa-sample-lint.py` reports nothing for `qa/java/skills/{security-testing,ai-feature-testing,ai-answer-quality-testing,test-quality-check,mobile-*,desktop-*,device-cloud,load-testing,benchmarks,production-uptime-checks}/`, `ui-test-author/appium/`, `qa/reporting/java/` and `qa/cicd/java/`, every sample there parses, and each still teaches what it taught.
-
-Read, in this order:
-1. this plan's §2, §3, §6
-2. `qa/java/skills/rules/qa-java.md` and `qa/java/skills/test-shapes/SKILL.md`
-3. the checker's output for the scope, then only the files it names, among: those folders
-4. this plan's "Close-out — every task"
-
-Build:
-- Replace AssertJ with TestNG `Assert` or `SoftAssert` and a message. A collection check compares what a client or probe method returns.
-- Mobile and desktop screens, flows and drivers move to `src/test/java` (row 7), Gradle configurations with them.
-- `permission-testing` reads DTOs, not `jsonPath().get`, and teaches the route walk first.
-- A comment that taught something moves to the prose above or below the fence; one that repeated the code goes.
-- A sample test that §2 excludes is replaced by one that proves a rule of that domain, or deleted when a neighbour already shows the technique.
-
-Traps:
-- TestNG stays at 7.12.0, the version the scaffolds pin: 7.13.0 deprecates `org.testng.Assert` (the open question O-J2). Do not raise it, and do not change assertion library.
-- `T2` edited `qa/cicd/java/`: the tier is `-Ptier`, the jobs read `API_URL`, and the vault is `kv-qa-$TEST_ENVIRONMENT`. On Azure the Gatling job still maps `$(API_BASE_URL)`, which no step of it sets: fetch it from `kv-qa-staging` as the GitHub job does.
-- D27 and `N6`'s `As built` list the faults of the .NET twins. The Java pages have these too: `redteam run -o` is the file of attacks, not of results (`red-teaming.md:119,129`); `temperature` on a Claude call
-  (`ai-feature-testing/references/{details.md:113,deepeval.md:66}`, `ragas.md:49`, `agents/qa-llm-java.md:21`); the Ragas script raises on success (`ragas.md:134`); `promptfoo@latest` is unpinned.
-- `mobile-project-setup` and `desktop-project-setup` still pin AssertJ. Take the README, the tier block and the Checkstyle step from `api-project-setup` as they are.
-- Two fences do not parse (P01): `desktop-window-objects/SKILL.md:170` mixes a field and a statement, and `ci-pipelines/references/fat-jar-and-container.md:65` opens a block and stops.
-- `qa/reporting/java/skills/test-reports/SKILL.md` and `ui-test-author/appium/SKILL.md` are clean since `W3`; the Appium assets still use AssertJ, in four files and the build.
-- `permission-testing/SKILL.md:96,111,113,158,195` uses `InvoiceInDto`: the body that creates one is `NewInvoiceDto` (`api-models`, since `J3`).
-- The case id is `@TmsLink` (D19). `permission-testing/SKILL.md:184,243` puts a WSTG id in `description`, which hides the test's name in the report. In `flaky-test-quarantine` the
-  `@Description` on the `RetryOnce` sample does the same.
-- `passive-scan.py` in `security-testing/passive-scan/` is ZAP's `zap-baseline.py`: our rename of the skill renamed the script too. `isNotEqualTo(1)` (`SKILL.md:241`, `references/details.md:27`) also passes when
-  the scan never ran (exit `3`): run with `-I` and expect `0` (D26). A scan that wrote no report throws. The .NET page `references/programmatic-path.md` ran against the real image; follow it.
-- TestNG 7.12.0 prints only the two sizes when two lists differ in length: a check against `List.of()` carries the list in its message. It has no `assertEquals(Long, long)`: put the boxed value into a `long` first (D29).
-- Compile and run what you can, and break the stub once per rule: `J4` found a budget test that could not fail that way. In a Compose stack each wait has its own startup budget (D29).
-- A `SKILL.md` stays under 16,000 characters (`token-audit.py`): real types and messages are longer, so move a section to `references/` when it goes over.
-- Clear a finding by making the sample better, never by the `bad` marker or an exemption. An exemption needs a true reason, in the file.
-- A technique sample may need its wait, probe or client: keep the point of the page and cut the noise around it.
-- Read only the fences the checker names and their prose, not whole files.
-- A dependency moves from `implementation` to `testImplementation` when its code moves.
-
-Not in this task: web UI skills (J6).
-
-Gate (own tests only, never another task's): SAMPLES and PARSE on every file in scope; BASE java; LINT.
-Commands in capitals are defined in this plan's §6. Work that no check covers is reported as unverified. Look up any API,
-version or limit on its official page before you write it.
-
-Commit message: qa-java: security, AI, mobile and desktop samples obey the test rules
-
-Close out per the plan's "Close-out — every task" before you stop.
-````
 
 ### J6 — Java samples: web UI, visual, accessibility and evidence (general-purpose, docs)
 
@@ -1526,7 +1501,8 @@ Traps:
 - `visual-regression/references/playwright-snapshots.md:402-404` reads the vault `kv-qa`; since `T2` there is one per environment, `"kv-qa-$TEST_ENVIRONMENT"`.
 - `ui-project-setup` and the two "A link that opens a new tab" sections are `T2`'s, built and run.
 - `ui-test-author/{selenium,review}/SKILL.md` are clean since `W3`.
-- `visual-regression` states a missing assertion in `@Test(description = …)`, which takes the place of the test's name in the Allure report (D19): say it in the prose or on the class.
+- `visual-regression` states a missing assertion in `@Test(description = …)`, which takes the place of the test's name in the Allure report (D19): say it in the prose or on the class. Allure's own `@Description` does not hide the name (D30).
+- The Java baseline holds 17 findings, all of one kind (`C04`), since `J5`. `mobile-*`, `desktop-*`, `device-cloud` and `ui-test-author/appium/` are clean: leave them.
 - TestNG 7.12.0 prints only the two sizes when two lists differ in length: a check against `List.of()` carries the list in its message. It has no `assertEquals(Long, long)`: put the boxed value into a `long` first (D29).
 - D28 and `N7`'s `As built` list the faults of the .NET twins, `BROWSER=true` and the WebMCP `consequentialHint` among them. Check each. `Performance.enable` goes out before the page opens, or a layout budget cannot fail (D29).
 - A `SKILL.md` stays under 16,000 characters (`token-audit.py`): move a section to `references/` when it goes over.
@@ -1621,6 +1597,8 @@ Traps:
 - `skill-lint.py` gives false R13 findings for an asset `README.md` passed by path: run it on folders.
 - `qa/_shared/security-testing/active-scan/SKILL.md:61,64` calls ZAP's script `passive-scan.py`: it is `zap-baseline.py` (found by `N5`). No other task owns that file.
 - `qa/dotnet/skills/network-mocking/references/cdp.md:121` sends `Performance.enable` inside `MetricsAsync`, after the page has rendered, so `LayoutCount < 60` cannot fail (found by `J4`): send it when the session is attached, and say why, as the Java page does.
+- The mobile `OrdersTest` deletes an order that may not have been created: `ui-test-author/appium/assets/OrdersTest.java:46`, and `OrdersTests.cs` in the .NET twin (found by `J5`). The failed setup is then reported twice.
+- `src/main/java` stays in `test-quality-check/references/separate-repo.md` (the service's own code) and in `production-uptime-checks` (the probe is a deployed app).
 - Four Java list checks print sizes only (D29); add the list to the message: `file-storage-testing/references/azure-blob.md:515`, `s3.md:551,657`, `messaging-testing/references/kafka.md:430`.
 - Fix by the loop in the plan format: the whole set once, each failure with its narrowest command, then the whole set once more.
 - `backend/java` keeps AssertJ (D7) and `qa/typescript` is frozen: neither is a finding.

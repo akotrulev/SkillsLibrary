@@ -11,12 +11,12 @@ same exit-code build gate, same ticketed-triage discipline — re-expressed for 
 honest shape of this node plain.
 
 OWASP **ZAP** (Zed Attack Proxy) is the de-facto open-source DAST scanner. The **baseline scan**
-(`passive-scan.py`, in the `ghcr.io/zaproxy/zaproxy` Docker image) spiders a **running** app for a short
+(`zap-baseline.py`, in the `ghcr.io/zaproxy/zaproxy` Docker image) spiders a **running** app for a short
 bounded time, runs ZAP's **passive** rules — no attack payloads — and reports alerts by risk, exiting
 **non-zero to fail the build** when alerts cross a threshold. The canonical *shift-left DAST gate in the
 pipeline*: fast, safe against a deployed/ephemeral env, CI-native.
 
-> **⚠️ Baseline (passive) vs full scan (active).** `passive-scan.py` runs **passive** rules only — it
+> **⚠️ Baseline (passive) vs full scan (active).** `zap-baseline.py` runs **passive** rules only — it
 > observes spidered/proxied traffic and flags what it can *see* (missing `Content-Security-Policy`,
 > `Set-Cookie` without `Secure`/`HttpOnly`, verbose `Server` headers, info leaks). It sends **no attack
 > payloads**, so it's safe and fast (~1–few min) and the right PR gate. `zap-full-scan.py` adds the
@@ -24,7 +24,7 @@ pipeline*: fast, safe against a deployed/ephemeral env, CI-native.
 > against production or a shared environment**. This skill is the **baseline** gate; reach for the full
 > scan only against a throwaway env you own, on a slower cadence.
 
-> **⚠️ Tool-invoked-via-Docker — there is no Java ZAP SDK.** The baseline scan is a Docker invocation: Java **invokes the `zaproxy` image as a subprocess** (`ProcessBuilder` → `docker run … passive-scan.py`) and **parses the JSON report** (Jackson) to gate the pipeline. There is no Maven/Gradle artifact to embed; `org.zaproxy:zap-clientapi` drives a long-running ZAP daemon, a heavier, different model.
+> **⚠️ Tool-invoked-via-Docker — there is no Java ZAP SDK.** The baseline scan is a Docker invocation: Java **invokes the `zaproxy` image as a subprocess** (`ProcessBuilder` → `docker run … zap-baseline.py`) and **parses the JSON report** (Jackson) to gate the pipeline. There is no Maven/Gradle artifact to embed; `org.zaproxy:zap-clientapi` drives a long-running ZAP daemon, a heavier, different model.
 
 ## Decision matrix — where ZAP baseline fits
 
@@ -40,18 +40,18 @@ pipeline*: fast, safe against a deployed/ephemeral env, CI-native.
 There is no artifact for the scan — you need **Docker** on the runner and the ZAP image:
 
 ```bash
-docker pull ghcr.io/zaproxy/zaproxy:stable      # the image carrying passive-scan.py
+docker pull ghcr.io/zaproxy/zaproxy:stable      # the image carrying zap-baseline.py
 ```
 
-Your test project needs only TestNG, AssertJ and a JSON parser (Jackson), plus Testcontainers if the test spins
+Your test project needs only TestNG and a JSON parser (Jackson), plus Testcontainers if the test spins
 up the SUT. Their versions are the ones the project's build already pins.
 
 For the CI-first path you need **no local artifact** — the `zaproxy/action-baseline` Action wraps the image.
 
 ## The baseline scan model — spider, passive-scan, report, exit-code
 
-`passive-scan.py -t <targetUrl>` does three things against an **already-running** app: **spider** for
-`-m <minutes>` (default **1**; `-j` adds the Ajax spider for SPAs), **passive-scan** the traffic (no
+`zap-baseline.py -t <targetUrl>` does three things against an **already-running** app: **spider** for
+`-m <minutes>` (default **1**; `-j` adds a browser-driven spider for SPAs), **passive-scan** the traffic (no
 payloads) collecting **alerts** by risk (**High / Medium / Low / Informational**), and **report**
 (`-J`/`-r`/`-x`/`-w`) + **exit with a code that gates the build**.
 
@@ -59,7 +59,7 @@ payloads) collecting **alerts** by risk (**High / Medium / Low / Informational**
 |------|---------|
 | `-t <url>` | **Target** URL (required) — the running app |
 | `-m <min>` | Spider duration in minutes (default `1`) |
-| `-j` | Also run the **Ajax spider** (SPA/JS routes) |
+| `-j` | Also run the browser-driven spider (SPA/JS routes); current images use the Client spider, `--ajax-spider` picks the older one |
 | `-c <file>` | **Rules config** — flip rule-ids to `IGNORE`/`WARN`/`FAIL` (the triage gate) |
 | `-l <level>` | Minimum alert level to **report**: `PASS`/`IGNORE`/`INFO`/`WARN`/`FAIL` |
 | `-J/-r/-x/-w` | Write **JSON / HTML / XML / Markdown** report |
@@ -71,7 +71,7 @@ payloads) collecting **alerts** by risk (**High / Medium / Low / Informational**
 
 ### Exit codes are the gate
 
-`passive-scan.py` maps alerts to a process exit code — **the build-fail mechanism**, identical across all
+`zap-baseline.py` maps alerts to a process exit code — **the build-fail mechanism**, identical across all
 three stacks:
 
 | Exit | Meaning | Build |
@@ -132,7 +132,7 @@ jobs:
         with:
           target: 'http://localhost:8080'
           rules_file_name: '.zap/rules.tsv'
-          cmd_options: '-a -j'                # alpha rules + Ajax spider
+          cmd_options: '-a -j'                # alpha rules + browser-driven spider
           fail_action: true                   # fail the job on alerts (else relies on rules→FAIL)
           allow_issue_writing: true
           artifact_name: zap_baseline_report
@@ -145,116 +145,12 @@ jobs:
 > false-clean/exit-3 results. Use `docker compose up --wait` or a Testcontainers wait strategy — never
 > `Thread.sleep`. Global rule: no fixed waits.
 
-## Running the scan — the programmatic path (Docker via `ProcessBuilder` + parse JSON)
+## Running the scan — the programmatic path
 
-To drive the scan from a TestNG test (assert programmatically, attach to Allure, gate on parsed counts),
-invoke the image as a one-shot container and parse the JSON report with Jackson. This is the Java
-re-expression of the TS `child_process` client:
-
-```java
-// support/ZapBaseline.java — the Docker-port client: one-shot container + JSON parse (no SDK exists)
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import java.nio.file.*;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.concurrent.TimeUnit;
-
-public final class ZapBaseline {
-    private static final ObjectMapper MAPPER = new ObjectMapper();
-    private ZapBaseline() {}
-
-    public record ZapAlert(String pluginId, String alert, String riskCode, String riskDesc, String count) {}
-    public record ZapResult(int exitCode, List<ZapAlert> alerts, Path reportJsonPath, Path reportHtmlPath) {}
-
-    /**
-     * Runs {@code passive-scan.py} in the zaproxy container against a running target; returns the exit
-     * code (the gate: 0 clean · 1 FAIL · 2 WARN-only · 3 infra) plus the parsed alerts.
-     */
-    public static ZapResult run(String targetUrl, Path rulesTsvPath) throws Exception {
-        Path work = Files.createTempDirectory("zap-");
-        Process proc = new ProcessBuilder(
-                "docker", "run", "--rm", "--network", "host",
-                "-v", work + ":/zap/wrk:rw",
-                "-v", rulesTsvPath.toAbsolutePath() + ":/zap/wrk/rules.tsv:ro",
-                "ghcr.io/zaproxy/zaproxy:stable",
-                "passive-scan.py",
-                "-t", targetUrl,
-                "-c", "rules.tsv",            // ticketed triage gate (relative to /zap/wrk)
-                "-J", "report.json",
-                "-r", "report.html",
-                "-a")                         // include alpha passive rules
-            .redirectErrorStream(true)
-            .start();
-        if (!proc.waitFor(10, TimeUnit.MINUTES)) {   // bounded wait, not Thread.sleep
-            proc.destroyForcibly();
-            throw new IllegalStateException("passive-scan timed out");
-        }
-
-        Path reportJsonPath = work.resolve("report.json");
-        JsonNode root = MAPPER.readTree(Files.readAllBytes(reportJsonPath));
-        List<ZapAlert> alerts = new ArrayList<>();
-        for (JsonNode site : root.path("site")) {
-            for (JsonNode a : site.path("alerts")) {
-                alerts.add(new ZapAlert(
-                    a.path("pluginid").asText(),
-                    a.path("alert").asText(),
-                    a.path("riskcode").asText(),   // "0" info … "3" high
-                    a.path("riskdesc").asText(),
-                    a.path("count").asText()));
-            }
-        }
-        return new ZapResult(proc.exitValue(), alerts, reportJsonPath, work.resolve("report.html"));
-    }
-}
-```
-
-```java
-// tests/ZapBaselineTest.java
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.wait.strategy.Wait;
-import org.testng.annotations.*;
-import java.nio.file.Path;
-import static org.assertj.core.api.Assertions.assertThat;
-
-public class ZapBaselineTest {
-    private GenericContainer<?> app;
-    private String target;
-
-    @BeforeClass
-    public void startApp() {
-        app = new GenericContainer<>("myorg/web:latest")
-            .withExposedPorts(8080)
-            .waitingFor(Wait.forHttp("/health").forPort(8080));
-        app.start();
-        target = "http://localhost:" + app.getMappedPort(8080);
-    }
-
-    @AfterClass(alwaysRun = true)
-    public void stopApp() { if (app != null) app.stop(); }
-
-    @Test
-    public void Should_pass_baseline_When_no_FAIL_level_alerts() throws Exception {
-        var result = ZapBaseline.run(target, Path.of(".zap/rules.tsv"));
-        ZapReportAttachment.attach(result);            // attach BEFORE asserting, so a failure carries the report
-
-        assertThat(result.exitCode()).isNotEqualTo(1); // one logical assertion = the build gate
-    }
-
-    @Test
-    public void Should_have_no_high_risk_alerts_When_baseline_scanned() throws Exception {
-        var result = ZapBaseline.run(target, Path.of(".zap/rules.tsv"));
-        ZapReportAttachment.attach(result);
-        var high = result.alerts().stream().filter(a -> a.riskCode().equals("3")).toList();  // riskcode 3 = High
-        assertThat(high).isEmpty();                    // assert on the parsed report, not just the exit code
-    }
-}
-```
-
-Two complementary gates: the **exit-code gate** (`isNotEqualTo(1)` — let `-c rules.tsv` decide what
-`FAIL`s, all policy in one ticketed file) and the **parsed-report gate** (`isEmpty()` on a `riskCode`/
-`pluginId` filter — a test-level assertion independent of the rules file). The TS canonical / .NET sibling
-parse the same `site[].alerts[]` shape.
+To gate from a TestNG test (assert on the parsed report, attach to Allure), run the image as a one-shot container with
+`ProcessBuilder` and parse `report.json` with Jackson. The runner, its Testcontainers fixture and the two tests (exit-code
+gate, parsed-report gate) are in `references/programmatic-path.md`: read it when the scan is driven from TestNG rather than
+the CI action.
 
 ## Authenticated scans and Allure reporting
 
@@ -271,8 +167,10 @@ Baseline's sweet spot is the unauthenticated surface. A scan behind a login (`-n
   *Fix:* `compose up --wait` / a Testcontainers wait strategy — never `Thread.sleep`.
 - **`Thread.sleep` to wait on the subprocess.** *Fix:* `proc.waitFor(timeout, unit)` — a bounded wait.
 - **Container can't reach the target.** A `localhost` target inside the ZAP container points at the
-  *container*. *Fix:* `--network host` on Linux CI / `host.docker.internal` on Mac/Windows / shared Docker
-  network with the service name.
+  *container*. *Fix:* a shared Docker network and the service name (works everywhere); else `--network host` on
+  Linux CI or `host.docker.internal` on Mac/Windows.
+- **Gating with `assertNotEquals(exitCode, 1)`.** A scan that never reached the app exits `3` and passes. *Fix:* pass `-I`,
+  so warnings exit `0`, and assert `0`.
 - **Gating on every alert with no rules config.** Every run exits 2; the gate gets muted. *Fix:* a ticketed
   `-c rules.tsv` — promote what matters to `FAIL`, `IGNORE` documented accepted risks.
 - **Blanket-`IGNORE`ing to make it green.** Hides real findings. *Fix:* `IGNORE` only with a ticket +

@@ -18,7 +18,6 @@ dependencies {
     testImplementation("org.seleniumhq.selenium:selenium-support:4.51.0")
     testImplementation("org.testng:testng:7.12.0")
     testImplementation("io.qameta.allure:allure-testng:3.0.0")
-    testImplementation("org.assertj:assertj-core:3.27.7")
 }
 
 allure {
@@ -28,8 +27,17 @@ allure {
     }
 }
 
+val tiersLeftOut = mapOf(
+    "smoke" to listOf("critical", "regression"),
+    "critical" to listOf("regression"),
+    "regression" to emptyList(),
+)
+val tier = providers.gradleProperty("tier").getOrElse("regression")
+
 tasks.test {
     useTestNG {
         suites("testng.xml")
+        excludeGroups("flaky", *tiersLeftOut.getValue(tier).toTypedArray())
     }
+    outputs.upToDateWhen { false }
 }

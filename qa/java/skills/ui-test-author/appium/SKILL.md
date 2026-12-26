@@ -39,7 +39,7 @@ Scaffolds Appium page objects and TestNG mobile UI tests in Java, mirroring the 
 
 | File | Holds |
 |---|---|
-| `build.gradle.kts`, `settings.gradle.kts`, `testng.xml` | Exact pins, `selenium-support`, allure-java 3.0, `parallel="classes"` |
+| `build.gradle.kts`, `settings.gradle.kts`, `testng.xml` | Exact pins, `selenium-support`, allure-java 3.0, the `-Ptier` block, `parallel="classes"` |
 | `AppiumDriverFactory.java` | One `AppiumDriver` per call from env (`PLATFORM`, `DEVICE_NAME`, `APP_PATH`, `PLATFORM_VERSION`, `APPIUM_URL`); the Android capabilities set `appium:settings[disableIdLocatorAutocompletion]` |
 | `Env.java` | The suite's config class: `required(name)` fails naming the missing variable |
 | `BaseMobileTest.java` | Driver per class, the recording per test and, on failure, a screenshot, page source, device log and the recording; see `qa/java/skills/evidence-capture/references/appium.md` |
@@ -74,7 +74,7 @@ A repeating row cannot be found with a bare child locator, and a held element go
 3. Only when the platform can do the whole job in one query, scope there: an iOS class chain ``**/XCUIElementTypeCell[`name == "OrderRow"`]/**/XCUIElementTypeStaticText[`name == "OrderRow.Title"`]``. Mind the `UiSelector` caveat on Android.
 4. Components do **not** extend `BaseAppiumPage`. They use a small set of scoped finds and have no `verifyPageLoaded`; the host page owns the landmark.
 5. An Android XPath from an element starts with `.` (`.//x`); a bare `//x` can escape the element's scope.
-6. To check every row, the page returns one column's values (mapped from the rows `findElements` lists); the test asserts the list is not empty, then `allSatisfy` / `allMatch` over it, never a loop or the first row standing for the set. An id that embeds the row index is built inside the component from the index it resolves by content.
+6. To check every row, the page returns one column's distinct values as a `Set` (mapped from the rows `findElements` lists) and the test compares it with the one expected value, so an empty list fails too; never a loop or the first row standing for the set. An id that embeds the row index is built inside the component from the index it resolves by content.
 7. A native control operated with more than one call (a picker wheel, a date picker, a segmented control) is a control component in `components.controls` at first use: it takes its container id, exposes intent with domain types (`select(LocalDate)`), and is held by the page that shows it.
 
 ## Gestures

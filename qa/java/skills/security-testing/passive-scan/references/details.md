@@ -15,23 +15,13 @@ attaches the report.**
 10096	IGNORE	(Timestamp disclosure false-positive on asset hashes — JIRA-3102)
 ```
 
-```java
-// tests/HeaderRegressionTest.java — the exit-code gate variant
-@Test
-public void Should_fail_baseline_When_csp_header_dropped() throws Exception {
-    var result = ZapBaseline.run(target, Path.of(".zap/rules.tsv"));
-    ZapReportAttachment.attach(result);
-    // Rule 10038 (CSP) is promoted to FAIL in rules.tsv → exit 1 when it fires.
-    assertThat(result.exitCode())
-        .as("A FAIL-level alert fired — see the attached ZAP report")
-        .isNotEqualTo(1);
-}
-```
+The test is `Should_BreakNoBlockingRule_When_TheAppIsScanned` in `programmatic-path.md`, unchanged: which rules block is decided in
+this file, never by a second test per header.
 
 Lifecycle for this gate:
 1. A dev ships a change that drops the `Content-Security-Policy` header on the app shell.
 2. The PR runs the baseline scan against the compose-spun app (ready on healthchecks).
 3. Rule `10038` is promoted to `FAIL` → ZAP exits **1** → **the job fails**, with the alert (rule id,
    risk, affected URLs) in the uploaded report artifact and the tracking issue.
-4. The dev restores the header; the scan exits 0/2; the gate goes green. The two `IGNORE`d rules stay
+4. The dev restores the header; the gate goes green. The two `IGNORE`d rules stay
    tracked by their JIRA tickets, shrinking over time — never grown to silence a real finding.

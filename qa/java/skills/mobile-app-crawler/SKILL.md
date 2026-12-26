@@ -14,13 +14,13 @@ This is the multi-screen layer above `qa/java/skills/mobile-screen-explorer`. Th
 
 ## Modes
 
-Decide the mode **before** touching the device — the first act is always to look for `docs/app-map/screen-map.md` and the existing `src/main/java/pom/mobile/`.
+Decide the mode **before** touching the device — the first act is always to look for `docs/app-map/screen-map.md` and the existing `src/test/java/pom/mobile/`.
 
 | Mode | Situation | What runs |
 |---|---|---|
 | **CRAWL** | No map, or a new scope | Full procedure, steps 1–6 |
 | **RESUME** | Map exists, **Status** column still has `frontier` rows, and the walk was cut short (a bound fired, session lost) | Re-orient (see Resumption), continue the walk from the frontier, then steps 5–6 |
-| **PROCESS** | Screens are **already captured but never built into page objects** — the map is done (or done enough) and `src/main/java/pom/mobile/` is empty, partial, or stale | **No walking at all.** Reconcile (below), then steps 5–6 only |
+| **PROCESS** | Screens are **already captured but never built into page objects** — the map is done (or done enough) and `src/test/java/pom/mobile/` is empty, partial, or stale | **No walking at all.** Reconcile (below), then steps 5–6 only |
 
 **PROCESS is the common brownfield case:** someone crawled the app — or hand-captured screens with `mobile-screen-explorer` — and the inventory then sat unused. Do **not** re-crawl to "make sure." The map is the evidence; a device is only needed to re-verify a specific screen whose ids are suspect.
 
@@ -113,7 +113,7 @@ Report: screens captured / blocked / revisited, the stop condition that fired, c
 
 Then hand off, in order:
 
-1. `qa/java/skills/page-object-design` — feed it the map + component candidates; it designs `src/main/java/pom/mobile/` (screens, components, flows, base class)
+1. `qa/java/skills/page-object-design` — feed it the map + component candidates; it designs `src/test/java/pom/mobile/` (screens, components, flows, base class)
 2. `qa/java/skills/mobile-screen-objects` — one class per mapped screen, fed the per-screen element table
 3. `qa/java/skills/ui-test-author/appium` — the tests
 

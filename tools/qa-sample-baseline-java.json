@@ -2,113 +2,16 @@
   "qa/_shared/webmcp-testing/assets/WebMcpTest.java": {
     "C04": 6
   },
-  "qa/cicd/java/skills/ci-pipelines/references/fat-jar-and-container.md": {
-    "P01": 1
-  },
   "qa/java/skills/accessibility-testing/references/axe-playwright.md": {
     "C04": 3
   },
   "qa/java/skills/accessibility-testing/references/lighthouse-ci.md": {
     "C04": 3
   },
-  "qa/java/skills/ai-answer-quality-testing/SKILL.md": {
-    "C01": 3,
-    "C02": 1,
-    "C04": 2
-  },
-  "qa/java/skills/ai-answer-quality-testing/references/ragas.md": {
-    "C01": 2,
-    "C04": 2
-  },
-  "qa/java/skills/ai-feature-testing/SKILL.md": {
-    "C04": 4
-  },
-  "qa/java/skills/ai-feature-testing/references/deepeval.md": {
-    "C01": 2,
-    "C04": 2
-  },
-  "qa/java/skills/ai-feature-testing/references/details.md": {
-    "C01": 3,
-    "C02": 1,
-    "C04": 6,
-    "C10": 1
-  },
-  "qa/java/skills/ai-feature-testing/references/red-teaming.md": {
-    "C04": 1
-  },
-  "qa/java/skills/desktop-window-objects/SKILL.md": {
-    "C04": 2,
-    "P01": 1
-  },
-  "qa/java/skills/device-cloud/references/details.md": {
-    "C04": 2
-  },
-  "qa/java/skills/load-testing/SKILL.md": {
-    "C01": 4,
-    "C09": 4
-  },
-  "qa/java/skills/mobile-app-crawler/SKILL.md": {
-    "C12": 3
-  },
-  "qa/java/skills/mobile-native-features/SKILL.md": {
-    "C04": 5
-  },
-  "qa/java/skills/mobile-native-features/references/details.md": {
-    "C04": 2
-  },
-  "qa/java/skills/mobile-screen-objects/SKILL.md": {
-    "C04": 2
-  },
   "qa/java/skills/responsive-testing/SKILL.md": {
     "C04": 3
   },
-  "qa/java/skills/security-testing/dependency-scan/references/parse-and-assert.md": {
-    "C02": 1,
-    "C04": 1
-  },
-  "qa/java/skills/security-testing/passive-scan/SKILL.md": {
-    "C01": 8,
-    "C02": 2,
-    "C04": 3,
-    "C10": 1
-  },
-  "qa/java/skills/security-testing/passive-scan/references/details.md": {
-    "C01": 1,
-    "C02": 1,
-    "C04": 1
-  },
-  "qa/java/skills/security-testing/permission-testing/SKILL.md": {
-    "C01": 5,
-    "C04": 11,
-    "C05": 3,
-    "C10": 1,
-    "C13": 3
-  },
-  "qa/java/skills/test-quality-check/SKILL.md": {
-    "C01": 2,
-    "C02": 1,
-    "C04": 1
-  },
-  "qa/java/skills/ui-test-author/appium/assets/LoginPage.java": {
-    "C04": 2
-  },
-  "qa/java/skills/ui-test-author/appium/assets/OrderSeeder.java": {
-    "C04": 3,
-    "C09": 2
-  },
-  "qa/java/skills/ui-test-author/appium/assets/OrdersPage.java": {
-    "C04": 2
-  },
-  "qa/java/skills/ui-test-author/appium/assets/OrdersTest.java": {
-    "C04": 2
-  },
-  "qa/java/skills/ui-test-author/appium/assets/build.gradle.kts": {
-    "C04": 1
-  },
   "qa/java/skills/visual-regression/references/playwright-snapshots.md": {
-    "C04": 2
-  },
-  "qa/reporting/java/skills/flaky-test-quarantine/references/details.md": {
     "C04": 2
   }
 }

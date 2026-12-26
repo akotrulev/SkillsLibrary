@@ -6,6 +6,7 @@ import com.example.mobiletests.support.BaseMobileTest;
 import com.example.mobiletests.support.Env;
 import com.example.mobiletests.support.OrderSeeder;
 import io.qameta.allure.Feature;
+import org.testng.Assert;
 import org.testng.annotations.AfterMethod;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.BeforeMethod;
@@ -15,8 +16,6 @@ import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.util.UUID;
-
-import static org.assertj.core.api.Assertions.assertThat;
 
 @Feature("Orders")
 public class OrdersTest extends BaseMobileTest {
@@ -51,6 +50,6 @@ public class OrdersTest extends BaseMobileTest {
     public void Should_ShowOrderTitle_When_OrderIsInHistory() {
         String title = orders.row(orderNumber).title();
 
-        assertThat(title).as("title of order %s", orderNumber).isEqualTo(ORDER_TITLE);
+        Assert.assertEquals(title, ORDER_TITLE, "title of order " + orderNumber);
     }
 }

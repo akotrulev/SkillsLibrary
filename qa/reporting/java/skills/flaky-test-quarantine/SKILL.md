@@ -115,7 +115,7 @@ public final class RetryOnce implements IRetryAnalyzer {
 ```
 
 ```java
-@Test(retryAnalyzer = RetryOnce.class)
+@Test(groups = {"payments", "critical"}, retryAnalyzer = RetryOnce.class)
 @Issue("PAY-1188")
 @Description("Retry: payment sandbox cold starts, 2026-10-10, PAY-1188")
 public void Should_AuthorizePayment_When_CardIsValid() {
@@ -125,6 +125,7 @@ public void Should_AuthorizePayment_When_CardIsValid() {
 }
 ```
 
+`@Description` fills the description in the report and leaves the test its name; `@Test(description = "…")` would replace the name.
 TestNG instantiates the analyzer for the test method, so the instance field counts that test's attempts. A
 hotspot retry is still a smell: its issue is reviewed every sprint, and the retry is removed when the
 dependency is stubbed (`qa/java/skills/network-mocking`) or fixed.
@@ -137,7 +138,7 @@ lever is a TestNG **group**, filtered by Gradle. The project's one `testng.xml` 
 second suite file.
 
 ```java
-@Test(groups = "flaky")
+@Test(groups = {"checkout", "regression", "flaky"})
 @Flaky
 @Issue("CHECKOUT-871")
 public void Should_SettlePayment_When_GatewayIsSlow() {
@@ -153,7 +154,7 @@ The gate excludes the group; a second `Test` task runs only it and never fails t
 tasks.test {
     useTestNG {
         suites("testng.xml")
-        excludeGroups("flaky")
+        excludeGroups("flaky", *tiersLeftOut.getValue(tier).toTypedArray())
     }
     environment("PLAYWRIGHT_JAVA_SRC", "src/test/java")
 }
@@ -170,6 +171,7 @@ val flakyQuarantine by tasks.registering(Test::class) {
 }
 ```
 
+- `tasks.test` is the scaffold's own block, with its `-Ptier` map: only `flakyQuarantine` is new.
 - A custom `Test` task needs its `testClassesDirs` and `classpath` set explicitly.
 - TestNG applies command-line group filters to the suite file's tests, so one suite serves both tasks.
   `BaseTest`'s configuration methods are `alwaysRun = true`, which is what keeps them running under a group

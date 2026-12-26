@@ -469,10 +469,10 @@ jobs:
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
       - name: Resolve target URL
-        run: echo "GATLING_BASE_URL=$(az keyvault secret show --vault-name kv-qa-staging --name api-base-url --query value -o tsv)" >> "$GITHUB_ENV"
+        run: echo "BASE_URL=$(az keyvault secret show --vault-name kv-qa-staging --name api-base-url --query value -o tsv)" >> "$GITHUB_ENV"
 
       - name: Run Gatling (assertions enforce SLOs; non-zero exit on breach)
-        run: ./gradlew :perf:gatlingRun --no-daemon
+        run: ./gradlew :perf:gatlingRun --simulation com.example.orders.OrdersAverageSimulation --no-daemon
 
       - name: Upload Gatling report
         uses: actions/upload-artifact@v5
@@ -482,6 +482,8 @@ jobs:
           path: perf/build/reports/gatling
           retention-days: 30
 ```
+
+`BASE_URL` is the name the perf build reads (`qa/java/skills/load-testing`), and it is staging on every run. The job names one simulation: with several in the module and none named, `gatlingRun` fails in CI. A service that wants a token gets `AUTH_TOKEN` the same way.
 
 ### Container lane — `.github/workflows/_container-tests.yml`
 

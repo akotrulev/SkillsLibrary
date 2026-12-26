@@ -62,7 +62,12 @@ java -DAPI_URL=https://api.staging.example.test -jar build/libs/api-tests.jar -t
 A source-tree path (`src/test/resources/orders.csv`) does not exist inside the jar. Every file a test reads lives under `src/test/resources` and is opened through the class loader:
 
 ```java
-try (InputStream rows = OrdersData.class.getClassLoader().getResourceAsStream("data/orders.csv")) {
+public static List<String> orderRows() throws IOException {
+    try (InputStream rows = OrdersData.class.getClassLoader().getResourceAsStream("data/orders.csv")) {
+        Objects.requireNonNull(rows, "data/orders.csv is not on the classpath");
+        return new String(rows.readAllBytes(), StandardCharsets.UTF_8).lines().toList();
+    }
+}
 ```
 
 `Env` reads `env.properties` the same way. A file a test writes (evidence, downloads) goes under the working directory, which the container mounts.

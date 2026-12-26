@@ -7,7 +7,7 @@ Sections moved out of SKILL.md for on-demand loading. Read what the task needs.
 **App lifecycle.** Backgrounding and resuming is a real user behavior that breaks fragile apps (lost form state, re-auth loops). Drive it through `NativeFeatures`, then **wait on the restored screen**: a bounded `WebDriverWait` inside the page object, never a `Thread.sleep` guessing how long the OS takes.
 
 ```java
-@Test
+@Test(groups = {"cart", "regression"})
 public void Should_PreserveCart_When_AppIsBackgroundedAndResumed() {
     CartPage cart = new CartPage(driver);
     cart.addItem("SKU-42");
@@ -15,18 +15,18 @@ public void Should_PreserveCart_When_AppIsBackgroundedAndResumed() {
     new NativeFeatures(driver).backgroundFor(Duration.ofSeconds(3));
 
     cart.verifyPageLoaded();
-    assertThat(cart.itemCount()).as("cart items after a resume").isEqualTo(1);
+    Assert.assertEquals(cart.itemCount(), 1, "cart items after a resume");
 }
 ```
 
 ```java
-@Test
+@Test(groups = {"login", "regression"})
 public void Should_RequireLogin_When_AppIsTerminatedAndRelaunched() {
     String appId = Env.required("APP_ID");
     NativeFeatures os = new NativeFeatures(driver);
 
     os.terminate(appId);
-    assertThat(os.appState(appId)).as("app state after terminate").isEqualTo(ApplicationState.NOT_RUNNING);
+    Assert.assertEquals(os.appState(appId), ApplicationState.NOT_RUNNING, "app state after terminate");
 
     os.activate(appId);
     new LoginPage(driver).verifyPageLoaded();
@@ -38,7 +38,7 @@ public void Should_RequireLogin_When_AppIsTerminatedAndRelaunched() {
 **Push notifications.** Open the OS notification surface, not your app's UI, assert the notification, then tap it and assert the deep-linked screen (this composes with idea 2's routing assertion).
 
 ```java
-@Test
+@Test(groups = {"messages", "regression"})
 public void Should_OpenMessage_When_PushIsTapped() {
     new NativeFeatures(driver).openAndroidNotification("New message from");
 

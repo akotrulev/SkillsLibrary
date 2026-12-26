@@ -294,13 +294,15 @@ gatling-perf:
   script:
     - export AWS_WEB_IDENTITY_TOKEN_FILE="$(mktemp)"; echo "$AWS_ID_TOKEN" > "$AWS_WEB_IDENTITY_TOKEN_FILE"
     - export AWS_ROLE_ARN="arn:aws:iam::111122223333:role/qa-ci"
-    - export GATLING_BASE_URL="$(aws ssm get-parameter --name /qa/api-base-url --query Parameter.Value --output text)"
-    - ./gradlew :perf:gatlingRun --no-daemon
+    - export BASE_URL="$(aws ssm get-parameter --name /qa/api-base-url --query Parameter.Value --output text)"
+    - ./gradlew :perf:gatlingRun --simulation com.example.orders.OrdersAverageSimulation --no-daemon
   artifacts:
     when: always
     expire_in: 30 days
     paths: [perf/build/reports/gatling/]
 ```
+
+`BASE_URL` is the name the perf build reads (`qa/java/skills/load-testing`), and it is staging on every run. The job names one simulation: with several in the module and none named, `gatlingRun` fails in CI. A service that wants a token gets `AUTH_TOKEN` the same way.
 
 ### Container lane — `test` stage
 

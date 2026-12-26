@@ -60,6 +60,10 @@ public abstract class BaseWindow {
         return present(AppiumBy.accessibilityId(id));
     }
 
+    protected WebElement byName(String name) {
+        return present(AppiumBy.name(name));
+    }
+
     protected WebElement byXPath(String xpath) {
         return present(By.xpath(xpath));
     }
@@ -85,8 +89,7 @@ public abstract class BaseWindow {
 package com.example.desktoptests.windows;
 
 import io.appium.java_client.AppiumDriver;
-
-import static org.assertj.core.api.Assertions.assertThat;
+import org.testng.Assert;
 
 public final class LibraryWindow extends BaseWindow {
     private static final String ROOT_ID = "Library.Window";
@@ -99,9 +102,7 @@ public final class LibraryWindow extends BaseWindow {
 
     @Override
     public void verifyWindowLoaded() {
-        assertThat(isTestIdVisible(ROOT_ID))
-                .as("Expected LibraryWindow to be visible but Library.Window was not found")
-                .isTrue();
+        Assert.assertTrue(isTestIdVisible(ROOT_ID), "Expected LibraryWindow to be visible but Library.Window was not found");
     }
 
     public void searchFor(String text) {
@@ -163,11 +164,15 @@ public final class AlbumRow {
 
 On macOS a row that combines its children (`.accessibilityElement(children: .combine)`) exposes only the row id: match the key on the row's own `label` or `value` and drop the child accessors. A fresh `WebElement` is found on every call, so a table that redraws never leaves a stale reference.
 
-A fallback (no id yet): name the constant `*_FALLBACK`, use a label or native query before XPath, and add the row to `missing-testids.md`. The Windows form below uses `AppiumBy.name`, which reads the UIA `Name`; on Mac2 `name` is the `identifier`, so a macOS label fallback is a `predicate string` on `label`, sent as `driver.findElement("predicate string", …)` because `AppiumBy.iOSNsPredicateString` sends the prefixed name Mac2 does not accept:
+A fallback (no id yet): name the constant `*_FALLBACK`, use a label or native query before XPath, and add the row to `missing-testids.md`. The Windows form below goes through `byName`, which is `AppiumBy.name` and reads the UIA `Name`; on Mac2 `name` is the `identifier`, so a macOS label fallback is a `predicate string` on `label`, sent as `driver.findElement("predicate string", …)` because `AppiumBy.iOSNsPredicateString` sends the prefixed name Mac2 does not accept:
 
 ```java
 private static final String EXPORT_BUTTON_FALLBACK = "Export…";
-driver.findElement(AppiumBy.name(EXPORT_BUTTON_FALLBACK));
+
+public ExportDialog startExport() {
+    byName(EXPORT_BUTTON_FALLBACK).click();
+    return new ExportDialog(driver);
+}
 ```
 
 ## Multi-window and dialogs

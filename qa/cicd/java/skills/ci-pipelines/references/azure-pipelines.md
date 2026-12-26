@@ -388,16 +388,26 @@ jobs:
       - checkout: self
       - task: JavaToolInstaller@0
         inputs: { versionSpec: $(javaVersion), jdkArchitectureOption: x64, jdkSourceOption: PreInstalled }
-      - script: ./gradlew :perf:gatlingRun --no-daemon
+      - task: AzureCLI@2
+        displayName: Fetch the target URL via OIDC
+        inputs:
+          azureSubscription: sc-qa-oidc
+          scriptType: bash
+          scriptLocation: inlineScript
+          inlineScript: |
+            echo "##vso[task.setvariable variable=BASE_URL;issecret=false]$(az keyvault secret show --vault-name kv-qa-staging --name api-base-url --query value -o tsv)"
+      - script: ./gradlew :perf:gatlingRun --simulation com.example.orders.OrdersAverageSimulation --no-daemon
         displayName: Run Gatling (assertions enforce SLOs; non-zero exit on breach)
         env:
-          GATLING_BASE_URL: $(API_BASE_URL)
+          BASE_URL: $(BASE_URL)
       - task: PublishPipelineArtifact@1
         condition: succeededOrFailed()
         inputs:
           targetPath: perf/build/reports/gatling
           artifact: gatling-report
 ```
+
+`BASE_URL` is the name the perf build reads (`qa/java/skills/load-testing`), and it is staging on every run. The job names one simulation: with several in the module and none named, `gatlingRun` fails in CI. A service that wants a token gets `AUTH_TOKEN` the same way.
 
 ### Container lane — `pipelines/templates/container-tests.yml`
 

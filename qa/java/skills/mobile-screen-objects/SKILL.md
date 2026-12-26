@@ -39,8 +39,7 @@ package pom.mobile;
 
 import io.appium.java_client.AppiumDriver;
 import org.openqa.selenium.WebElement;
-
-import static org.assertj.core.api.Assertions.assertThat;
+import org.testng.Assert;
 
 public final class LoginPage extends BaseAppiumPage {
     private static final String EMAIL_ID = "Login.Email";
@@ -53,9 +52,7 @@ public final class LoginPage extends BaseAppiumPage {
 
     @Override
     public void verifyPageLoaded() {
-        assertThat(isTestIdVisible(EMAIL_ID))
-                .as("Expected LoginPage to be visible but the email field was not found")
-                .isTrue();
+        Assert.assertTrue(isTestIdVisible(EMAIL_ID), "Expected LoginPage to be visible but the email field was not found");
     }
 
     public OrdersPage signIn(String email, String password) {
