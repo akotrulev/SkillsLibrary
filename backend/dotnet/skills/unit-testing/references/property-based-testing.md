@@ -18,16 +18,16 @@ failure shrinks to the simplest input that still breaks it.
 
 Keep the example tests: they document the named boundaries and read as a specification. A property test is
 added beside them, never instead of them. A property that restates the implementation (`Assert.That(Add(a, b),
-Is.EqualTo(a + b))` for a method that is `a + b`) proves nothing — the tautology rule applies.
+Is.EqualTo(a + b))` for a method that is `a + b`) proves nothing.
 
 ## Package and version lane
 
 | TFM | Package | Version |
 |---|---|---|
-| net10 | `CsCheck` | **5.0.1** (targets net10/net11 only) |
-| net8 / net9 | `CsCheck` | **4.9.1** (targets net8) |
+| net10 / net11 | `CsCheck` | **5.0.2** (targets net10/net11 only) |
+| net8 / net9 (out of support) | `CsCheck` | **4.9.1** (targets net8) |
 
-Verified on nuget.org, 2026-11. CsCheck needs no runner adapter: it fails by throwing, so it runs inside an
+Verified on nuget.org, 2026-12-26. CsCheck needs no runner adapter: it fails by throwing, so it runs inside an
 ordinary NUnit `[Test]`.
 
 ## Generators
@@ -35,13 +35,11 @@ ordinary NUnit `[Test]`.
 Compose a `Gen<T>` from primitives with LINQ; there are no `Arb` classes and no hand-written shrinkers.
 
 ```csharp
-private static readonly Gen<decimal> Amount = Gen.Decimal[0.01m, 1_000_000m].Select(a => decimal.Round(a, 2));
+private static readonly Gen<long> AmountMinor = Gen.Long[-100_000_000, 100_000_000];
 private static readonly Gen<int> Parts = Gen.Int[1, 50];
-private static readonly Gen<List<int>> Weights = Gen.Int[1, 100].List[1, 10];
-private static readonly Gen<string> Sku = Gen.String[Gen.Char.AlphaNumeric, 3, 8];
 ```
 
-- Ranges: `Gen.Int[0, 9]`, `Gen.Decimal[start, finish]`; collections: `gen.Array[min, max]`, `gen.List[min, max]`.
+- Ranges: `Gen.Int[0, 9]`, `Gen.Decimal[start, finish]`; strings: `Gen.String[Gen.Char.AlphaNumeric, 3, 8]`; collections: `gen.Array[min, max]`, `gen.List[min, max]`.
 - Combine with `Gen.Select(genA, genB)` (a tuple) or query syntax when one value depends on another.
 - `Where` filters discard inputs and slow the run; generate valid values directly instead.
 - Domain objects with 4+ fields: generate the varying fields and build them with the test-data builder, so the
@@ -53,11 +51,11 @@ private static readonly Gen<string> Sku = Gen.String[Gen.Char.AlphaNumeric, 3, 8
 [Test]
 public void Should_PreserveTheTotal_When_AnAmountIsAllocatedAcrossParts()
 {
-    Gen.Select(Amount, Parts).Sample((amount, parts) =>
+    Gen.Select(AmountMinor, Parts).Sample((amountMinor, parts) =>
     {
-        var shares = MoneyAllocator.Allocate(amount, parts);
+        var shares = MoneyAllocator.Allocate(amountMinor, parts);
 
-        Assert.That(shares.Sum(), Is.EqualTo(amount));
+        Assert.That(shares.Sum(), Is.EqualTo(amountMinor));
     });
 }
 ```
@@ -114,12 +112,12 @@ two copies of the same initial value, applies a different function to each, and 
 [Test]
 public void Should_ReachTheSameBasket_When_ItemsAreAddedInEitherOrder()
 {
-    Gen.Const(() => new BasketBuilder().Build())
+    Gen.Const(() => new Basket())
         .SampleMetamorphic(
             Gen.Select(Sku, Sku).Metamorphic<Basket>(
                 (basket, skus) => { basket.Add(skus.Item1); basket.Add(skus.Item2); },
                 (basket, skus) => { basket.Add(skus.Item2); basket.Add(skus.Item1); }),
-            equal: (left, right) => left.Total == right.Total && left.Lines.Count == right.Lines.Count);
+            equal: (left, right) => left.Quantities.SequenceEqual(right.Quantities));
 }
 ```
 

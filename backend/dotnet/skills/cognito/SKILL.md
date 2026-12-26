@@ -4,108 +4,51 @@ description: Use when adding AWS Cognito to an ASP.NET Core API (access-token JW
 disable-model-invocation: true
 ---
 
-# Auth — AWS Cognito in ASP.NET Core (.NET 10 primary / 8-9 supported)
+# Auth — AWS Cognito in ASP.NET Core
 
-Wires an Amazon Cognito **user pool** into an ASP.NET Core service as an OAuth2 resource server. Validates RS256 access-token JWTs via the pool's JWKS, authorizes by **resource-server scope** (and/or `cognito:groups`), and calls outbound APIs with the Client Credentials flow. The .NET sibling of `auth/cognito-blazor`; the Auth0 equivalent is `backend/dotnet/skills/auth0`.
-
-> Generic OIDC/JWT concepts + the Auth0-vs-Cognito comparison live in `auth/_shared/oidc-concepts`.
+Wires an Amazon Cognito **user pool** into an ASP.NET Core service: validates access tokens, accepts only the clients on a list, authorizes by resource-server scope or group, closes every endpoint that does not say otherwise, and calls other APIs with the Client Credentials flow. The OIDC concepts and the comparison with Auth0 are in `auth/_shared/oidc-concepts`.
 
 ## Version policy
 
-Detect the project's `<TargetFramework>` before wiring. Everything below is unchanged across net8.0/net9.0/net10.0; never flag a down-level project for lacking a net10-only API.
+Detect the project's `<TargetFramework>` before wiring. **.NET 10 LTS is primary and .NET 11 STS is supported. .NET 8 and 9 are out of support since 2026-11-10:** match the project's framework, report it as a finding, never start new work on it, and never raise it unasked. The recipes use nothing newer than .NET 8.
 
-## The Cognito deltas vs Auth0 (what this skill changes)
+## How Cognito differs from Auth0
 
-| Concern | Auth0 (`backend/dotnet/skills/auth0`) | **Cognito (here)** |
+| Concern | Auth0 | **Cognito** |
 |---|---|---|
-| Issuer | `https://{domain}/` | **`https://cognito-idp.{region}.amazonaws.com/{userPoolId}`** (JWKS at `/.well-known/jwks.json`, auto-discovered) |
-| Audience | validate `aud` == API identifier | **no `aud` claim** on Cognito access tokens → **`ValidateAudience = false`**; instead validate **`token_use == "access"`** + **`client_id`** ∈ allowed clients |
-| Permissions | `permissions` claim | **`scope` claim** (space-delimited resource-server scopes, e.g. `https://api.yourco.com/orders.read`) |
-| Roles | namespaced custom claim | **`cognito:groups`** (array) |
-| Outbound M2M | `/oauth/token` + `audience` param | **`{hostedDomain}/oauth2/token`** + `scope` param (resource-server scope); **no `audience`**; HTTP Basic client auth |
-
-## Stack
-
-- **.NET 10 primary, 8/9 supported** + ASP.NET Core, `Microsoft.AspNetCore.Authentication.JwtBearer`
-- Outbound M2M: `IHttpClientFactory` + `IMemoryCache` (no Cognito SDK needed for the token call)
-- Config via `appsettings.json` + env vars + Secrets Manager / Key Vault — never hardcoded
+| Issuer | `https://{domain}/` | `https://cognito-idp.{region}.amazonaws.com/{userPoolId}` |
+| Who the token is for | `aud` is the API | an access token has `client_id` and **no `aud`**, unless the client asked for a resource binding; check `token_use` and `client_id` |
+| Permissions | `permissions` array | `scope`, one space-separated string |
+| Roles | a namespaced custom claim | `cognito:groups` |
+| M2M token request | `audience`, secret in the body | `scope`, no `audience`, HTTP Basic |
 
 ## Inputs needed
 
-1. **Region** + **`userPoolId`** per env
-2. **Allowed `client_id`(s)** whose tokens this API accepts
-3. **Resource server** identifier + **scopes** the API enforces (e.g. `https://api.yourco.com` → `orders.read`, `orders.write`)
-4. **Outbound M2M** targets (their scopes + the hosted domain + a machine app client with secret)
+1. **Region** and **user pool id** per environment
+2. **App client ids** whose tokens this API accepts
+3. **Scope** or group each endpoint requires (`https://api.yourco.com/stock.read`), and which endpoints are public on purpose
+4. **Downstream APIs** this service calls, each with its scope, the pool domain's token URL and its own machine app client
 
-## Inbound — validating Cognito access tokens
-
-### Packages
+## Inbound: validating access tokens
 
 ```bash
 dotnet add package Microsoft.AspNetCore.Authentication.JwtBearer
 ```
 
-### Program.cs
+Its major version is the framework's. 10.0.16 still brings in `Microsoft.Bcl.Cryptography` 10.0.2, which has a known vulnerability (GHSA-jhxf-6qff-p2jg) and fails a restore that treats warnings as errors: pin that package to 10.0.16 or later.
+
+### Settings
 
 ```csharp
-using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.IdentityModel.JsonWebTokens;
-using Microsoft.IdentityModel.Tokens;
-
-var builder = WebApplication.CreateBuilder(args);
-
-var region     = builder.Configuration["Cognito:Region"]!;        // eu-west-1
-var userPoolId = builder.Configuration["Cognito:UserPoolId"]!;    // eu-west-1_ABC123
-var allowedClientIds = builder.Configuration.GetSection("Cognito:AllowedClientIds").Get<string[]>() ?? [];
-var issuer     = $"https://cognito-idp.{region}.amazonaws.com/{userPoolId}";
-
-builder.Services
-    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-    .AddJwtBearer(options =>
-    {
-        options.Authority = issuer;                                // JWKS discovered from {issuer}/.well-known/jwks.json
-        options.RequireHttpsMetadata = true;
-        options.TokenValidationParameters = new TokenValidationParameters
-        {
-            ValidateIssuer           = true,
-            ValidIssuer              = issuer,
-            ValidateAudience         = false,                      // Cognito access tokens carry NO aud claim
-            ValidateLifetime         = true,
-            ValidateIssuerSigningKey = true,
-            ClockSkew                = TimeSpan.FromSeconds(30),
-            NameClaimType            = "username",                 // access token: "username"; ID token: "cognito:username"
-            RoleClaimType            = "cognito:groups",
-        };
-        // Replace the absent-audience check with token_use + client_id validation.
-        options.Events = new JwtBearerEvents
-        {
-            OnTokenValidated = ctx =>
-            {
-                var jwt = (JsonWebToken)ctx.SecurityToken;
-                if (jwt.GetClaim("token_use")?.Value != "access")
-                    ctx.Fail("token_use is not 'access' (an ID token was presented).");
-                var clientId = jwt.GetClaim("client_id")?.Value;
-                if (allowedClientIds.Length > 0 && (clientId is null || !allowedClientIds.Contains(clientId)))
-                    ctx.Fail("client_id is not in the allow-list.");
-                return Task.CompletedTask;
-            }
-        };
-    });
-
-builder.Services.AddAuthorization(o =>
+public sealed class CognitoOptions
 {
-    // Fine-grained: resource-server scope on the space-delimited `scope` claim
-    o.AddPolicy("orders:read",  p => p.RequireAssertion(HasScope("https://api.yourco.com/orders.read")));
-    o.AddPolicy("orders:write", p => p.RequireAssertion(HasScope("https://api.yourco.com/orders.write")));
-    // Coarse: Cognito group
-    o.AddPolicy("admins", p => p.RequireRole("Admins"));
-});
+    [Required] public required string Region { get; init; }
+    [Required] public required string UserPoolId { get; init; }
+    public string[] AllowedClientIds { get; init; } = [];
 
-static Func<Microsoft.AspNetCore.Authorization.AuthorizationHandlerContext, bool> HasScope(string scope) =>
-    ctx => ctx.User.FindFirst("scope")?.Value?.Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains(scope) == true;
+    public string Issuer => $"https://cognito-idp.{Region}.amazonaws.com/{UserPoolId}";
+}
 ```
-
-### appsettings.json
 
 ```json
 {
@@ -117,93 +60,201 @@ static Func<Microsoft.AspNetCore.Authorization.AuthorizationHandlerContext, bool
 }
 ```
 
-Per-env overrides via env vars (`Cognito__Region`, `Cognito__UserPoolId`, …). Never commit a production pool id default.
+Each environment overrides them (`Cognito__UserPoolId`, `Cognito__AllowedClientIds__0`). Never commit a production pool as the default.
 
-### Pipeline & claims
+### Registration
 
 ```csharp
-var app = builder.Build();
-app.UseAuthentication();
-app.UseAuthorization();
-
-app.MapGet("/orders",      () => /* ... */).RequireAuthorization("orders:read");
-app.MapPost("/orders",     (CreateOrder dto) => /* ... */).RequireAuthorization("orders:write");
-
-app.MapGet("/me", (ClaimsPrincipal user) => new
+public static IServiceCollection AddCognitoApi(this IServiceCollection services)
 {
-    sub    = user.FindFirstValue("sub"),
-    email  = user.FindFirstValue("email"),
-    groups = user.FindAll("cognito:groups").Select(c => c.Value).ToArray(),
-    scopes = user.FindFirst("scope")?.Value?.Split(' ') ?? [],
-});
+    services.AddOptions<CognitoOptions>()
+        .BindConfiguration("Cognito")
+        .ValidateDataAnnotations()
+        .Validate(
+            cognito => cognito.AllowedClientIds is { Length: > 0 } ids && !ids.Any(string.IsNullOrWhiteSpace),
+            "Cognito:AllowedClientIds must name at least one app client, and none may be blank.")
+        .ValidateOnStart();
+
+    services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
+    services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
+        .Configure<IOptions<CognitoOptions>>((jwt, cognito) =>
+        {
+            jwt.Authority = cognito.Value.Issuer;
+            jwt.MapInboundClaims = false;
+            jwt.TokenValidationParameters.ValidateAudience = false;
+            jwt.TokenValidationParameters.ValidAlgorithms = [SecurityAlgorithms.RsaSha256];
+            jwt.TokenValidationParameters.ClockSkew = TimeSpan.FromSeconds(30);
+            jwt.TokenValidationParameters.NameClaimType = "username";
+            jwt.TokenValidationParameters.RoleClaimType = "cognito:groups";
+            jwt.Events = new JwtBearerEvents
+            {
+                OnTokenValidated = context =>
+                {
+                    if (context.Principal?.FindFirstValue("token_use") != "access")
+                        context.Fail("The token is not an access token.");
+                    else if (!cognito.Value.AllowedClientIds.Contains(context.Principal.FindFirstValue("client_id")))
+                        context.Fail("The token belongs to a client that is not allowed.");
+                    return Task.CompletedTask;
+                },
+            };
+        });
+
+    services.AddAuthorizationBuilder()
+        .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build())
+        .AddPolicy("stock:read", policy => policy.RequireScope("https://api.yourco.com/stock.read"))
+        .AddPolicy("stock:write", policy => policy.RequireScope("https://api.yourco.com/stock.write"))
+        .AddPolicy("admins", policy => policy.RequireRole("Admins"));
+    return services;
+}
+
+private static AuthorizationPolicyBuilder RequireScope(this AuthorizationPolicyBuilder policy, string scope) =>
+    policy.RequireAssertion(context => context.User.FindFirstValue("scope")?.Split(' ').Contains(scope) == true);
 ```
 
-## Outbound — Client Credentials (M2M)
+- **An empty client list stops the service at startup.** Every app client of the pool gets tokens from the same issuer, so the list is the only thing that keeps another application's token out. A list that is missing in one environment must be a failed deploy, never an open API.
+- **`token_use` must be `access`.** An ID token has the same issuer and signature, and says who signed in, not what the caller may do.
+- **`ValidateAudience = false`** because the claim is absent. The two checks in `OnTokenValidated` replace it; never remove one without the other. A pool that uses resource binding does send `aud`: then validate it as well.
+- **The fallback policy closes the API by default.** An endpoint that says nothing needs a signed-in caller, so a forgotten attribute is a 401 and not a leak. It also covers a request that matches no endpoint.
+- **`MapInboundClaims = false`** keeps the claim names of the token. With the default, `sub` arrives under a long XML-style name and `FindFirstValue("sub")` is null.
+- **`Authority`** lets the handler check issuer, lifetime and signature, with the keys fetched and rotated from the pool's discovery document. Never build the key URL by hand.
+- **`ValidAlgorithms`** accepts RS256 only, the algorithm Cognito signs with. **`ClockSkew`** is 30 seconds, because the default of 5 minutes keeps an expired token alive that long.
 
-A machine app client (with secret) requests an access token carrying resource-server scopes:
+### Endpoints and caller
+
+`app.UseAuthentication()` and then `app.UseAuthorization()` stand before the endpoints. An endpoint names its policy with `.RequireAuthorization("stock:read")` or `[Authorize(Policy = "stock:read")]`; a bare `[Authorize]` lets in every signed-in user. A public one, such as a health check, says `.AllowAnonymous()`.
 
 ```csharp
-public sealed class CognitoM2MTokenService(IHttpClientFactory http, IMemoryCache cache, IConfiguration cfg)
+public sealed record CurrentUser(string? Subject, IReadOnlyList<string> Groups, IReadOnlyList<string> Scopes)
 {
-    public async Task<string> GetTokenAsync(string scope, CancellationToken ct)
-    {
-        var key = $"cognito-m2m:{scope}";
-        if (cache.TryGetValue<string>(key, out var cached) && cached is not null) return cached;
-
-        using var client = http.CreateClient();
-        var basic = Convert.ToBase64String(
-            Encoding.ASCII.GetBytes($"{cfg["Cognito:M2M:ClientId"]}:{cfg["Cognito:M2M:ClientSecret"]}"));
-        client.DefaultRequestHeaders.Authorization = new("Basic", basic);
-
-        var resp = await client.PostAsync(
-            $"{cfg["Cognito:HostedDomain"]}/oauth2/token",         // hosted-UI domain, NOT the issuer
-            new FormUrlEncodedContent(new Dictionary<string, string>
-            {
-                ["grant_type"] = "client_credentials",
-                ["scope"]      = scope,                            // resource-server scope; NO "audience"
-            }), ct);
-
-        resp.EnsureSuccessStatusCode();
-        var payload = await resp.Content.ReadFromJsonAsync<TokenResponse>(cancellationToken: ct)
-                      ?? throw new InvalidOperationException("Empty token response");
-        cache.Set(key, payload.AccessToken, TimeSpan.FromSeconds(payload.ExpiresIn - 60));
-        return payload.AccessToken;
-    }
-
-    private sealed record TokenResponse(
-        [property: JsonPropertyName("access_token")] string AccessToken,
-        [property: JsonPropertyName("expires_in")]   int    ExpiresIn);
+    public static CurrentUser From(ClaimsPrincipal user) => new(
+        user.FindFirstValue("sub"),
+        [.. user.FindAll("cognito:groups").Select(claim => claim.Value)],
+        user.FindFirstValue("scope")?.Split(' ') ?? []);
 }
 ```
 
-Attach via a `DelegatingHandler` on the typed downstream client (same shape as `backend/dotnet/skills/auth0`'s Client Credentials section). Each downstream gets its own machine app client — never share a secret. Client-credentials tokens have **no user**, so `cognito:groups` is absent; authorize them by scope.
+Handlers take the caller from `ClaimsPrincipal`, never by parsing the token again: the principal exists only after validation. Two things surprise people:
 
-## Rules
+- **The access token has no `email`** unless a pre token generation trigger adds it. Look the user up by `sub`.
+- **A user who signs in through the Cognito API**, and not through the pool's OAuth endpoints, gets only the scope `aws.cognito.signin.user.admin`. Authorize such a client by group.
 
-- Issuer = the user-pool URL; **JWKS auto-discovered** — never build the JWKS URI by hand.
-- **`ValidateAudience = false`** (no `aud`) — instead enforce **`token_use == "access"`** and an **allow-list of `client_id`s** in `OnTokenValidated`.
-- Authorize by **resource-server scope** on the `scope` claim (`[Authorize(Policy=…)]`), roles by **`cognito:groups`** — never string-branch in handlers.
-- Reject **ID tokens used as bearer** (they have `token_use == "id"`, an `aud`, and no `scope`).
-- HTTPS metadata required; clock skew capped at 30s.
-- Config via `Cognito:*` in `appsettings.json` + env vars; the M2M client secret in Secrets Manager / Key Vault only.
-- Outbound M2M uses `{hostedDomain}/oauth2/token` with the `scope` param + Basic client auth; cache at `expires_in - 60s`.
+## Outbound: Client Credentials (M2M)
 
-## What NOT to do
+One machine app client per downstream API, so that a leaked secret opens one door only.
 
-- No `ValidateAudience = true` against a Cognito access token — it has no `aud`; auth will always fail or silently mis-validate.
-- No skipping the `token_use` check — it's the only guard against an ID token being replayed as an access token.
-- No `audience` param on the M2M token request — Cognito uses `scope`, not `audience`.
-- No `HS256` — Cognito issues RS256; reject anything else.
-- No reading the raw JWT in business code — use `ClaimsPrincipal`.
-- No M2M token request per call — cache and renew before expiry.
-- No client secret in `appsettings.json` or the client credentials on a public/SPA client.
-- No `[Authorize]` without a policy on an endpoint that needs a specific scope.
+```csharp
+public sealed class InventoryOptions
+{
+    [Required] public required Uri BaseUrl { get; init; }
+    [Required] public required Uri TokenUrl { get; init; }
+    [Required] public required string Scope { get; init; }
+    [Required] public required string ClientId { get; init; }
+    [Required] public required string ClientSecret { get; init; }
+}
+```
+
+`TokenUrl` is on the pool's domain (`https://<domain>/oauth2/token`), not on the issuer. `ClientSecret` comes from Secrets Manager or an environment variable, never from `appsettings.json`.
+
+### One token for all callers
+
+```csharp
+public sealed class InventoryTokenProvider(
+    IHttpClientFactory clients,
+    IOptions<InventoryOptions> inventory,
+    TimeProvider clock) : IDisposable
+{
+    private static readonly TimeSpan RefreshMargin = TimeSpan.FromSeconds(60);
+    private readonly SemaphoreSlim _refresh = new(1, 1);
+    private volatile CachedToken? _token;
+
+    public async Task<string> GetTokenAsync(CancellationToken ct)
+    {
+        if (FreshToken() is { } cached)
+            return cached.Value;
+
+        await _refresh.WaitAsync(ct);
+        try
+        {
+            return (FreshToken() ?? (_token = await RequestTokenAsync(ct))).Value;
+        }
+        finally
+        {
+            _refresh.Release();
+        }
+    }
+
+    public void Dispose() => _refresh.Dispose();
+
+    private CachedToken? FreshToken() => _token is { } token && clock.GetUtcNow() < token.RefreshAt ? token : null;
+
+    private async Task<CachedToken> RequestTokenAsync(CancellationToken ct)
+    {
+        var requestedAt = clock.GetUtcNow();
+        using var client = clients.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(
+            Encoding.ASCII.GetBytes($"{inventory.Value.ClientId}:{inventory.Value.ClientSecret}")));
+        using var body = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["grant_type"] = "client_credentials",
+            ["scope"] = inventory.Value.Scope,
+        });
+        using var response = await client.PostAsync(inventory.Value.TokenUrl, body, ct);
+        response.EnsureSuccessStatusCode();
+        var token = await response.Content.ReadFromJsonAsync<TokenResponse>(ct)
+            ?? throw new InvalidOperationException("The token endpoint returned an empty body.");
+        return new CachedToken(token.AccessToken, requestedAt.AddSeconds(token.ExpiresIn) - RefreshMargin);
+    }
+
+    private sealed record CachedToken(string Value, DateTimeOffset RefreshAt);
+
+    private sealed record TokenResponse(
+        [property: JsonPropertyName("access_token"), JsonRequired] string AccessToken,
+        [property: JsonPropertyName("expires_in"), JsonRequired] int ExpiresIn);
+}
+```
+
+- **One request at a time.** When the token runs out, every waiting call would ask for its own. The gate lets one ask, and the second look inside it gives the others the new token.
+- **It refreshes a minute before expiry**, so a token does not die on its way to the downstream API. Cognito's shortest token lives 5 minutes.
+- A failed request is not stored: the next caller asks again.
+- With several downstream APIs, give each its own provider and handler. One token never serves two scopes.
+
+### Registration
+
+```csharp
+public sealed class InventoryTokenHandler(InventoryTokenProvider tokens) : DelegatingHandler
+{
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await tokens.GetTokenAsync(ct));
+        return await base.SendAsync(request, ct);
+    }
+}
+```
+
+```csharp
+services.AddOptions<InventoryOptions>().BindConfiguration("Inventory").ValidateDataAnnotations().ValidateOnStart();
+services.TryAddSingleton(TimeProvider.System);
+services.AddSingleton<InventoryTokenProvider>();
+services.AddTransient<InventoryTokenHandler>();
+services.AddHttpClient<IInventoryClient, InventoryClient>((provider, client) =>
+        client.BaseAddress = provider.GetRequiredService<IOptions<InventoryOptions>>().Value.BaseUrl)
+    .AddHttpMessageHandler<InventoryTokenHandler>()
+    .AddOutboundResilience();
+```
+
+- **The handler is registered itself, as transient.** `AddHttpMessageHandler<T>` only resolves it; without the registration the first call throws.
+- **`AddOutboundResilience` sets the timeouts and the retries**, 5 seconds in all: `../concurrency/SKILL.md`, "Outbound calls". It comes after the token handler, so that one token serves every attempt.
+- **The provider is a singleton**, or each scope would hold a token of its own. It takes `IHttpClientFactory` and not a typed client, which a singleton would keep past its handler's lifetime.
+- An API that receives such a token authorizes it by scope: it has no `username` and no `cognito:groups`, and its `sub` is the client id.
+
+## Tests
+
+In a unit test: an empty list and a blank entry stop the host from starting; a token of an unknown client, a token without a client and an ID token are refused; a known client is accepted; the fallback policy refuses an anonymous principal; fifty callers with a held-back token endpoint make one request. Sign the test tokens with a local RSA key, and give `JwtBearerOptions.ConfigurationManager` a `StaticConfigurationManager<OpenIdConnectConfiguration>` that holds it. Responses over HTTP (401, 403) belong to the `qa-api-dotnet` peer.
 
 ## Generation steps
 
-1. Confirm region + pool id (per env), allowed `client_id`s, resource server + scopes, and any outbound M2M targets.
-2. Install `Microsoft.AspNetCore.Authentication.JwtBearer`; add `AddJwtBearer` with `Authority = issuer`, `ValidateAudience = false`, and the `OnTokenValidated` `token_use`/`client_id` guard.
-3. Add `AddAuthorization` policies — scope-based (`HasScope`) and group-based (`RequireRole`).
-4. `UseAuthentication()` + `UseAuthorization()`; guard endpoints with `.RequireAuthorization("…")`.
-5. If outbound M2M is needed: add `CognitoM2MTokenService` + a `DelegatingHandler` on the typed client.
-6. Smoke: call `/me` with a fresh access token → confirm `scopes`/`groups`; present an ID token → expect 401 (`token_use` guard).
+1. Settle the four inputs. Done when each endpoint has a scope or group or is on the public list.
+2. Add the package, the options and the registration, with one policy per scope or group.
+3. Add `UseAuthentication()` and then `UseAuthorization()`, and give each endpoint its policy.
+4. For a downstream API: options, provider, handler, registration.
+5. Write the tests above. Report what they do not cover, such as the pool's own settings, as unverified.

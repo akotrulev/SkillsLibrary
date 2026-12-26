@@ -1,21 +1,21 @@
 ---
 name: patterns-apply
-description: Use when scaffolding a design pattern into a C#/.NET repo (strategy, repository, MediatR handler). Triggers "scaffold strategy in C#". Not for explanations (patterns).
+description: Use when scaffolding a design pattern into a C#/.NET repo (strategy, decorator, repository, command handler). Triggers "scaffold strategy in C#". Not for explanations (patterns).
 disable-model-invocation: true
 ---
 
 # .NET Design Patterns — Generator
 
-Scaffolds pattern implementations into a .NET codebase — **.NET 10 primary, 8/9 supported**. Each pattern lands as constructor-injected services with nullable reference types on, immutable records where applicable, and one logical change per file. Hooks into the project's DI container and produces tests alongside the implementation.
+Scaffolds pattern implementations into a .NET codebase. Each lands as constructor-injected services with nullable reference types on, immutable records where they fit, and tests beside the implementation. Hooks into the project's DI container.
 
 ## Version policy
 
-**First act: detect the target project's `<TargetFramework>`** (check the `.csproj`) and key generated code to what's detected — never up-level a net8/net9 project to a net10-only API, and never flag a down-level project for lacking one. Everything in this file (primary constructors, keyed DI, records, `required`/`init`) works unmodified on 8, 9, and 10 unless noted otherwise.
+**First act: detect the target project's `<TargetFramework>`** and key the generated code to it. **.NET 10 LTS is primary and .NET 11 STS is supported. .NET 8 and 9 are out of support since 2026-11-10:** match the project's framework, report it as a finding, never start new work on it, and never raise it unasked. The recipes use nothing newer than .NET 8, except the ids inside `Order.Place` (`Guid.CreateVersion7` is .NET 9+).
 
 ## Inputs needed
 
-1. **Pattern** to scaffold (Strategy, Decorator, Repository, Specification, Factory, Mediator/Handler, Options, Pipeline/Chain)
-2. **Domain** + **concrete variants** (for Strategy: which algorithms; for Decorator: which behaviors)
+1. **Pattern** to scaffold (Strategy, Decorator, Repository, Specification, Factory, Handler, Options, Pipeline)
+2. **Domain** + **concrete variants** (for Strategy: which algorithms; for Decorator: which behavior)
 3. **Target project** and folder layout (`Application/` vs `Domain/` vs `Infrastructure/` — Onion / Clean Arch boundaries)
 4. **DI container** in use (`Microsoft.Extensions.DependencyInjection`, Autofac, etc.) — Microsoft default unless told otherwise
 5. **Existing call site** to refactor (paste or path) — anchors the rename / extraction
@@ -24,135 +24,172 @@ Scaffolds pattern implementations into a .NET codebase — **.NET 10 primary, 8/
 
 ### Strategy
 
-1. Define the abstraction: `public interface I<Verb>Strategy { Task<TResult> ExecuteAsync(TInput input, CancellationToken ct); }`
-2. One file per concrete strategy under `Application/Strategies/{Domain}/`
-3. Register all in DI with **named** or **keyed** services (`AddKeyedScoped`, available since .NET 8)
-4. Replace the `switch` at the call site with a resolver: `_strategies[input.Type]`
-5. Add a test fixture per strategy + one for the resolver — conventions in `backend/dotnet/skills/unit-testing`
+1. Define the interface: the key each strategy answers to, and one operation. Make the operation async only when a strategy does I/O
+2. One file per strategy, beside the consumer
+3. Register each under the same interface
+4. Replace the `switch` at the call site with the consumer below; inject it, never `IServiceProvider`
+5. Test each strategy, and the consumer with a key nobody registered — conventions in `backend/dotnet/skills/unit-testing`
 
 ```csharp
-public interface IPricingStrategy
-{
-    Task<Money> CalculateAsync(Cart cart, CancellationToken ct);
-}
-
-services.AddKeyedScoped<IPricingStrategy, StandardPricing>("standard");
-services.AddKeyedScoped<IPricingStrategy, B2BPricing>("b2b");
-
-// Call site
-var strategy = _provider.GetRequiredKeyedService<IPricingStrategy>(cart.PricingMode);
-var price = await strategy.CalculateAsync(cart, ct);
+services.AddSingleton<IShippingStrategy, StandardShipping>();
+services.AddSingleton<IShippingStrategy, ExpressShipping>();
+services.AddSingleton<ShippingQuotes>();
 ```
+
+```csharp
+public sealed class ShippingQuotes(IEnumerable<IShippingStrategy> strategies)
+{
+    private readonly Dictionary<ShippingMethod, IShippingStrategy> _byMethod = strategies.ToDictionary(s => s.Method);
+
+    public long FeeMinor(ShippingMethod method, Parcel parcel) =>
+        _byMethod.TryGetValue(method, out var strategy)
+            ? strategy.FeeMinor(parcel)
+            : throw new ArgumentOutOfRangeException(nameof(method), method, "No strategy is registered for this method.");
+}
+```
+
+Two strategies with one key throw when the consumer is built. A strategy that needs a `DbContext` makes the whole family scoped, the consumer included.
 
 ### Decorator
 
-1. Decorator implements the same interface and takes the inner instance via the constructor
-2. Register inner first, then decorate via `Scrutor` (`services.Decorate<IFoo, FooLoggingDecorator>()`) or manual factory
-3. One concern per decorator — logging, retry, caching, validation, metrics; don't fuse two
-4. Order matters and must be documented: cache → retry → logging → real impl (cache outermost, real impl innermost)
+1. The decorator implements the same interface and takes the inner instance through the constructor
+2. Register the inner class as itself and the decorator as the interface, by hand as below. `Scrutor` (`services.Decorate<IFoo, LoggingFoo>()`, MIT) pays off once several are stacked
+3. One concern per decorator: logging, retry, caching, validation or metrics
+4. State the order. From the outside in: cache → retry → logging → the real one, so a hit skips the retries and every attempt is logged
 
 ```csharp
-public sealed class OrderServiceLoggingDecorator(IOrderService inner, ILogger<IOrderService> log) : IOrderService
+public sealed class RetryingPriceCatalog(
+    IPriceCatalog inner, [FromKeyedServices("price-reads")] ResiliencePipeline retry) : IPriceCatalog
 {
-    public async Task<Order> PlaceAsync(NewOrder o, CancellationToken ct)
-    {
-        log.LogInformation("Placing order for {CustomerId}", o.CustomerId);
-        var result = await inner.PlaceAsync(o, ct);
-        log.LogInformation("Placed order {OrderId}", result.Id);
-        return result;
-    }
-}
+    public async Task<long?> FindPriceMinorAsync(Guid productId, CancellationToken ct) =>
+        await retry.ExecuteAsync(async token => await inner.FindPriceMinorAsync(productId, token), ct);
 
-services.AddScoped<IOrderService, OrderService>();
-services.Decorate<IOrderService, OrderServiceLoggingDecorator>();
-services.Decorate<IOrderService, OrderServiceRetryDecorator>();
+    public Task ChangePriceAsync(Guid productId, long priceMinor, CancellationToken ct) =>
+        inner.ChangePriceAsync(productId, priceMinor, ct);
+}
 ```
+
+```csharp
+public static IServiceCollection AddPriceCatalog<TCatalog>(this IServiceCollection services)
+    where TCatalog : class, IPriceCatalog
+{
+    services.AddResiliencePipeline("price-reads", pipeline => pipeline.AddRetry(new RetryStrategyOptions
+    {
+        ShouldHandle = new PredicateBuilder().Handle<TimeoutException>(),
+        MaxRetryAttempts = 2,
+        Delay = TimeSpan.FromMilliseconds(100),
+        BackoffType = DelayBackoffType.Exponential,
+        UseJitter = true,
+    }));
+    services.AddScoped<TCatalog>();
+    services.AddScoped<IPriceCatalog>(provider =>
+        ActivatorUtilities.CreateInstance<RetryingPriceCatalog>(provider, provider.GetRequiredService<TCatalog>()));
+    return services;
+}
+```
+
+**Only the read is retried.** A timeout does not say whether the work was done: a write that committed just before it would run twice, and an order would be placed twice. A write is retried only when the receiver recognises the repeat, through an idempotency key it stores with the result: `../concurrency/references/outbox-and-messaging.md`, "A create that clients repeat".
+
+The pipeline comes from `Polly.Extensions`. A typed `HttpClient` needs no such decorator: its retries belong to the resilience handler on the client (`../concurrency/SKILL.md`, "Outbound calls"). EF Core has its own retry policy (`database-code`).
 
 ### Repository (only when there is a real abstraction need)
 
 Do **not** wrap EF Core just to "have a repository". Only generate when:
-- There are multiple data sources behind one logical store (EF + cache + API), OR
-- The query language is too leaky for the domain layer to call directly, OR
-- A clear set of named queries earns the type
+- The application layer may not reference EF Core, by the project's own layering, OR
+- There are multiple data sources behind one logical store (EF + API)
 
 ```csharp
 public interface IOrderRepository
 {
-    Task<Order?> GetAsync(OrderId id, CancellationToken ct);
-    Task<IReadOnlyList<Order>> FindByCustomerAsync(CustomerId customerId, int take, CancellationToken ct);
-    Task AddAsync(Order order, CancellationToken ct);
+    Task<Order?> FindAsync(Guid id, CancellationToken ct);
+    Task<IReadOnlyList<Order>> RecentAsync(Guid customerId, int take, CancellationToken ct);
+    void Add(Order order);
+    Task SaveAsync(CancellationToken ct);
 }
 ```
 
-Implementation file uses `DbContext` via constructor injection. Add a unit-of-work only when crossing multiple repositories in one transaction is a real requirement.
+`Add` stages and `SaveAsync` commits; the handler calls it once, at the end. Every list has a limit. The implementation is in [`pattern-guide`](../pattern-guide/SKILL.md).
 
 ### Specification
 
-For repository queries that combine in non-trivial ways (`active && in-region && not-recently-contacted`), generate `Specification<T>` with `And`/`Or`/`Not` composition. Compile to `Expression<Func<T, bool>>` for EF Core to translate.
+For query conditions combined in non-trivial ways (`active && in-region && not-recently-contacted`), generate `Specification<T>` with `And`/`Or`/`Not` composition over `Expression<Func<T, bool>>`, which EF Core can translate. Two or three fixed combinations are named query methods instead.
 
-### Factory / Abstract Factory
+### Factory
 
-When `new X(...)` requires non-trivial decisions (which subtype, which dependencies), wrap in a factory interface that the call site asks. The factory itself uses DI for its dependencies.
+When building an object needs a value known only at run time, inject a factory that holds the services and takes that value. Choosing between registered variants is Strategy, not Factory.
 
 ```csharp
-public interface IPaymentGatewayFactory
+public sealed class CsvExportFactory(TimeProvider clock)
 {
-    IPaymentGateway Create(PaymentProvider provider);
-}
-
-internal sealed class PaymentGatewayFactory(IServiceProvider sp) : IPaymentGatewayFactory
-{
-    public IPaymentGateway Create(PaymentProvider provider) => provider switch
-    {
-        PaymentProvider.Stripe => sp.GetRequiredService<StripeGateway>(),
-        PaymentProvider.Adyen  => sp.GetRequiredService<AdyenGateway>(),
-        _ => throw new ArgumentOutOfRangeException(nameof(provider)),
-    };
+    public CsvExport Create(Stream destination) => new(destination, clock);
 }
 ```
 
-### Mediator + Command/Query Handler (MediatR)
+Use the platform's own where there is one: `IHttpClientFactory`, `IDbContextFactory<T>`. Add an interface when a test must replace the product.
 
-Only when the project has earned CQRS — a real read-vs-write asymmetry, > ~30 endpoints, or cross-cutting concerns that benefit from pipeline behaviors. State the reason in a comment on the request.
+### Handler
+
+One plain class per use case, injected directly. **It saves what it changed**: `Add` alone stores nothing, and nothing fails to tell you.
 
 ```csharp
-public sealed record PlaceOrder(CustomerId Customer, IReadOnlyList<Line> Lines) : IRequest<OrderId>;
-
-internal sealed class PlaceOrderHandler(IOrderRepository repo, IClock clock) : IRequestHandler<PlaceOrder, OrderId>
+public sealed class PlaceOrderHandler(OrdersDbContext db, TimeProvider clock)
 {
-    public async Task<OrderId> Handle(PlaceOrder request, CancellationToken ct)
+    public async Task<Guid> HandleAsync(PlaceOrder command, CancellationToken ct)
     {
-        var order = Order.Place(request.Customer, request.Lines, clock.UtcNow);
-        await repo.AddAsync(order, ct);
+        var order = Order.Place(
+            command.CustomerId, command.Currency, command.ExchangeRate, command.Lines, clock.GetUtcNow());
+        db.Orders.Add(order);
+        await db.SaveChangesAsync(ct);
         return order.Id;
     }
 }
 ```
 
-Pipeline behaviors (`IPipelineBehavior<,>`) are the right place for cross-cutting validation / logging / metrics — not the handler.
+- The command carries every value that changes the result, the currency included. The caller looks up prices and the exchange rate on the server; they are never bound from the request body.
+- Register it with `services.AddScoped<PlaceOrderHandler>()`. The endpoint takes the handler as a parameter and passes its `CancellationToken`.
+
+**When a second cross-cutting concern arrives** (logging and validation, say), give the handlers one interface and put each concern in a decorator:
+
+```csharp
+public interface ICommandHandler<in TCommand, TResult>
+{
+    Task<TResult> HandleAsync(TCommand command, CancellationToken ct);
+}
+```
+
+```csharp
+services.AddScoped<ICommandHandler<RefundPayment, RefundResult>, RefundPaymentHandler>();
+services.Decorate(typeof(ICommandHandler<,>), typeof(LoggingHandler<,>));
+```
+
+`Decorate` is Scrutor's. It wraps the handlers registered above it, so it comes last.
+
+**A project on MediatR keeps it:** write an `IRequestHandler<,>` and put cross-cutting work in its `IPipelineBehavior<,>`. Do not add MediatR to a project without it, and do not raise it past 12.x unasked: 13 changed the licence (`pattern-guide`, Handler).
 
 ### Options pattern
 
-Replace scattered `IConfiguration["..."]` reads with strongly-typed options bound from configuration, validated at startup.
+Replace scattered `IConfiguration["..."]` reads with strongly-typed options, validated at startup.
 
 ```csharp
 public sealed class OrdersOptions
 {
-    [Required] public required string PricingMode { get; init; }
+    [Required] public required string SupportEmail { get; init; }
     [Range(1, 1000)] public int MaxLines { get; init; } = 100;
 }
+```
 
+```csharp
 services.AddOptions<OrdersOptions>()
-    .Bind(configuration.GetSection("Orders"))
+    .BindConfiguration("Orders")
     .ValidateDataAnnotations()
     .ValidateOnStart();
 ```
 
-Inject as `IOptions<OrdersOptions>` (root scope), `IOptionsSnapshot<>` (per-scope reload), or `IOptionsMonitor<>` (singletons that need live updates) — pick based on the consumer's lifetime.
+Inject `IOptions<OrdersOptions>` by default (one value for the life of the process), `IOptionsSnapshot<>` where each request must see a changed file, or `IOptionsMonitor<>` in a singleton that must.
 
 ### Pipeline / Chain of Responsibility
 
-For request preprocessing (auth → throttle → validate → handle): use ASP.NET Core middleware for HTTP-shaped pipelines, MediatR `IPipelineBehavior<,>` for command pipelines, or a hand-rolled chain for in-process stages. Don't reinvent middleware.
+For HTTP (auth → throttle → validate → handle) use ASP.NET Core middleware or endpoint filters. For commands, stack decorators. In-process stages with a fixed order are a list of calls in one method; write a chain only when the stages are chosen at run time.
 
 ## Module boundaries
 
@@ -160,29 +197,22 @@ For a modular monolith built to be split later (the system plan skeleton's `Modu
 
 - **One public API per module.** `I<Module>Api` and its DTO records live in the module's root namespace (`Shop.Modules.Orders`); an entity never crosses it. Every other type is `internal` and sits in `Shop.Modules.Orders.Internal`. `internal` only stops a reach-in across assemblies, so a single-assembly monolith leans on the architecture test below; split a module into its own project when the compiler should enforce it.
 - **One schema and one `DbContext` per module.** `modelBuilder.HasDefaultSchema("orders")` and `o.MigrationsHistoryTable("__EFMigrationsHistory", "orders")`. A module holds another module's id as a plain column — no navigation property to a foreign entity, no foreign key into its schema, no `Include` across modules.
-- **A call between modules** is a constructor-injected `I<Other>Api`. **An event** is a record in the publisher's root namespace, raised through a plain in-process dispatcher, and only when a second consumer or "must not fail the publisher" earns it; no message bus.
+- **A call between modules** is a constructor-injected `I<Other>Api`. **An event** is a record in the publisher's root namespace, raised through a plain in-process dispatcher, and only when a second consumer or "must not fail the publisher" earns it; no message bus. It lives in memory: a crash after the commit loses it. **An event that may not be lost is a row saved with the change**, the outbox: `../concurrency/references/outbox-and-messaging.md`, which also works inside one process.
 - **One DI extension per module** (`AddOrdersModule`) and one test folder per module.
-- **The architecture test** fails the build on a reach-in. It uses `TngTech.ArchUnitNET` with `TngTech.ArchUnitNET.NUnit`, loads the architecture once, and runs with the unit tests. (NetArchTest.Rules has had no release since 2021 — do not use it.) `ResideInNamespace` is shown with the full namespace; confirm in the installed ArchUnitNET version whether sub-namespaces match, which is why the internals stay in one flat `.Internal` namespace per module.
+- **The architecture test** fails the build on a reach-in. It uses `TngTech.ArchUnitNET` with `TngTech.ArchUnitNET.NUnit`, loads the architecture once, and runs with the unit tests. (NetArchTest.Rules has had no release since 2021 — do not use it.) Match namespaces by pattern: `ResideInNamespace` compares the whole name, so a type in `Shop.Modules.Orders.Internal.Pricing` would pass unseen.
 
 ```csharp
-using ArchUnitNET.Domain;
-using ArchUnitNET.Loader;
-using ArchUnitNET.NUnit;
-using static ArchUnitNET.Fluent.ArchRuleDefinition;
-
-[TestFixture]
 public sealed class ModuleBoundaryTests
 {
     private static readonly Architecture Architecture =
-        new ArchLoader().LoadAssemblies(typeof(Program).Assembly).Build();
+        new ArchLoader().LoadAssemblies(typeof(IOrdersApi).Assembly).Build();
 
     [TestCase("Billing", "Orders")]
     [TestCase("Orders", "Billing")]
     public void Should_NotDependOnInternals_When_ModuleCallsAnotherModule(string caller, string owner)
     {
-        var callerTypes = Types().That().ResideInNamespace($"Shop.Modules.{caller}")
-            .Or().ResideInNamespace($"Shop.Modules.{caller}.Internal");
-        var ownerInternals = Types().That().ResideInNamespace($"Shop.Modules.{owner}.Internal");
+        var callerTypes = Types().That().ResideInNamespaceMatching($@"^Shop\.Modules\.{caller}(\.|$)");
+        var ownerInternals = Types().That().ResideInNamespaceMatching($@"^Shop\.Modules\.{owner}\.Internal(\.|$)");
 
         Types().That().Are(callerTypes).Should().NotDependOnAny(ownerInternals)
             .Because($"{caller} may use {owner} only through its public API")
@@ -191,7 +221,7 @@ public sealed class ModuleBoundaryTests
 }
 ```
 
-Add one `TestCase` per ordered module pair when a module is added; the first contract task writes the fixture, and a later task that needs a new dependency calls the owner's public API instead of editing the test.
+Add one `TestCase` per ordered module pair when a module is added; the first contract task writes the fixture, and a later task that needs a new dependency calls the owner's public API instead of editing the test. A misspelled caller fails the test; a misspelled owner passes, so copy the names from the folders. The usings are `ArchUnitNET.Domain`, `.Loader`, `.NUnit` and `static ArchUnitNET.Fluent.ArchRuleDefinition`.
 
 ## Rules
 
@@ -201,11 +231,11 @@ The standards this skill's output must meet are the be-dotnet rule files, not a 
 
 For every pattern, produce:
 
-1. The contract (interface or abstract record) in `Domain/` or `Application/Contracts/`
+1. The contract, where the pattern has one, in `Domain/` or `Application/Contracts/`
 2. Concrete implementations one per file in the matching `Application/<Pattern>/` or `Infrastructure/`
 3. A DI extension `Add<Feature>(this IServiceCollection)` registering all of them
    - **In a modular monolith** the first scaffold also produces the module folders, the `I<Module>Api` per module, a `DbContext` with its schema each, and the architecture-test fixture (Module boundaries)
-4. Unit-test fixture(s) for every logic-bearing type produced — **conventions, seams, and doubles policy live in `backend/dotnet/skills/unit-testing`** (NUnit 4 + NSubstitute, `Assert.That` + `Assert.Multiple`). Once the pattern is reachable over HTTP, the contract/integration layer is the **peer** `qa-api-dotnet`'s
+4. Unit-test fixture(s) for every logic-bearing type produced — **conventions, seams, and doubles policy live in `backend/dotnet/skills/unit-testing`** (NUnit + NSubstitute, `Assert.That` + `Assert.Multiple`). Once the pattern is reachable over HTTP, the contract/integration layer is the **peer** `qa-api-dotnet`'s
 
 ## Validation
 

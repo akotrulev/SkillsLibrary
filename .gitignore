@@ -7,3 +7,7 @@ node_modules/tools/mission-control/
 
 product/bundled/notebooklm/data/
 product/bundled/notebooklm/.venv/
+tools/dotnet-samples/**/bin/
+tools/dotnet-samples/**/obj/
+tools/dotnet-samples/**/*.received.*
+backend/dotnet/evals/results/

@@ -82,15 +82,18 @@ Before merging:
 
 ## Evals
 
-An eval suite answers what the checkers cannot: does Claude write better code with the plugin than without it? Only `fe-react` has one: eight cases in `frontend/react/evals/`. The scores so far, and how to read them, are in its `RESULTS.md`.
+An eval suite answers what the checkers cannot: does Claude write better code with the plugin than without it? Two plugins have one, of eight cases each:
+
+- `fe-react`, in `frontend/react/evals/`. The scores so far, and how to read them, are in its `RESULTS.md`; the notes below come from it.
+- `be-dotnet`, in `backend/dotnet/evals/`. It has not run yet. Its commands (`Bash` and a judge model are needed too), its cases and how to read a score are in its `README.md`.
 
 ```bash
 python3 tools/plugin-eval.py fe-react --ref <commit> --evals frontend/react/evals -- \
   --runs 2 --max-cost-usd 25 --model claude-sonnet-5-6 --allow-tools Write Edit --scaffold --no-publish --trust-plugin -j 4
 ```
 
-- **When:** only when the owner asks. A change to a `fe-react` skill, rule file or agent does not re-run the suite by itself; report its effect as unverified.
-- **What it costs:** it spends the owner's Claude subscription. The first full run (32 runs, 2026-12-26) came to $3.99 at list price and took about 7 minutes; `--max-cost-usd` stops a run that goes past its ceiling. To check one case, add `--case <name>` and lower the ceiling to 5.
+- **When:** only when the owner asks. A change to a skill, rule file or agent of these plugins does not re-run the suite by itself; report its effect as unverified.
+- **What it costs:** it spends the owner's Claude subscription. The first full run of `fe-react` (32 runs, 2026-12-26) came to $3.99 at list price and took about 7 minutes; `--max-cost-usd` stops a run that goes past its ceiling. To check one case, add `--case <name>` and lower the ceiling to 5.
 - **What is tested:** the plugin at `--ref`, so commit the change first. The cases come from the working tree. To compare before and after, run two commits with identical options and cases.
 - **After the run:** exit code 1 is normal, it means a case scored below 1.00. The results are in a temporary folder whose path is printed last; copy the scores, the commit and the cost into `RESULTS.md`. With two runs per case, a difference of one check is noise.
 - **A new case** is a folder with `prompt.md`, `graders/*.md` and, when it starts from code, `case.yaml` and `fixture.sh`; copy an existing one. Never change a grader and the plugin in the same comparison.

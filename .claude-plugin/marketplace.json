@@ -1097,7 +1097,7 @@
     },
     {
       "name": "be-dotnet",
-      "description": "Self-contained senior .NET backend developer plugin (.NET 10 primary, 8/9 supported) for design-pattern application, EF Core persistence, and Auth0/Cognito service-side auth. Covers explaining patterns (Strategy, Decorator, Repository, CQRS/MediatR, Factory, Specification, Options, Pipeline, Saga, Outbox), scaffolding them into a codebase with constructor injection / async-all-the-way / nullable reference types, EF Core persistence (DbContext design, configurations, migrations, query patterns, optimistic concurrency, bulk operations), dev-side unit testing of that logic (NUnit 4 + NSubstitute + FakeTimeProvider, in-process only — no HTTP, no container, no real database), Auth0/Cognito JWT bearer validation + RBAC + Client Credentials M2M, and reviewing existing code for pattern misuse, DI/async violations, and layering bleeds — end-to-end or any single step. Bundles the language-agnostic pattern reference/reviewer, and the full observability toolkit (OpenTelemetry + Serilog structured logging + Loki/Tempo/Prometheus-Mimir backend + LogQL/PromQL + Grafana dashboards), plus the step-by-step be-dotnet orchestrator and observability-engineer-dotnet agents and a one-call read-only conformance audit (/be-dotnet:audit) that sweeps an existing service against every convention above into a saved, re-runnable findings report — install just this one plugin for a complete .NET backend toolkit. The developer-workflow skills and the read-only code audit (/engineering:audit) arrive through the `engineering` plugin this one depends on. The whole-application solution-planner (/product:plan-system), the documenter and feature-documenter agents that reverse-engineer guides from existing code — the user's tasks for every role (administrators included), the analyst's rules and calculations, the product owner's summary, open questions with answers and a delivery note per plan, with screenshots when an environment is given (/product:document-system, /product:document-feature) are in the `product` plugin, which a project enables itself.",
+      "description": "Self-contained senior .NET backend developer plugin (.NET 10 LTS primary, 11 STS supported; 8 and 9 are out of support, so a project on them is matched and reported). Covers ASP.NET Core APIs (a whole service host, validation, one error shape, paging, limits, health checks, and secure coding for outgoing URLs, paths, uploads, webhooks and personal data); patterns when they are earned (worked Strategy, Repository and plain handler classes, recipes for Decorator, Factory, Specification, Options and pipelines, decision guides); EF Core persistence on PostgreSQL and SQL Server (configurations, an index for every query, keyset paging, concurrency tokens, transactions under retries, bulk load, migrations, tenants in one database, an audit trail); caching with HybridCache, output caching and ETags; performance work with a number before and after; background jobs, an outbox, idempotent consumers, timeouts and retries; money, rounding, time zones and business days; Auth0 and Cognito token validation, policies and Client Credentials; and dev-side unit tests of that logic (NUnit 4, NSubstitute, FakeTimeProvider, in-process only). Nine path-scoped rule files, one of them an analyzer table, are installed by /be-dotnet:rules and read by the reviewer, and /be-dotnet:audit sweeps a whole service against them, read-only, into a re-runnable findings report. Bundles the language-agnostic pattern catalog and architecture review, OpenTelemetry and Serilog for .NET with the shared Grafana backend, query and dashboard skills, and three agents: the step-by-step be-dotnet, the read-only be-dotnet-reviewer it starts for a risky change, and observability-engineer-dotnet. API and end-to-end tests belong to qa-dotnet. The developer-workflow skills and the read-only code audit (/engineering:audit) arrive through the `engineering` plugin this one depends on; planning and product documentation are in `product`, which a project enables itself.",
       "source": "./",
       "strict": false,
       "author": {
@@ -1120,6 +1120,11 @@
         "./backend/dotnet/skills/pattern-writer",
         "./backend/dotnet/skills/code-review",
         "./backend/dotnet/skills/database-code",
+        "./backend/dotnet/skills/caching",
+        "./backend/dotnet/skills/performance",
+        "./backend/dotnet/skills/api",
+        "./backend/dotnet/skills/concurrency",
+        "./backend/dotnet/skills/money-and-time",
         "./backend/dotnet/skills/unit-testing",
         "./backend/dotnet/skills/auth0",
         "./backend/dotnet/skills/cognito",
@@ -1141,6 +1146,7 @@
       ],
       "agents": [
         "./backend/dotnet/agents/be-dotnet.md",
+        "./backend/dotnet/agents/be-dotnet-reviewer.md",
         "./observability/agents/observability-engineer-dotnet.md"
       ]
     },

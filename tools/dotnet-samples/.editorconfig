@@ -1,0 +1,24 @@
+root = true
+
+[*.cs]
+indent_style = space
+indent_size = 4
+insert_final_newline = true
+
+dotnet_diagnostic.CA1031.severity = error
+dotnet_diagnostic.CA1827.severity = error
+dotnet_diagnostic.CA1828.severity = error
+dotnet_diagnostic.CA1849.severity = error
+dotnet_diagnostic.CA1851.severity = error
+dotnet_diagnostic.CA1852.severity = error
+dotnet_diagnostic.CA1869.severity = error
+dotnet_diagnostic.CA2016.severity = error
+dotnet_diagnostic.CA2200.severity = error
+dotnet_diagnostic.CA2254.severity = error
+dotnet_diagnostic.EF1002.severity = error
+dotnet_diagnostic.EF1003.severity = error
+dotnet_diagnostic.NUnit1012.severity = error
+dotnet_diagnostic.RS0030.severity = error
+dotnet_diagnostic.VSTHRD002.severity = error
+dotnet_diagnostic.VSTHRD100.severity = error
+dotnet_diagnostic.VSTHRD200.severity = suggestion
