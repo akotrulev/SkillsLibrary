@@ -1,3 +1,4 @@
+using System.Drawing;
 using OpenQA.Selenium.Appium;
 using OpenQA.Selenium.Interactions;
 
@@ -22,8 +23,8 @@ public static class GestureExtensions
 
     public static void Swipe(this AppiumDriver driver, int startX, int startY, int endX, int endY)
     {
-        var finger = new PointerInputDevice(PointerKind.Touch, "finger");
-        var swipe = new ActionSequence(finger);
+        PointerInputDevice finger = new(PointerKind.Touch, "finger");
+        ActionSequence swipe = new(finger);
         swipe.AddAction(finger.CreatePointerMove(CoordinateOrigin.Viewport, startX, startY, TimeSpan.Zero));
         swipe.AddAction(finger.CreatePointerDown(MouseButton.Touch));
         swipe.AddAction(finger.CreatePause(TimeSpan.FromMilliseconds(200)));
@@ -34,10 +35,10 @@ public static class GestureExtensions
 
     public static void Tap(this AppiumDriver driver, AppiumElement element)
     {
-        var area = element.Rect;
-        var finger = new PointerInputDevice(PointerKind.Touch, "finger");
-        var tap = new ActionSequence(finger);
-        tap.AddAction(finger.CreatePointerMove(CoordinateOrigin.Viewport, area.X + area.Width / 2, area.Y + area.Height / 2, TimeSpan.Zero));
+        Rectangle area = element.Rect;
+        PointerInputDevice finger = new(PointerKind.Touch, "finger");
+        ActionSequence tap = new(finger);
+        tap.AddAction(finger.CreatePointerMove(CoordinateOrigin.Viewport, area.X + (area.Width / 2), area.Y + (area.Height / 2), TimeSpan.Zero));
         tap.AddAction(finger.CreatePointerDown(MouseButton.Touch));
         tap.AddAction(finger.CreatePointerUp(MouseButton.Touch));
         driver.PerformActions(new List<ActionSequence> { tap });

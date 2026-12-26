@@ -93,16 +93,14 @@ public final class TraceparentFilter implements Filter {
 ```
 
 ```java
-protected RequestSpecification spec() {
-    return RestAssured.given()
-        .baseUri(baseUri)
-        .header("Authorization", "Bearer " + jwt)
+RequestSpecification spec = RestAssured.given()
+        .config(config)
+        .baseUri(Env.apiUrl())
         .filter(new TraceparentFilter())
         .filter(new AllureRestAssured());
-}
 ```
 
-`TraceparentFilter` goes before `AllureRestAssured`, so the recorded HTTP exchange shows the header.
+The whole class is the `BaseApiClient.java` asset of `qa/java/skills/api-project-setup`. `TraceparentFilter` goes before `AllureRestAssured`, so the recorded HTTP exchange shows the header.
 
 ## Rules
 

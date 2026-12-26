@@ -11,7 +11,7 @@ The tag after a rule is the severity a review reports: **blocker**, **major**, *
 
 - A console app, one scenario per file under `Scenarios/`, `Program.cs` only registers and runs; no NUnit `[Test]` wrapper and no NUnit or test-SDK package. *major*
 - Open-loop `Inject` / `RampingInject` by default; `KeepConstant` only to model a fixed concurrency cap, never for an RPS target. *major*
-- One `HttpClient` per scenario from `HttpClientFactory.Create()`, sent with `Http.CreateRequest` + `Http.Send` so metrics land; never `new HttpClient()` per iteration, never a second HTTP stack. Reuse the API suite's typed clients when composing with it. *major*
+- One `HttpClient` per scenario from `Http.CreateDefaultClient()`, sent with `Http.CreateRequest` + `SendRequest` so metrics land; never `new HttpClient()` per iteration, never a second HTTP stack. Reuse the API suite's typed clients when composing with it. *major*
 - `Step.Run` only to time each hop of a multi-hop scenario. *minor*
 - Every scenario has SLA-derived thresholds (p95/p99 latency, error rate), enforced with `WithThresholds` and a non-zero exit on breach; a run with none is unasserted. *major*
 - Load profile, base URL and tokens come from `appsettings.<env>.json` and environment variables, never hardcoded or logged. *blocker for a secret*

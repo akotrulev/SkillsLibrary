@@ -13,7 +13,7 @@ Automates the case forms `qa/manual/test-case-writer` writes under **Temporal** 
 1. **The case's technique and its *Environment needs*** — from the test-case document. No document: ask which job, which instant and timezone, which invariant.
 2. **The host mode**, detected from the suite, not asked: **in-process** when tests boot the app themselves (a `WebApplicationFactory<Program>` — the host `feature-flag-testing` pins flags in); **deployed** when tests only call the configured base URL through the typed RestSharp clients. A service that is not .NET (`api-project-setup/references/non-dotnet-service.md`) is always deployed: it has no in-process host.
 3. **The scheduler the product uses** — Hangfire, Quartz.NET, a `BackgroundService`, a Kubernetes `CronJob` — from the `.csproj` files and the job classes.
-4. **The invariant** the concurrency or duplicate case protects (`INV-…`), stated as a query the suite can run.
+4. **The invariant** the concurrency or duplicate case protects (`INV-…`), stated as a value the suite can read: from the API where it shows one, else a database query named in the project's rule file.
 
 ## Procedure
 
@@ -35,17 +35,17 @@ Resolve the job from the host's container, so its dependencies and the replaced 
 [Test]
 public async Task Should_ChargeAccruedCredits_When_MonthlyPostingRuns()
 {
-    MemberDto member = await members.SeedWithAccrualAsync(600L);
+    MemberDto member = await _memberSeeder.SeedWithAccrualAsync(600L);
     using IServiceScope scope = Factory.Services.CreateScope();
 
     await scope.ServiceProvider.GetRequiredService<MonthlyPostingJob>().PostAsync(CancellationToken.None);
 
-    ChargeRow charge = await DbWaits.WaitForRowAsync(
-        ct => ledgerProbe.ChargeForAsync(member.Id, ct), row => row.AmountMinor == 600L,
-        PostingBudget, TimeSpan.FromMilliseconds(100), logger);
+    ChargeDto charge = await _memberClient.GetLastChargeAsync(member.Id, HttpStatusCode.OK);
     Assert.That(charge.AmountMinor, Is.EqualTo(600L), $"charge for member {member.Id}");
 }
 ```
+
+The awaited call returns when the work is done, so nothing is polled. The charge is read through the API, which shows it.
 
 - **Plain job class or `IHostedService` with a public work method** — call that method, as above. A `BackgroundService` whose loop lives in `ExecuteAsync` is usually not invocable: do **not** start the host and wait for its timer. Ask the backend agent (`be-dotnet`) to extract the work into a method the host registers (a hook request) and defer the case.
 - **Hangfire** — `IRecurringJobManager.TriggerJob(recurringJobId)` from the host's container (`RecurringJob.Trigger` is obsolete since 1.7.31). It enqueues a background job and the schedule is untouched, so a Hangfire **server** must be running in the host (not every test host starts one) and the observable is polled. With no server, call the job's method on the resolved class instead. Job ids can be case-sensitive.
@@ -54,9 +54,22 @@ public async Task Should_ChargeAccruedCredits_When_MonthlyPostingRuns()
 
 #### Job on demand — deployed
 
-The test is the in-process one with the job call replaced by `adminClient.RunJob("monthly-posting", new RunJobDto("2026-03"), HttpStatusCode.Accepted)`; the poll and the assertion are unchanged.
+The trigger answers before the job has run, so the effect is polled with `WaitFor.Async` of `db-testing/connection`, whose probe may be a client call:
 
-`adminClient` is a typed `{Resource}Client` over the test-only trigger (`api-client-writer`). For a Kubernetes `CronJob`, `CronJobRunner.RunNowAsync(cronJob, ns, ct)` in `references/cronjob-runner-clock-and-race.md` runs `kubectl create job --from=cronjob/…` and waits; a failure fails loudly with the command's output and is never caught.
+```csharp
+await _adminClient.RunJobAsync("monthly-posting", new RunJobDto { Period = "2026-03" }, HttpStatusCode.Accepted);
+
+ChargeDto charge = await WaitFor.Async(
+    ct => _memberClient.FindLastChargeAsync(member.Id, ct),
+    found => found.Period == "2026-03",
+    timeout: PostingBudget,
+    interval: TimeSpan.FromMilliseconds(100));
+Assert.That(charge.AmountMinor, Is.EqualTo(600L), $"charge for member {member.Id}");
+```
+
+The condition is "the charge is there", never "the amount is right": a wrong amount then fails the assertion at once. `Find…` answers `null` while there is no charge.
+
+`_adminClient` is a typed `{Resource}Client` over the test-only trigger (`api-client-writer`). For a Kubernetes `CronJob`, `CronJobRunner.RunNowAsync(cronJob, ns, ct)` in `references/cronjob-runner-clock-and-race.md` runs `kubectl create job --from=cronjob/…` and waits; a failure fails loudly with the command's output and is never caught.
 
 Register the returned job name and delete it in `[TearDown]`.
 
@@ -70,11 +83,11 @@ The application injects a `TimeProvider` and never reads `DateTime.UtcNow`, `Dat
 [TestCase("2026-03-15T10:00:01+00:00", 0)]
 public async Task Should_ReturnCredits_When_CancellingAtTheCutOff(string cancelAt, int creditsBack)
 {
-    BookingDto booking = await bookings.SeedAsync(BookingBuilder.Valid()
+    BookingDto booking = await _bookingSeeder.SeedAsync(BookingBuilder.Valid()
         .WithSessionStart(DateTimeOffset.Parse("2026-03-16T10:00:00+00:00")).WithCredits(2).Build());
     Factory.Clock.AdjustTime(DateTimeOffset.Parse(cancelAt));
 
-    CancelledDto cancelled = bookingClient.Cancel(booking.Id, HttpStatusCode.OK);
+    CancelledDto cancelled = await _bookingClient.CancelAsync(booking.Id, HttpStatusCode.OK);
 
     Assert.That(cancelled.CreditsReturned, Is.EqualTo(creditsBack),
         $"credits for booking {booking.Id} cancelled at {cancelAt}");
@@ -99,36 +112,38 @@ Release N requests together behind a start gate (`Race.StartTogetherAsync`, in `
 - `[Repeat(20)]` runs the method 20 times with `[SetUp]` and `[TearDown]` around each repetition, so seed inside the test or in `[SetUp]` and each run starts clean. It stops at the first failure by default, which is right: a failure on any repetition is a defect, not a flake to retry. `[Repeat]` applies to test methods only, not fixtures.
 - Not `Parallelizable` as the barrier: it runs different tests in parallel on shared fixtures and does not align requests at the same instant. The gate does.
 - The refusal gets its own test naming the one expected refusal (`409`), never `409 or 422`.
-- The invariant is a `db-testing/verification-queries` query (`confirmed ≤ capacity`), asserted after all calls settle.
+- The invariant (`confirmed ≤ capacity`) is asserted after all calls settle, on what the API shows; a `db-testing/verification-queries` query only where it shows nothing.
 - A race with a schedule releases the job call and the request behind the same gate.
 
 #### Duplicate and out-of-order delivery, idempotency
 
-The effect must happen once. Each form delivers the **same business id** a second time:
+The effect must happen once. Each form delivers the **same business id** a second time. The credits are read through the API; the count of processed deliveries is not on any API, so this sample stands on a line in the project's rule file (`db-verification.md`): *Database: `inbox` is read to know that a delivery was processed.*
 
 ```csharp
 [Test]
-public async Task Should_ReturnCreditsUsedTo6Not4_When_TheCancellationEventIsDeliveredTwice()
+public async Task Should_ReturnTheCreditsOnce_When_TheCancellationArrivesTwice()
 {
-    BookingDto booking = await bookings.SeedCancelledAsync(BookingBuilder.Valid().WithCreditsUsed(8).WithCredits(2).Build());
-    string body = JsonSerializer.Serialize(CancellationEvents.Of(booking));
+    BookingDto booking = await _bookingSeeder.SeedCancelledAsync(BookingBuilder.Valid().WithCreditsUsed(8).WithCredits(2).Build());
 
-    await creditsQueue.SendAsync(body, booking.Id);
-    await creditsQueue.SendAsync(body, booking.Id);
+    await _creditsQueueSeeder.SendAsync(CancellationEvents.Of(booking), booking.Id);
+    await _creditsQueueSeeder.SendAsync(CancellationEvents.Of(booking), booking.Id);
 
-    await DbWaits.WaitForRowAsync(ct => inboxProbe.ProcessedAsync(booking.Id, ct), row => row.Count == 2,
-        CreditsBudget, TimeSpan.FromMilliseconds(200), logger);
-    Assert.That(await memberProbe.CreditsUsedAsync(booking.MemberId), Is.EqualTo(6L),
-        $"credits used for member {booking.MemberId}");
+    await WaitFor.Async(
+        ct => _inboxDbProbe.FindDeliveriesAsync(booking.Id, ct),
+        deliveries => deliveries.Processed == 2,
+        timeout: CreditsBudget,
+        interval: TimeSpan.FromMilliseconds(100));
+    MemberDto member = await _memberClient.GetAsync(booking.MemberId, HttpStatusCode.OK);
+    Assert.That(member.CreditsUsed, Is.EqualTo(6), $"credits used by member {member.Id}");
 }
 
 public sealed class CreditsQueueSeeder(IAmazonSQS sqs, string queueUrl)
 {
-    public Task SendAsync(string body, Guid businessId) =>
+    public Task SendAsync(BookingCancelled message, Guid businessId) =>
         sqs.SendMessageAsync(new SendMessageRequest
         {
             QueueUrl = queueUrl,
-            MessageBody = body,
+            MessageBody = JsonSerializer.Serialize(message, JsonSerializerOptions.Web),
             MessageGroupId = businessId.ToString(),
             MessageDeduplicationId = Guid.NewGuid().ToString(),
         });
@@ -136,14 +151,14 @@ public sealed class CreditsQueueSeeder(IAmazonSQS sqs, string queueUrl)
 ```
 
 - **Message** — publish through the project's `messaging-testing` reference (its producer / seeder), with a **new broker message id and the same business id**. Broker deduplication swallows an identical publish before the consumer sees it — SQS FIFO (`MessageDeduplicationId`, content-based deduplication), Service Bus duplicate detection, Kafka's idempotent producer — and such a test proves nothing about the consumer's idempotency. Vary the dedup id (or use a standard queue) so two deliveries reach the consumer.
-- **Wait on a positive signal, never a sleep:** an inbox / processed-messages row per delivery through `DbWaits.WaitForRowAsync`, then assert the effect count. SQS queue-depth attributes are approximate, so they are not the signal.
+- **Wait on a positive signal, never a sleep:** an inbox / processed-messages row per delivery through `WaitFor.Async`, then assert the effect count. SQS queue-depth attributes are approximate, so they are not the signal.
 - **Webhook** — replay the request with the same delivery id through the typed client twice; assert one effect and, if the contract says so, the same response both times.
 - **Idempotency key** — resend the request with the same `Idempotency-Key`; assert one resource and the contracted response.
 - **Out of order** — publish the two events in reverse order, then assert the spec's declared outcome (one value).
 
 #### Invariant after a sequence
 
-A `db-testing/verification-queries` query asserting the invariant's statement (`SELECT COUNT(*) … HAVING …`), run after the sequence settles.
+Read after the sequence settles: the API's own figures where it shows them, else a `db-testing/verification-queries` query of the invariant's statement (`SELECT COUNT(*) … HAVING …`).
 
 ## Anti-patterns
 

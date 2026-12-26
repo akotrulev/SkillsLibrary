@@ -60,8 +60,7 @@ Ask at most 2 questions; infer the rest from the test sources and existing suppo
 
 ```kotlin
 dependencies {
-    testImplementation("com.mailosaur:mailosaur-java:7.+")
-    testImplementation("org.assertj:assertj-core:3.26.3")
+    testImplementation("com.mailosaur:mailosaur-java:9.2.0")
 }
 ```
 
@@ -108,6 +107,11 @@ public final class MailosaurConfig {
     public String serverId()  { return serverId; }
     public Duration timeout() { return timeout; }
 
+    /** Read lazily: only an SMS test needs a number, and only an SMS-enabled server has one. */
+    public static String phoneNumber() {
+        return required("MAILOSAUR_PHONE_NUMBER");
+    }
+
     /** Unique recipient per test → independent tests, no shared-inbox races. */
     public String newRecipient(String prefix) {
         return prefix + "-" + UUID.randomUUID() + "@" + serverId + ".mailosaur.net";
@@ -117,7 +121,7 @@ public final class MailosaurConfig {
 
 ### Intent-revealing wrapper — `support/email/Mailbox.java`
 
-Tests never call `messages().get` directly. They call `awaitSignupEmail`, `extractVerificationLink`, `extractOtp`. The SDK's blocking `get` is the only wait.
+Tests never call `messages().get` directly. They call `awaitSignupEmail`, `extractVerificationLink`, `extractOtp`. The SDK's blocking `get` is the only wait. A phone number is shared by every SMS test, and the SDK looks back an hour by default, so `awaitSms` asks for the time to search from; a unique email recipient needs none.
 
 ```java
 package com.flexinvest.support.email;
@@ -128,6 +132,7 @@ import com.mailosaur.models.MessageSearchParams;
 import com.mailosaur.models.SearchCriteria;
 
 import java.time.Duration;
+import java.time.Instant;
 
 public final class Mailbox {
 
@@ -141,26 +146,19 @@ public final class Mailbox {
         this.timeout = config.timeout();
     }
 
-    /** Await an email by recipient (+ optional subject). Blocks until arrival or timeout. */
-    public Message awaitEmail(String sentTo, String subject, Duration timeoutOverride) throws Exception {
-        MessageSearchParams params = new MessageSearchParams()
-            .withServer(serverId)
-            .withTimeout((int) (timeoutOverride != null ? timeoutOverride : timeout).toMillis());
-        SearchCriteria criteria = new SearchCriteria().withSentTo(sentTo);
-        if (subject != null) criteria.withSubject(subject);
-        return client.messages().get(params, criteria);
+    /** Await an email by recipient and subject. Blocks until arrival or timeout. */
+    public Message awaitEmail(String sentTo, String subject) throws Exception {
+        return client.messages().get(search(), new SearchCriteria().withSentTo(sentTo).withSubject(subject));
     }
 
     public Message awaitSignupEmail(String sentTo) throws Exception {
-        return awaitEmail(sentTo, "Welcome", null);
+        return awaitEmail(sentTo, "Welcome");
     }
 
     /** Await an SMS to a Mailosaur phone number (SMS-enabled server). Same primitive. */
-    public Message awaitSms(String sentTo, Duration timeoutOverride) throws Exception {
-        MessageSearchParams params = new MessageSearchParams()
-            .withServer(serverId)
-            .withTimeout((int) (timeoutOverride != null ? timeoutOverride : timeout).toMillis());
-        return client.messages().get(params, new SearchCriteria().withSentTo(sentTo));
+    public Message awaitSms(String sentTo, Instant receivedAfter) throws Exception {
+        return client.messages().get(
+            search().withReceivedAfter(receivedAfter.toEpochMilli()), new SearchCriteria().withSentTo(sentTo));
     }
 
     public byte[] downloadAttachment(String attachmentId) throws Exception {
@@ -170,6 +168,10 @@ public final class Mailbox {
     /** Hard reset of the whole server inbox. Prefer unique recipients over this. */
     public void emptyServerInbox() throws Exception {
         client.messages().deleteAll(serverId);
+    }
+
+    private MessageSearchParams search() {
+        return new MessageSearchParams().withServer(serverId).withTimeout((int) timeout.toMillis());
     }
 }
 ```
@@ -181,6 +183,7 @@ Prefer Mailosaur's structured `links()` / `codes()` over hand-rolled regex.
 ```java
 package com.flexinvest.support.email;
 
+import com.mailosaur.models.Attachment;
 import com.mailosaur.models.Link;
 import com.mailosaur.models.Message;
 
@@ -210,6 +213,13 @@ public final class EmailExtractors {
         }
         throw new AssertionError("No link containing '" + mustContain + "' in '" + message.subject() + "'.");
     }
+
+    public static Attachment extractAttachment(Message message, String contentType) {
+        return message.attachments().stream()
+            .filter(attachment -> contentType.equals(attachment.contentType()))
+            .findFirst()
+            .orElseThrow(() -> new AssertionError("No " + contentType + " attachment in '" + message.subject() + "'."));
+    }
 }
 ```
 
@@ -227,7 +237,7 @@ public abstract class MailosaurTestBase {
     protected MailosaurConfig mailConfig;
     protected Mailbox mail;
 
-    @BeforeClass
+    @BeforeClass(alwaysRun = true)
     public void initMailosaur() {
         mailConfig = MailosaurConfig.fromEnvironment();
         mail = new Mailbox(mailConfig);
@@ -237,71 +247,85 @@ public abstract class MailosaurTestBase {
 
 ### TestNG signup test
 
+A link that merely contains `token=` proves nothing: `extractLink` already looked for that. The test opens it.
+
+`accounts` is an `AccountClient`: the suite's client for the sign-up and reset endpoints of the deployed application,
+written like the clients of `qa-java:test-shapes`: a call asserts the status it is given, and one without a status returns
+the raw `Response`. `open` sends a link as it stands. No Spring context runs here, since the mail has to leave a real environment.
+
 ```java
 public class SignupEmailIT extends MailosaurTestBase {
 
-    @Autowired private TestRestTemplate http;
+    private final AccountClient accounts = new AccountClient();
 
     @Test
-    public void should_send_welcome_email_with_activation_link_on_signup() throws Exception {
+    public void Should_SendAWorkingActivationLink_When_AUserSignsUp() throws Exception {
         String email = mailConfig.newRecipient("signup");
-
-        ResponseEntity<Void> response = http.postForEntity("/auth/signup",
-            new SignupRequest(email, "Str0ng!Passw0rd"), Void.class);
-        assertEquals(response.getStatusCode(), HttpStatus.CREATED);
+        accounts.signUp(new SignupRequest(email, "Str0ng!Passw0rd"), HttpStatus.SC_CREATED);
 
         Message message = mail.awaitSignupEmail(email);
-        URI activation = EmailExtractors.extractLink(message, "/activate?token=");
+        URI activationLink = EmailExtractors.extractLink(message, "/activate?token=");
 
-        assertTrue(activation.getQuery().contains("token="));
+        Response activated = accounts.open(activationLink);
+        Assert.assertEquals(activated.statusCode(), HttpStatus.SC_OK, "status of the activation link");
     }
 }
 ```
 
 ### TestNG OTP / SMS tests
 
+Entering the code is the proof: that it has six digits says nothing about whether it works. The user signs up first, so
+there is a password to reset. Mailosaur provisions a
+dedicated test phone number on an SMS-enabled server.
+
 ```java
 @Test
-public void should_log_in_when_reset_otp_entered() throws Exception {
+public void Should_ResetThePassword_When_TheEmailedCodeIsEntered() throws Exception {
     String email = mailConfig.newRecipient("reset");
-    http.postForEntity("/auth/reset", new ResetRequest(email), Void.class);
+    accounts.signUp(new SignupRequest(email, "Str0ng!Passw0rd"), HttpStatus.SC_CREATED);
+    accounts.requestReset(new ResetRequest(email), HttpStatus.SC_ACCEPTED);
 
-    Message message = mail.awaitEmail(email, "Reset code", null);
-    String otp = EmailExtractors.extractOtp(message);
+    Message message = mail.awaitEmail(email, "Reset code");
+    String code = EmailExtractors.extractOtp(message);
 
-    ResponseEntity<Void> verify = http.postForEntity("/auth/verify-reset",
-        new VerifyResetRequest(email, otp, "Brand-N3w!"), Void.class);
-    assertEquals(verify.getStatusCode(), HttpStatus.OK);
+    Response reset = accounts.confirmReset(new VerifyResetRequest(email, code, "Brand-N3w!"));
+    Assert.assertEquals(reset.statusCode(), HttpStatus.SC_OK, "status of the reset with the emailed code");
 }
 
 @Test
-public void should_send_sms_code_when_phone_verification_requested() throws Exception {
-    // Mailosaur provisions a dedicated test phone number on an SMS-enabled server.
-    String phoneNumber = System.getenv("MAILOSAUR_PHONE_NUMBER");
-    http.postForEntity("/auth/phone/verify", new PhoneRequest(phoneNumber), Void.class);
+public void Should_VerifyThePhone_When_TheTextedCodeIsEntered() throws Exception {
+    String phoneNumber = MailosaurConfig.phoneNumber();
+    Instant since = Instant.now();
+    accounts.requestPhoneCode(new PhoneRequest(phoneNumber), HttpStatus.SC_ACCEPTED);
 
-    Message sms = mail.awaitSms(phoneNumber, null);
-    assertTrue(EmailExtractors.extractOtp(sms).matches("\\d{6}"));
+    Message sms = mail.awaitSms(phoneNumber, since);
+    String code = EmailExtractors.extractOtp(sms);
+
+    Response confirmed = accounts.confirmPhone(new VerifyPhoneRequest(phoneNumber, code));
+    Assert.assertEquals(confirmed.statusCode(), HttpStatus.SC_OK, "status of the confirmation with the texted code");
 }
 ```
 
 ### TestNG attachment test
 
+A PDF starts with the bytes `%PDF`; the file name and the content type alone can lie. `invoices` is an `InvoiceClient`,
+and `invoiceId` an invoice the test's setup created.
+
 ```java
 @Test
-public void should_attach_pdf_invoice_when_invoice_emailed() throws Exception {
+public void Should_AttachTheInvoiceAsPdf_When_ItIsEmailed() throws Exception {
     String email = mailConfig.newRecipient("billing");
-    http.postForEntity("/invoices/" + invoiceId + "/email", new EmailToRequest(email), Void.class);
+    invoices.email(invoiceId, new EmailToRequest(email), HttpStatus.SC_ACCEPTED);
 
-    Message message = mail.awaitEmail(email, "Invoice", null);
-    Attachment pdf = message.attachments().stream()
-        .filter(a -> "application/pdf".equals(a.contentType()))
-        .findFirst().orElseThrow(() -> new AssertionError("expected a PDF attachment"));
+    Message message = mail.awaitEmail(email, "Invoice");
+    Attachment pdf = EmailExtractors.extractAttachment(message, "application/pdf");
 
-    byte[] bytes = mail.downloadAttachment(pdf.id());
-
-    assertThat(pdf.fileName()).startsWith("invoice-");
-    assertThat(new String(bytes, 0, 4)).isEqualTo("%PDF");
+    byte[] content = mail.downloadAttachment(pdf.id());
+    String signature = new String(content, 0, 4, StandardCharsets.US_ASCII);
+    SoftAssert softly = new SoftAssert();
+    softly.assertTrue(pdf.fileName().startsWith("invoice-"), "attachment name: " + pdf.fileName());
+    softly.assertEquals(signature, "%PDF", "first bytes of the attachment");
+    softly.assertAll();
 }
 ```
 
@@ -314,7 +338,7 @@ public void should_attach_pdf_invoice_when_invoice_emailed() throws Exception {
 
 ### Waiting
 - **The wait is `messages().get(params.withTimeout(ms), criteria)`** — it blocks until a match arrives, then throws on timeout. Never `Thread.sleep` around it.
-- Set the timeout to a real SLA (default 20s here). Bump per call with a comment, not globally.
+- Set the timeout to a real SLA (default 20s here, `MAILOSAUR_TIMEOUT_MS` for the suite).
 
 ### Body assertions
 - Assert on Mailosaur's **structured** output: `html().links()`/`href()`, `html().codes()`/`value()`. Don't substring-match the full `html().body()`.

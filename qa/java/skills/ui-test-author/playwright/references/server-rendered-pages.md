@@ -30,34 +30,25 @@ public void addToCart() {
 For each route the `rendering_plan` marks `ssg`, `isr`, `ssr` or `ssr-streaming`, a test fetches the route's HTML through `PageHtmlClient` and asserts each `server_rendered_content` item and the `cache` value. A test never calls `page.request().get` itself.
 
 ```java
-public final class PageHtmlClient {
-    private final APIRequestContext request;
+@Test(groups = {"products", "regression"})
+public void Should_ContainTheProductName_When_TheProductPageIsServerRendered() {
+    PageHtml html = pageHtml.get("/products/trail-shoe");
 
-    public PageHtmlClient(APIRequestContext request) {
-        this.request = request;
-    }
-
-    public PageHtml get(String route) {
-        APIResponse response = request.get(route);
-        String markup = response.text().replaceAll("(?is)<script.*?</script>", "");
-        return new PageHtml(response.status(), response.headers().getOrDefault("cache-control", ""), markup);
-    }
+    Assert.assertTrue(html.contains("Trail Shoe"), "Trail Shoe is in the raw HTML of /products/trail-shoe");
 }
 
-@Test
-public void shouldContainProductNameWhenProductPageIsServerRendered() {
+@Test(groups = {"products", "regression"})
+public void Should_BeCacheableByTheCdn_When_TheProductPageIsPublic() {
     PageHtml html = pageHtml.get("/products/trail-shoe");
-    assertThat(html.markup()).as("raw HTML of /products/trail-shoe").contains("Trail Shoe");
-}
 
-@Test
-public void shouldBeSharedCacheableWhenProductPageIsCdnPublic() {
-    PageHtml html = pageHtml.get("/products/trail-shoe");
-    assertThat(html.cacheControl()).containsPattern("s-maxage=\\d+");
+    Assert.assertTrue(html.hasCacheDirective("s-maxage"), "s-maxage is in Cache-Control of the page: " + html.cacheControl());
 }
 ```
 
-- `PageHtml` is a record; `markup` has the `<script>` blocks removed, so content that exists only in a hydration payload fails. The `assertThat` in the tests is the suite's AssertJ one.
+The client is [`../assets/PageHtmlClient.java`](../assets/PageHtmlClient.java), and a full class is
+[`../assets/RenderingTest.java`](../assets/RenderingTest.java).
+
+- `PageHtml` is a record; `markup` has the `<script>` blocks removed, so content that exists only in a hydration payload fails.
 - `cdn-public` asserts `s-maxage`. Personalised HTML asserts the single directive the plan names, `private` or `no-store`, one test per route.
 - Build the client in `@BeforeMethod` from `page.request()`. Interactive behaviour stays on `page` actions.
 

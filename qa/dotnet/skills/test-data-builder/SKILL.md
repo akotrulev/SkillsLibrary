@@ -76,9 +76,8 @@ namespace OrdersApp.Tests.Mothers;
 
 public static class Orders
 {
-    public static OrderBuilder Pending()   => new OrderBuilder().WithStatus("Pending");
-    public static OrderBuilder Paid()      => new OrderBuilder().WithStatus("Paid");
-    public static Order        Refunded() => new OrderBuilder().WithStatus("Refunded").Build();
+    public static OrderBuilder Pending() => new OrderBuilder().WithStatus("Pending");
+    public static OrderBuilder Paid()    => new OrderBuilder().WithStatus("Paid");
 }
 ```
 
@@ -86,19 +85,29 @@ public static class Orders
 
 ```csharp
 [Test]
-public void Cancelling_pending_order_succeeds()
+public async Task Should_RefundTheTotal_When_APaidOrderIsCancelled()
 {
-    var order = Orders.Pending().Build();
-    // arrange / act / assert
+    OrderDto order = await _orderClient.CreateAsync(Orders.Paid().WithTotal(15_000).Build(), HttpStatusCode.Created);
+
+    await _orderClient.CancelAsync(order.Id, HttpStatusCode.NoContent);
+
+    OrderDto cancelled = await _orderClient.GetAsync(order.Id, HttpStatusCode.OK);
+    Assert.That(cancelled.RefundedMinor, Is.EqualTo(15_000), $"refund of order {order.Id}");
 }
 
 [Test]
-public void Cancelling_paid_order_refunds_to_card()
+public async Task Should_RefundNothing_When_APendingOrderIsCancelled()
 {
-    var order = Orders.Paid().WithTotal(15_000).Build();
-    // ...
+    OrderDto order = await _orderClient.CreateAsync(Orders.Pending().Build(), HttpStatusCode.Created);
+
+    await _orderClient.CancelAsync(order.Id, HttpStatusCode.NoContent);
+
+    OrderDto cancelled = await _orderClient.GetAsync(order.Id, HttpStatusCode.OK);
+    Assert.That(cancelled.RefundedMinor, Is.Zero, $"refund of order {order.Id}");
 }
 ```
+
+Each test names only what its rule turns on: the status, and the total where the refund is asserted. The mother and the builder fill in the rest.
 
 ## Conventions
 
@@ -171,8 +180,8 @@ email domains and phone prefixes — a hit fails the masking job.
 ## Aggregate / child relationships
 
 ```csharp
-var customer = Customers.Alice().Build();
-var order = Orders.Paid()
+Customer customer = Customers.Alice().Build();
+Order order = Orders.Paid()
     .ForCustomer(customer.Id)
     .WithLine(new OrderLine(Sku: "B", Quantity: 2, PriceMinor: 5000))
     .Build();
@@ -183,15 +192,14 @@ var order = Orders.Paid()
 
 ## Persistence-aware builders
 
-Separate **shape building** from **persistence**:
+Keep **shape building** and **persistence** apart:
 
 ```csharp
-// Shape only — pure.
-var order = Orders.Pending().Build();
-
-// Persistence — through the same client production uses.
-var created = await ordersClient.CreateAsync(order);
+Order order = Orders.Pending().Build();
+OrderDto created = await _orderClient.CreateAsync(order, HttpStatusCode.Created);
 ```
+
+The first line only makes the shape, and is pure. The second persists it, through the suite's typed client.
 
 Don't build "an order in the DB" inside the builder — that couples the builder to a particular persistence path and hides the API call dependency. Persistence is the test's job; the builder is shape.
 
@@ -224,7 +232,7 @@ public sealed class OrderQueryBuilder
 
 ```csharp
 OrderQuery query = new OrderQueryBuilder().WithStatus("Pending").WithPageSize(5).Build();
-OrderPageDto orders = await orderClient.ListAsync(query, HttpStatusCode.OK);
+OrderPageDto orders = await _orderClient.ListAsync(query, HttpStatusCode.OK);
 ```
 
 The defaults are the API's documented defaults; a parameter the API does not document gets no method.

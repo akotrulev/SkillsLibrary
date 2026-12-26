@@ -41,7 +41,7 @@ producers publish to an **exchange** with a **routing key**, and **bindings** ro
 > message (or its effect) to appear, with a bounded timeout — **never `Thread.sleep`**. This is the exact
 > lineage of `qa-java:db-connection`'s Awaitility usage and `references/service-bus.md`'s
 > condition-wait. RabbitMQ's pull primitive, `channel.basicGet(queue, autoAck)`, returns a `GetResponse`
-> **or `null` immediately** — so the bounded **poll loop** around it (get until a message appears, or a
+> **or `null` immediately** — so the bounded **poll** around it (get until a message appears, or a
 > deadline passes) *is* the condition-wait; a fixed sleep is not.
 
 ## The RabbitMQ model — exchange → binding → queue, manual ack, DLX (read this first)
@@ -82,86 +82,140 @@ is unique and it's where most test mistakes happen:
 
 ## Stack
 
-- Java 21 + TestNG + AssertJ (`org.testng:testng`, `org.assertj:assertj-core`) + Awaitility
-  (`org.awaitility:awaitility`)
+- Java 21 + TestNG (`org.testng:testng`, its own `Assert` and `SoftAssert`) + Awaitility
+  (`org.awaitility:awaitility`) + Jackson (`com.fasterxml.jackson.core:jackson-databind`)
 - `com.rabbitmq:amqp-client` (the AMQP client — `ConnectionFactory` / `Connection` / `Channel` /
   `DeliverCallback`). This is the canonical/reference RabbitMQ client; **Spring AMQP**
   (`org.springframework.amqp:spring-rabbit`) is noted **only** for the listener/DLX convention
   (`RabbitTemplate`, `@RabbitListener`, `QueueBuilder.deadLetterExchange(...)`) — the assertion code stays on
   plain `amqp-client`.
-- `org.testcontainers:rabbitmq` (`RabbitMQContainer`) — boots a **local RabbitMQ broker** and surfaces
-  `getAmqpUrl()`
+- `org.testcontainers:testcontainers-rabbitmq` (`org.testcontainers.rabbitmq.RabbitMQContainer`) — boots a **local
+  RabbitMQ broker** and surfaces `getAmqpUrl()`. On Testcontainers 1.x the artifact is `org.testcontainers:rabbitmq` and
+  the class is in `org.testcontainers.containers`
 - The SUT's typed publisher/consumer is **constructor-injected** with the AMQP URL (or an injected
   `Connection`) — never a static URL read inside an `@Test`
 
 ```
 src/test/java/.../messaging/
-├── RabbitMqTestBase.java   ← boots the broker, declares exchanges/queues/bindings, exposes the AMQP URL + a probe
-├── RabbitProbe.java        ← test-side reader: bounded basicGet poll over a bound test queue (the "drain")
+├── RabbitMqTestBase.java   ← boots the broker, declares exchanges/queues/bindings, exposes the connection, seeder and probe
+├── RabbitSeeder.java       ← publishes the input message of a consumer test
+├── RabbitProbe.java        ← test-side reader: bounded basicGet poll over a bound test queue, typed messages (the "drain")
 └── OrderPublishingTest.java
 ```
 
 ## Local broker for tests — RabbitMQ via Testcontainers
 
 There is no in-memory RabbitMQ. For deterministic local + CI tests, run a **real broker in a container** and
-point the client at `getAmqpUrl()`. The `org.testcontainers:rabbitmq` module wires it up, waits for readiness,
-and exposes the AMQP URL. Reuse the standard Testcontainers fixture discipline (boot once per class;
-**never `Thread.sleep` for readiness** — the container owns the wait strategy). **Declare the topology —
-exchanges, queues, bindings — up front** (RabbitMQ auto-declares nothing, and routing happens at publish time,
-so the bindings must pre-exist).
+point the client at `getAmqpUrl()`. The `testcontainers-rabbitmq` module wires it up, waits for readiness,
+and exposes the AMQP URL (`amqp://user:password@host:port`). Reuse the standard Testcontainers fixture discipline: boot
+once per class, pin the image tag (never `latest`), and **never `Thread.sleep` for readiness**, because the container owns
+the wait strategy.
+
+**Declare the topology — exchanges, queues, bindings — up front** (RabbitMQ auto-declares nothing, and routing happens at
+publish time, so the bindings must pre-exist). The consumer's work queue `orders.q` dead-letters what it rejects or lets
+expire to `orders.dlx`; `orders.dlq` is the queue you assert on. A fanout exchange ignores the routing key, so its
+binding's key is empty.
 
 ```java
-import com.rabbitmq.client.*;
-import org.testcontainers.containers.RabbitMQContainer;
+import com.rabbitmq.client.BuiltinExchangeType;
+import com.rabbitmq.client.Channel;
+import com.rabbitmq.client.Connection;
+import com.rabbitmq.client.ConnectionFactory;
+import org.testcontainers.rabbitmq.RabbitMQContainer;
 import org.testcontainers.utility.DockerImageName;
-import org.testng.annotations.*;
+import org.testng.annotations.AfterClass;
+import org.testng.annotations.BeforeClass;
 
+import java.io.IOException;
 import java.util.Map;
+import java.util.concurrent.TimeoutException;
 
 public abstract class RabbitMqTestBase {
-
-    // Pin the image tag, never `latest`. The container declares its own readiness wait strategy.
     private final RabbitMQContainer broker =
             new RabbitMQContainer(DockerImageName.parse("rabbitmq:3.13-management"));
 
-    protected String amqpUrl;
+    protected Connection connection;
+    protected RabbitSeeder seeder;
     protected RabbitProbe probe;
 
     @BeforeClass(alwaysRun = true)
     public void startBroker() throws Exception {
         broker.start();
-        amqpUrl = broker.getAmqpUrl();   // amqp://guest:guest@host:port
-        probe = new RabbitProbe(amqpUrl);
+        ConnectionFactory factory = new ConnectionFactory();
+        factory.setUri(broker.getAmqpUrl());
+        connection = factory.newConnection();
+        seeder = new RabbitSeeder(connection);
+        probe = new RabbitProbe(connection);
         declareTopology();
     }
 
     @AfterClass(alwaysRun = true)
-    public void stopBroker() { broker.stop(); }
-
-    // Declare the AMQP topology once: the order exchange, the consumer's queue (with a DLX), the
-    // dead-letter exchange + queue, and the bindings. Routing is at publish time, so this must pre-exist.
-    private void declareTopology() throws Exception {
-        ConnectionFactory factory = new ConnectionFactory();
-        factory.setUri(amqpUrl);
-        try (Connection conn = factory.newConnection(); Channel channel = conn.createChannel()) {
-            channel.exchangeDeclare("orders", BuiltinExchangeType.TOPIC, false);
-            channel.exchangeDeclare("orders.dlx", BuiltinExchangeType.FANOUT, false);
-
-            // The consumer's work queue dead-letters rejected/expired messages to orders.dlx.
-            channel.queueDeclare("orders.q", false, false, false,
-                    Map.of("x-dead-letter-exchange", "orders.dlx"));
-            channel.queueBind("orders.q", "orders", "order.#");
-
-            // The dead-letter queue you assert on.
-            channel.queueDeclare("orders.dlq", false, false, false, null);
-            channel.queueBind("orders.dlq", "orders.dlx", "");   // fanout ignores the routing key
+    public void stopBroker() throws IOException {
+        if (connection != null) {
+            connection.close();
         }
+        broker.stop();
     }
 
-    protected Connection newConnection() throws Exception {
-        ConnectionFactory factory = new ConnectionFactory();
-        factory.setUri(amqpUrl);
-        return factory.newConnection();
+    private void declareTopology() throws IOException, TimeoutException {
+        try (Channel channel = connection.createChannel()) {
+            channel.exchangeDeclare("orders", BuiltinExchangeType.TOPIC, false);
+            channel.exchangeDeclare("orders.dlx", BuiltinExchangeType.FANOUT, false);
+            channel.exchangeDeclare("shipments", BuiltinExchangeType.FANOUT, false);
+
+            Map<String, Object> deadLettering = Map.of("x-dead-letter-exchange", "orders.dlx");
+            channel.queueDeclare("orders.q", false, false, false, deadLettering);
+            channel.queueBind("orders.q", "orders", "order.#");
+            channel.queueDeclare("orders.dlq", false, false, false, null);
+            channel.queueBind("orders.dlq", "orders.dlx", "");
+
+            channel.queueDeclare("orders.eu.q", false, false, false, null);
+            channel.queueBind("orders.eu.q", "orders", "order.eu.*");
+            channel.queueDeclare("orders.us.q", false, false, false, null);
+            channel.queueBind("orders.us.q", "orders", "order.us.*");
+
+            channel.queueDeclare("shipments.q", false, false, false, null);
+            channel.queueBind("shipments.q", "shipments", "");
+        }
+    }
+}
+```
+
+The seeder publishes the input of a consumer test. It goes through the exchange, as production does:
+
+```java
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.rabbitmq.client.AMQP;
+import com.rabbitmq.client.Channel;
+import com.rabbitmq.client.Connection;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.TimeoutException;
+
+public final class RabbitSeeder {
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private final Connection connection;
+
+    public RabbitSeeder(Connection connection) {
+        this.connection = connection;
+    }
+
+    public void publish(String exchange, String routingKey, Object message, String correlationId)
+            throws IOException, TimeoutException {
+        publishRaw(exchange, routingKey, MAPPER.writeValueAsString(message), correlationId);
+    }
+
+    public void publishRaw(String exchange, String routingKey, String body, String correlationId)
+            throws IOException, TimeoutException {
+        AMQP.BasicProperties properties = new AMQP.BasicProperties.Builder()
+                .contentType("application/json")
+                .correlationId(correlationId)
+                .build();
+        try (Channel channel = connection.createChannel()) {
+            channel.basicPublish(exchange, routingKey, properties, body.getBytes(StandardCharsets.UTF_8));
+        }
     }
 }
 ```
@@ -174,90 +228,130 @@ public abstract class RabbitMqTestBase {
 
 ## The test-side reader — `RabbitProbe` (the "drain" analogue)
 
-The test reads a queue by **polling `basicGet` in a bounded loop** until a message appears or a deadline
-passes — that loop *is* the condition-wait. `basicGet` is a single synchronous pull (returns a `GetResponse`
-or `null` immediately), so the loop, not the call, supplies the wait. The probe acks what it reads so the
-queue empties cleanly.
+The test reads a queue by **polling `basicGet`** until a message appears or a deadline passes — that poll *is* the
+condition-wait. `basicGet` is a single synchronous pull (returns a `GetResponse` or `null` immediately), so **Awaitility**
+supplies the wait and its cadence.
+
+- **It acks what it reads** (`basicGet` with `autoAck=true`), so the queue empties cleanly: a probe drains, it does not
+  requeue.
+- **It returns typed messages.** Deserializing lives here, and a payload that does not fit names the queue, the field and
+  the body. A test never sees a `GetResponse`.
+- **`receive` fails by itself when nothing arrives:** Awaitility's `ConditionTimeoutException` names the queue and the
+  window. `messageCount` reads how many messages wait on a queue without taking them, for "exactly N" and "none".
 
 ```java
-import com.rabbitmq.client.*;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.rabbitmq.client.Channel;
+import com.rabbitmq.client.Connection;
+import com.rabbitmq.client.GetResponse;
 
-import java.time.*;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.Objects;
+import java.util.concurrent.TimeoutException;
+
+import static org.awaitility.Awaitility.await;
 
 public final class RabbitProbe {
+    private static final Duration POLL_INTERVAL = Duration.ofMillis(100);
+    private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    private final String amqpUrl;
+    private final Connection connection;
 
-    public RabbitProbe(String amqpUrl) { this.amqpUrl = amqpUrl; }
-
-    /** Pull one message from `queue` within `timeout`, polling on a bounded loop. Returns the body bytes,
-     *  or null if nothing arrived in the window. Acks what it reads (a test probe drains, it doesn't requeue). */
-    public byte[] get(String queue, Duration timeout) throws Exception {
-        ConnectionFactory factory = new ConnectionFactory();
-        factory.setUri(amqpUrl);
-        try (Connection conn = factory.newConnection(); Channel channel = conn.createChannel()) {
-            Instant deadline = Instant.now().plus(timeout);
-            while (Instant.now().isBefore(deadline)) {
-                GetResponse response = channel.basicGet(queue, false);   // single pull, autoAck=false
-                if (response != null) {
-                    channel.basicAck(response.getEnvelope().getDeliveryTag(), false);   // drain → ack
-                    return response.getBody();
-                }
-                Thread.sleep(100);   // poll cadence, not an assertion sleep (the only Thread.sleep allowed)
-            }
-        }
-        return null;   // nothing arrived in the window → a failed produce, asserted by the caller
+    public RabbitProbe(Connection connection) {
+        this.connection = connection;
     }
 
-    /** Empties `queue` so a test starts from nothing: pulls until a short window passes with no message. */
-    public void drain(String queue) throws Exception {
-        while (get(queue, Duration.ofMillis(300)) != null) { }
+    public <T> ReceivedMessage<T> receive(String queue, Class<T> type, Duration timeout)
+            throws IOException, TimeoutException {
+        GetResponse message = take(queue, timeout);
+        return new ReceivedMessage<>(
+                deserialize(queue, bodyOf(message), type), message.getProps().getType(), message.getProps().getCorrelationId());
+    }
+
+    public String receiveRaw(String queue, Duration timeout) throws IOException, TimeoutException {
+        return bodyOf(take(queue, timeout));
+    }
+
+    public long messageCount(String queue) throws IOException, TimeoutException {
+        try (Channel channel = connection.createChannel()) {
+            return channel.messageCount(queue);
+        }
+    }
+
+    public void purge(String queue) throws IOException, TimeoutException {
+        try (Channel channel = connection.createChannel()) {
+            channel.queuePurge(queue);
+        }
+    }
+
+    private GetResponse take(String queue, Duration timeout) throws IOException, TimeoutException {
+        try (Channel channel = connection.createChannel()) {
+            return await("a message on '" + queue + "'")
+                    .atMost(timeout)
+                    .pollDelay(Duration.ZERO)
+                    .pollInterval(POLL_INTERVAL)
+                    .until(() -> channel.basicGet(queue, true), Objects::nonNull);
+        }
+    }
+
+    private static String bodyOf(GetResponse message) {
+        return new String(message.getBody(), StandardCharsets.UTF_8);
+    }
+
+    private static <T> T deserialize(String queue, String body, Class<T> type) {
+        try {
+            return MAPPER.readValue(body, type);
+        } catch (JsonProcessingException e) {
+            throw new AssertionError("Message on '" + queue + "' does not match " + type.getSimpleName() + ": "
+                    + e.getMessage() + "\nBody: " + body, e);
+        }
     }
 }
-
 ```
 
-> The `Thread.sleep(100)` is the **poll cadence between pulls inside a bounded loop** — never a bare
-> `Thread.sleep(5000)` standing in for "the message probably arrived by now". The loop returns the instant a
-> message is there and *fails the assert* (via `isNotNull()`) if the window passes empty; a bare sleep races
-> the broker. (If you prefer no `Thread.sleep` at all, drive the loop with Awaitility's `await().until(...)`.)
+```java
+public record ReceivedMessage<T>(T body, String type, String correlationId) {
+}
+```
+
+> The poll returns the instant a message is there, and *fails the test* if the window passes empty. A bare
+> `Thread.sleep(5000)` standing in for "the message probably arrived by now" races the broker.
 
 ## Core pattern 1 — producer-assert (the SUT produced message X)
 
 The SUT publishes to the **exchange**; the test reads the **bound queue** and asserts the body and properties.
 Because RabbitMQ routes at publish time, the queue must be **declared and bound before the SUT publishes** —
-the base class's `declareTopology` did that. An empty result means "nothing routed here within the window" — a
-failed produce, asserted deterministically.
+the base class's `declareTopology` did that. An empty queue means "nothing routed here within the window" — a
+failed produce, reported by the probe. `OrderPublisher` is production code, constructor-injected with the connection, and
+the order comes from the builder of `qa-java:test-data-builder`.
 
 ```java
-import static org.assertj.core.api.Assertions.assertThat;
-
 public class OrderPublishingTest extends RabbitMqTestBase {
-
-    private Connection conn;
-    private OrderPublisher sut;     // production code, constructor-injected with the connection
+    private OrderPublisher sut;
 
     @BeforeMethod(alwaysRun = true)
-    public void setUp() throws Exception {
-        conn = newConnection();
-        sut = new OrderPublisher(conn);   // constructor injection — no static connection
+    public void startFromEmpty() throws Exception {
+        probe.purge("orders.q");
+        probe.purge("orders.eu.q");
+        probe.purge("orders.us.q");
+        sut = new OrderPublisher(connection);
     }
 
-    @AfterMethod(alwaysRun = true)
-    public void tearDown() throws Exception { conn.close(); }
-
     @Test
-    public void Should_publish_OrderPlaced_When_an_order_is_submitted() throws Exception {
-        Order order = Orders.pending().withTotal(1999).build();   // builder (qa/java/skills/test-data-builder)
+    public void Should_PublishOrderPlaced_When_AnOrderIsSubmitted() throws Exception {
+        Order order = Orders.pending().withTotal(1999).build();
 
-        sut.submit(order);                                        // SUT publishes to the "orders" exchange
+        sut.submit(order);
 
-        // Read the bound test queue; the bounded basicGet poll is the condition-wait. Never a fixed sleep.
-        byte[] body = probe.get("orders.q", Duration.ofSeconds(10));
-
-        assertThat(body).as("a message routed to 'orders.q' within the wait window").isNotNull();
-        OrderPlaced placed = Json.parse(body, OrderPlaced.class);
-        assertThat(placed.orderId()).isEqualTo(order.id());       // one logical assertion: the published fact
+        ReceivedMessage<OrderPlaced> placed = probe.receive("orders.q", OrderPlaced.class, Duration.ofSeconds(10));
+        SoftAssert softly = new SoftAssert();
+        softly.assertEquals(placed.type(), "OrderPlaced", "message type");
+        softly.assertEquals(placed.correlationId(), order.id().toString(), "correlation id");
+        softly.assertEquals(placed.body().totalMinor(), 1999, "total of the placed order");
+        softly.assertAll();
     }
 }
 ```
@@ -267,43 +361,31 @@ public class OrderPublishingTest extends RabbitMqTestBase {
 > auto-delete test queue** bound to the same exchange + routing key in `@BeforeMethod`, and read *that* — a
 > topic/direct exchange delivers a copy to every matching binding, so your probe queue and the real queue each
 > get one. (This is the fanout-style "give me my own copy" trick; it only works because the binding pre-exists
-> the publish.)
+> the publish.) An exclusive queue belongs to the connection that declared it, so declare it on the probe's `connection`.
 
 ## Core pattern 2 — consumer-assert (the SUT consumed → side-effect Y)
 
-Here the SUT is a **consumer** (a `DeliverCallback` loop or a Spring `@RabbitListener`). The test **publishes
-an input message**, lets the consumer run, and waits for the observable side-effect (a DB row, another
-message) — eventually consistent, so use **Awaitility** to poll a probe on a condition. This reuses
-`qa-java:db-connection`'s discipline verbatim. `channel` is the test class's own, opened in `@BeforeMethod`
-and closed in `@AfterMethod` (as in the Examples), so the test body holds no `try`.
+Here the SUT is a **consumer** (a `DeliverCallback` loop or a Spring `@RabbitListener`), already running when the test
+starts. The test **publishes an input message** to the exchange the consumer's queue is bound to, and waits for the
+observable side-effect — eventually consistent, so use **Awaitility** to poll on a condition, never on a clock. Read the
+effect through the API that shows it (`shipmentClient` is a `ShipmentClient`); a database probe goes in its place only for
+a fact no API shows, when the project's rule file names the case.
 
 ```java
-import static org.awaitility.Awaitility.await;
-
 @Test
-public void Should_write_a_shipment_row_When_an_OrderPaid_message_is_consumed() throws Exception {
+public void Should_PrepareTheShipment_When_TheOrderIsPaid() throws Exception {
     UUID orderId = UUID.randomUUID();
 
-    // 1. Publish the input message to the exchange the consumer's queue is bound to.
-    AMQP.BasicProperties props = new AMQP.BasicProperties.Builder()
-            .contentType("application/json").correlationId(orderId.toString()).build();
-    channel.basicPublish("orders", "order.paid", props, Json.write(new OrderPaid(orderId)));
+    seeder.publish("orders", "order.paid", new OrderPaid(orderId), orderId.toString());
 
-    // 2. The SUT consumer is already running and picks it up.
-
-    // 3. Wait on the SIDE-EFFECT, not on a clock. Poll the DB probe until the row appears (or time out).
-    await().atMost(Duration.ofSeconds(10)).pollInterval(Duration.ofMillis(200))
-            .untilAsserted(() -> {
-                Shipment shipment = shipmentsProbe.getByOrderId(orderId);
-                assertThat(shipment).isNotNull();
-                assertThat(shipment.status()).isEqualTo("Ready");   // one logical assertion: the side-effect
-            });
+    await().atMost(Duration.ofSeconds(10)).pollInterval(Duration.ofMillis(200)).untilAsserted(() ->
+            Assert.assertEquals(shipmentClient.statusOf(orderId), "Ready", "shipment of order " + orderId));
 }
 ```
 
-> Awaitility polls the probe and returns the instant the condition holds, failing if it never does. That is
-> the condition-wait — **never** a bare `Thread.sleep(5000)` standing in for "the message probably arrived by
-> now", which races the broker.
+> `await()` is `org.awaitility.Awaitility.await`. It returns the instant the assertion holds and fails with the last
+> status it saw if it never does, so a shipment that ended as `Failed` says so. A bare `Thread.sleep(5000)` standing in
+> for "the message probably arrived by now" races the broker.
 
 ## Manual ack / nack / reject — message settlement
 
@@ -318,92 +400,96 @@ depend on, so model it the way production does:
 | Permanent failure, dead-letter | `basicNack(tag, false, false)` | Don't requeue → routed to the DLX (or discarded if none) |
 | Single-message reject | `basicReject(tag, false)` | Like nack, but exactly one message |
 
+A consumer that acks what it processed and dead-letters what it cannot. It consumes with `autoAck=false`, the second
+argument of `basicConsume`; `basicQos` is optional back-pressure:
+
 ```java
-// Consumer settlement — manual ack via a DeliverCallback:
-Channel channel = conn.createChannel();
-channel.basicQos(10);   // prefetch — back-pressure (optional)
+Channel channel = connection.createChannel();
+channel.basicQos(10);
 
 DeliverCallback onDeliver = (consumerTag, delivery) -> {
     long tag = delivery.getEnvelope().getDeliveryTag();
-    if (canProcess(delivery.getBody()))
-        channel.basicAck(tag, false);                       // done — remove it
-    else
-        channel.basicNack(tag, false, false);               // → dead-letter exchange
+    if (canProcess(delivery.getBody())) {
+        channel.basicAck(tag, false);
+    } else {
+        channel.basicNack(tag, false, false);
+    }
 };
-channel.basicConsume("orders.q", false, onDeliver, consumerTag -> { });   // autoAck=false
+channel.basicConsume("orders.q", false, onDeliver, consumerTag -> { });
 ```
 
 > **Un-acked messages come back.** If a consumer reads with `autoAck=false` and the channel closes before it
 > acks, the broker **requeues** the message — so a crashed consumer never silently loses work. In tests this
 > means: ack (or nack) every message you consume, or you'll see it **redelivered** into the next test. The
-> redelivery is also *assertable* — `delivery.getEnvelope().isRedeliver()` is `true` on a second delivery.
+> redelivery is also visible: `delivery.getEnvelope().isRedeliver()` is `true` on a second delivery.
 
 ## Dead-letter-exchange assertions
 
 A common, high-value assertion: **a message that failed processing landed in the dead-letter queue.** The work
 queue was declared with `x-dead-letter-exchange = orders.dlx` (base-class topology), so a
 `basicNack(..., false)` / `basicReject(..., false)` — or a TTL expiry, or a max-length drop — routes the
-message through the DLX to `orders.dlq`. Read **that** queue:
+message through the DLX to `orders.dlq`. Read **that** queue. The original payload is not JSON, so the probe's raw read
+is used:
 
 ```java
 @Test
-public void Should_dead_letter_the_message_When_the_order_payload_is_invalid() throws Exception {
-    AMQP.BasicProperties props = new AMQP.BasicProperties.Builder().contentType("application/json").build();
-    channel.basicPublish("orders", "order.paid", props,
-            "{ not valid order json }".getBytes(StandardCharsets.UTF_8));
+public void Should_ParkTheMessage_When_ThePayloadIsInvalid() throws Exception {
+    seeder.publishRaw("orders", "order.paid", "{ not valid order json }", UUID.randomUUID().toString());
 
-    // The consumer (SUT) rejects it with requeue=false → it routes through orders.dlx to orders.dlq.
-    // Bounded basicGet poll the DLQ — wait on the condition (a message lands), not a sleep.
-    byte[] dead = probe.get("orders.dlq", Duration.ofSeconds(10));
-
-    assertThat(dead).as("the poison message in the dead-letter queue").isNotNull();
-    assertThat(new String(dead, StandardCharsets.UTF_8)).contains("not valid order json");   // original payload
+    String parked = probe.receiveRaw("orders.dlq", Duration.ofSeconds(10));
+    Assert.assertEquals(parked, "{ not valid order json }", "payload on the dead-letter queue");
 }
 ```
 
 > RabbitMQ adds an `x-death` header (count, reason — `rejected` / `expired` / `maxlen` — original exchange and
-> routing key) to a dead-lettered message. Read it from `response.getProps().getHeaders().get("x-death")` when
-> you need to prove **why** it was dead-lettered, not just that it landed.
+> routing key) to a dead-lettered message. Return its reason from the probe and assert on it when you need to prove
+> **why** the message was dead-lettered, not just that it landed.
 
 ## Exchanges, routing keys & bindings
 
 The AMQP routing model is the distinctive part. Assert the **routing**, not just the publish — that a message
-with routing key K reached the queues bound for K, and didn't reach the ones that weren't.
+with routing key K reached the queues bound for K, and didn't reach the ones that weren't. Here the publisher derives
+the key `order.eu.placed` from the order's region, and the base-class topology binds `orders.eu.q` with `order.eu.*` and
+`orders.us.q` with `order.us.*`:
 
 ```java
 @Test
-public void Should_route_only_eu_orders_to_the_eu_queue_When_publishing_by_region() throws Exception {
-    // Topic exchange "orders"; eu.q bound with "order.eu.*", us.q bound with "order.us.*" (in base-class setup).
-    channel.basicPublish("orders", "order.eu.placed", null, Json.write(new OrderPlaced(UUID.randomUUID())));
+public void Should_ReachOnlyTheEuQueue_When_TheOrderIsFromTheEu() throws Exception {
+    Order order = Orders.pending().withRegion("EU").build();
 
-    byte[] toEu = probe.get("orders.eu.q", Duration.ofSeconds(10));
-    byte[] toUs = probe.get("orders.us.q", Duration.ofSeconds(2));   // short window — expect nothing
+    sut.submit(order);
 
-    assertThat(toEu).as("EU order did not reach the EU queue").isNotNull();   // one behaviour: the topic routing
-    assertThat(toUs).as("EU order was wrongly routed to the US queue").isNull();
+    ReceivedMessage<OrderPlaced> toEu = probe.receive("orders.eu.q", OrderPlaced.class, Duration.ofSeconds(10));
+    Assert.assertEquals(toEu.body().orderId(), order.id(), "order on the EU queue");
+    await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(3)).untilAsserted(() ->
+            Assert.assertEquals(probe.messageCount("orders.us.q"), 0, "messages on the US queue"));
 }
 ```
+
+"Nothing arrived" can only be seen by watching for a while: `during` asks for the condition to hold that long. The broker
+copies to every matching queue at publish time, so once the EU copy is there, a short watch on the US queue is enough.
 
 A **fanout** exchange (routing key ignored) is the broadcast / SNS-fan-out analogue — every bound queue gets a
 copy; assert each one received it. A **direct** exchange routes on an exact routing-key match.
 
 ## Receiving a batch / draining
 
-To assert "exactly N messages were produced", pull in a bounded loop and count — the timeout stops it hanging
-when fewer than N arrive. (Extend `RabbitProbe` with a `getMany(queue, max, timeout)` that loops `basicGet`
-until `max` or the deadline; it acks each.)
+To assert "exactly N messages were produced", wait for the queue to reach N **and stay there**: a read that stops at N
+cannot see the N+1th. `during` is how long the count must hold, and `atMost` bounds the whole wait:
 
 ```java
-List<byte[]> batch = probe.getMany("orders.q", 10, Duration.ofSeconds(5));
-assertThat(batch).hasSize(3);                  // SUT produced exactly 3
+await().during(Duration.ofSeconds(2)).atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+        Assert.assertEquals(probe.messageCount("orders.q"), 3, "messages on 'orders.q'"));
 ```
+
+`messageCount` sees what waits on the queue, so this needs a queue no consumer is reading: the test's own.
 
 ## Anti-patterns
 
 - **`Thread.sleep(5000)` before reading / before asserting the side-effect.** Races the broker and the
   consumer; slow and flaky. *Fix:* the `RabbitProbe` bounded `basicGet` poll for the receive side, and
   **Awaitility** for consumer side-effects — each returns the instant the condition holds and *fails* if it
-  never does. (The only allowed `Thread.sleep` is the short poll cadence *inside* the bounded probe loop.)
+  never does.
 - **Publishing before the test queue is declared and bound.** RabbitMQ routes at publish time and **drops** a
   message with no matching bound queue — the probe then reads nothing and the assert flakes for the wrong
   reason. *Fix:* declare exchanges/queues/bindings in `@BeforeClass` (the base-class topology) **before** any
@@ -417,93 +503,86 @@ assertThat(batch).hasSize(3);                  // SUT produced exactly 3
   `x-dead-letter-exchange` queue argument, not application code. *Fix:* declare the DLX + DLQ in the topology
   and assert the **DLQ**; don't look for a `<topic>.DLT`.
 - **Treating a `null` `basicGet` result as success.** `null` means nothing was on the queue in the window —
-  that's a failed produce, not a pass. *Fix:* `assertThat(body).isNotNull()` before deserializing.
+  that's a failed produce, not a pass. *Fix:* the probe's `receive` fails, naming the queue and the window; use
+  `messageCount` only where a number is the expectation.
 - **Sharing one queue across parallel test classes.** Competing consumers steal each other's messages; asserts
   go non-deterministic. *Fix:* a **uniquely named queue per class** (or keep messaging classes out of the same
-  parallel group), and drain leftovers in `@BeforeMethod`.
+  parallel group), and purge leftovers in `@BeforeMethod`.
 - **Reading the AMQP URL inside an `@Test` / hard-coding it.** *Fix:* surface it from the base class
   (container) or env (shared broker), inject it; never log it.
 
 ## Examples
 
-**End-to-end: a consume → process → publish flow, asserted on the output queue, with the poison case routed to
-the DLQ.**
+**End-to-end: a consume → process → publish flow, asserted on the output queue.** The poison case of the same consumer
+is the dead-letter test above. The consumer publishes to the `shipments` exchange, which the base class binds to
+`shipments.q`.
 
 ```java
 public class FulfilmentConsumerTest extends RabbitMqTestBase {
 
-    private Connection conn;
-    private Channel channel;
-
     @BeforeMethod(alwaysRun = true)
-    public void setUp() throws Exception {
-        conn = newConnection();
-        channel = conn.createChannel();
-        probe.drain("orders.q");           // independent tests — start from empty
-        probe.drain("shipments.q");
+    public void startFromEmpty() throws Exception {
+        probe.purge("orders.q");
+        probe.purge("shipments.q");
     }
 
-    @AfterMethod(alwaysRun = true)
-    public void tearDown() throws Exception { conn.close(); }
-
     @Test
-    public void Should_publish_ShipmentReady_When_a_valid_OrderPaid_is_consumed() throws Exception {
+    public void Should_AnnounceTheShipment_When_TheOrderIsPaid() throws Exception {
         UUID orderId = UUID.randomUUID();
-        AMQP.BasicProperties props = new AMQP.BasicProperties.Builder()
-                .contentType("application/json").correlationId(orderId.toString()).build();
-        channel.basicPublish("orders", "order.paid", props, Json.write(new OrderPaid(orderId)));
 
-        // The SUT consumer processes "orders.q" and publishes onto the "shipments" exchange → "shipments.q".
-        byte[] ready = probe.get("shipments.q", Duration.ofSeconds(10));
+        seeder.publish("orders", "order.paid", new OrderPaid(orderId), orderId.toString());
 
-        assertThat(ready).as("consumer did not publish a ShipmentReady message").isNotNull();
-        ShipmentReady shipment = Json.parse(ready, ShipmentReady.class);
-        assertThat(shipment.orderId()).isEqualTo(orderId);   // correlation preserved
+        ReceivedMessage<ShipmentReady> ready = probe.receive("shipments.q", ShipmentReady.class, Duration.ofSeconds(10));
+        SoftAssert softly = new SoftAssert();
+        softly.assertEquals(ready.body().orderId(), orderId, "order the shipment belongs to");
+        softly.assertEquals(ready.correlationId(), orderId.toString(), "correlation id");
+        softly.assertAll();
     }
 }
 ```
 
 Lifecycle for this test:
-1. `@BeforeClass` (in `RabbitMqTestBase`) boots the broker once and declares the exchanges/queues/bindings;
-   the AMQP URL is surfaced.
-2. `@BeforeMethod` opens a connection and drains the queues so the test starts from empty — tests stay
-   independent and order-free.
-3. The test publishes an input message; the running SUT consumer publishes onto the output exchange; the test
-   **polls** the output queue (the condition-wait) and asserts correlation was preserved.
-4. `@AfterMethod` closes the connection; `@AfterClass` stops the broker.
+1. `@BeforeClass` (in `RabbitMqTestBase`) boots the broker once, opens the connection and declares the
+   exchanges/queues/bindings; the connection, the `RabbitSeeder` and the `RabbitProbe` are surfaced.
+2. `@BeforeMethod` purges the queues so the test starts from empty — tests stay independent and order-free.
+3. The test publishes an input message; the running SUT consumer processes `orders.q` and publishes onto the output
+   exchange; the probe **polls** the output queue (the condition-wait) and the test asserts correlation was preserved.
+4. `@AfterClass` closes the connection and stops the broker.
 
-**Test-data builder for message payloads (4+ fields → builder, per the global rules).**
+**Test-data builder for message payloads (4+ fields → builder, per the global rules).** `Order.Builder` carries
+`withTotal(...)`, `withRegion(...)`, `withCustomer(...)` and `build()`: see `qa-java:test-data-builder`.
 
 ```java
 public final class Orders {
-    public static Order.Builder pending() { return new Order.Builder().status("Pending"); }
+    public static Order.Builder pending() {
+        return new Order.Builder().status("Pending");
+    }
 }
-// Orders.pending().withTotal(...).withCurrency(...).withCustomer(...).build() — see qa/java/skills/test-data-builder
 ```
 
 ## Rules (hard constraints)
 
 - **Eventual consistency = wait on a condition, never a sleep.** The `RabbitProbe` bounded `basicGet` poll for
-  the receive side; **Awaitility** for consumer side-effects. **No `Thread.sleep`** as an assertion wait — the
-  only allowed `Thread.sleep` is the short poll cadence inside the bounded probe loop (or drive that loop with
-  Awaitility too).
+  the receive side; **Awaitility** for consumer side-effects and as the cadence of the probe's own poll. **No
+  `Thread.sleep`** anywhere.
 - **Declare the topology before publishing.** Exchanges, queues, and bindings in `@BeforeClass` (or a probe
   queue in `@BeforeMethod`) — RabbitMQ routes at publish time and drops messages with no matching bound queue.
 - The SUT's publisher/consumer is **constructor-injected** with the `Connection` / AMQP URL — never a static
   connection or a URL read inside an `@Test`.
-- **Consume with `autoAck=false` and settle every message** (`basicAck` / `basicNack` / `basicReject`). Never
-  leave a message un-acked into the next test — it requeues and redelivers.
+- **A consumer under test runs with `autoAck=false` and settles every message** (`basicAck` / `basicNack` /
+  `basicReject`). Never leave a message un-acked into the next test — it requeues and redelivers.
 - **Dead-lettering is broker-native** — declare `x-dead-letter-exchange` + a DLX + a dead-letter queue and
   assert the **DLQ**; don't expect a Kafka-style app-level DLT.
-- Assert the **fact**, not the absence: a `null` `basicGet` result is a *failed* produce — `isNotNull()`
-  before reading the body.
-- **Close** every connection/channel (try-with-resources); never leak them across tests.
-- **Independent tests:** a uniquely named queue per class **or** drain-to-empty in `@BeforeMethod`; keep
+- Assert the **fact**, not the absence: a `null` `basicGet` result is a *failed* produce, and the probe's `receive`
+  fails on it.
+- **Close** every connection and channel (channels in try-with-resources, inside the seeder and the probe); never leak
+  them across tests.
+- **Independent tests:** a uniquely named queue per class **or** a purge in `@BeforeMethod`; keep
   messaging classes out of the same parallel group unless verified isolated.
 - Local broker = **RabbitMQ via Testcontainers** (pinned image); a shared test broker's AMQP URI/credentials
   come from **env, read lazily, never logged**.
-- Test names `Should_X_When_Y`; one logical assertion per test (AssertJ); builders for 4+-field payloads;
-  structured logging (SLF4J message templates); no secrets in code.
+- Test names `Should_<Outcome>_When_<Condition>`; one behaviour per test, asserted with TestNG's `Assert` or a
+  `SoftAssert`; builders for 4+-field payloads; structured logging (SLF4J message templates); no secrets in code.
 
 ## Cross-references
 

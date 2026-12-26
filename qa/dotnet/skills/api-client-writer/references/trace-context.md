@@ -22,7 +22,7 @@ so Tempo shows the trace with a missing root; the backend's spans are all there.
 
 ## The trace id: derived from the NUnit test
 
-NUnit's per-test property bag is read-only, and clients are created inside each test from `AuthToken`, so the
+NUnit's per-test property bag is read-only, and a client outlives one test (a fixture builds it once), so the
 trace id is derived instead of stored: a keyed hash of `TestContext.CurrentContext.Test.ID` (unique per test
 in a run) with a salt fixed once per test run. The client computes it per request; `BaseApiTest`'s
 `[TearDown]` computes the same value for the report link. No client constructor changes.
@@ -33,7 +33,7 @@ using System.Security.Cryptography;
 using System.Text;
 using NUnit.Framework;
 
-namespace ApiTests.Support;
+namespace Example.ApiTests.Support;
 
 public static class TestTrace
 {
@@ -54,13 +54,13 @@ one trace — read them apart by span start time.
 
 ## The interceptor (RestSharp 111+)
 
-RestSharp's `Interceptor` hook runs for every request a `RestClient` sends. `BaseApiClient` registers it once
-in the options it builds the client from, so every `{Resource}Client` inherits it:
+RestSharp's `Interceptor` hook runs for every request a `RestClient` sends:
 
 ```csharp
+using Example.ApiTests.Support;
 using RestSharp.Interceptors;
 
-namespace ApiTests.Clients;
+namespace Example.ApiTests.Clients;
 
 public sealed class TraceparentInterceptor : Interceptor
 {
@@ -72,15 +72,18 @@ public sealed class TraceparentInterceptor : Interceptor
 }
 ```
 
+`BaseApiClient` registers it once, in the options its constructor builds the client from, so every `{Resource}Client` inherits it:
+
 ```csharp
-protected BaseApiClient(string baseUri)
-    : base(new RestClientOptions(baseUri) { Interceptors = [new TraceparentInterceptor()] })
+_restClient = new RestClient(new RestClientOptions(Env.ApiBaseUrl)
 {
-}
+    FollowRedirects = false,
+    Interceptors = [new TraceparentInterceptor()],
+});
 ```
 
 Keep whatever else the project's `BaseApiClient` already passes in its options; add only `Interceptors`.
-A project on RestSharp below 111 has no interceptors: add the header in `BaseApiClient.Execute` with
+A project on RestSharp below 111 has no interceptors: add the header in `BaseApiClient.SendAsync` with
 `request.AddOrUpdateHeader("traceparent", TestTrace.NewTraceparent())`.
 
 ## Recording the trace id

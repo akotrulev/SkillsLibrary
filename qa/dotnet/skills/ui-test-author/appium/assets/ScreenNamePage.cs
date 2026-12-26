@@ -10,7 +10,8 @@ public sealed class ScreenNamePage : BaseAppiumPage
     private const string PrimaryActionId = "ScreenName.PrimaryAction";
     private const string ResultId = "ScreenName.Result";
 
-    public ScreenNamePage(AppiumDriver driver) : base(driver)
+    public ScreenNamePage(AppiumDriver driver)
+        : base(driver)
     {
     }
 
@@ -19,7 +20,7 @@ public sealed class ScreenNamePage : BaseAppiumPage
 
     public void EnterText(string text)
     {
-        var field = ByTestId(InputId);
+        AppiumElement field = ByTestId(InputId);
         field.Clear();
         field.SendKeys(text);
     }

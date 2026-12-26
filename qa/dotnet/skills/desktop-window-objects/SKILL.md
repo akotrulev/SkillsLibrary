@@ -41,9 +41,9 @@ public abstract class BaseWindow
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
 
-    protected AppiumDriver Driver { get; }
-
     protected BaseWindow(AppiumDriver driver) => Driver = driver;
+
+    protected AppiumDriver Driver { get; }
 
     public abstract void VerifyWindowLoaded();
 
@@ -51,7 +51,7 @@ public abstract class BaseWindow
 
     internal static WebDriverWait Wait(AppiumDriver driver, string message)
     {
-        var wait = new WebDriverWait(driver, Timeout) { Message = message };
+        WebDriverWait wait = new(driver, Timeout) { Message = message };
         wait.IgnoreExceptionTypes(typeof(NoSuchElementException), typeof(StaleElementReferenceException));
         return wait;
     }
@@ -79,11 +79,13 @@ public sealed class LibraryWindow : BaseWindow
     private const string SearchFieldId = "Library.SearchField";
     private const string AlbumTableId = "Library.AlbumTable";
 
-    public LibraryWindow(AppiumDriver driver) : base(driver) { }
+    public LibraryWindow(AppiumDriver driver)
+        : base(driver)
+    {
+    }
 
     public override void VerifyWindowLoaded() =>
-        Assert.That(Wait(Driver, "Library.Window was not found").Until(_ => ByTestId(RootId).Displayed), Is.True,
-            "LibraryWindow is not visible");
+        Assert.That(Wait(Driver, "Library.Window was not found").Until(_ => ByTestId(RootId).Displayed), Is.True, "LibraryWindow is not visible");
 
     public void SearchFor(string text) => ByTestId(SearchFieldId).SendKeys(text);
 
@@ -102,7 +104,6 @@ public sealed class AlbumRow
 {
     private const string RowId = "Library.Row";
     private const string TitleId = "Library.Row.Title";
-
     private const string ArtistId = "Library.Row.Artist";
 
     private readonly AppiumDriver _driver;
@@ -152,15 +153,16 @@ public abstract class BaseWindow
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
 
-    protected AutomationElement Root { get; }
-
     protected BaseWindow(AutomationElement root) => Root = root;
+
+    protected AutomationElement Root { get; }
 
     public abstract void VerifyWindowLoaded();
 
     internal static AutomationElement Present(AutomationElement scope, Func<ConditionFactory, ConditionBase> condition, string what) =>
-        Retry.WhileNull(() => scope.FindFirstDescendant(condition), Timeout, throwOnTimeout: true,
-            timeoutMessage: $"No element found for {what}").Result!;
+        Retry.Find(
+            () => scope.FindFirstDescendant(condition)!,
+            new RetrySettings { Timeout = Timeout, ThrowOnTimeout = true, TimeoutMessage = $"No element found for {what}" });
 
     protected AutomationElement ByTestId(string id) => Present(Root, cf => cf.ByAutomationId(id), id);
 }
@@ -177,7 +179,10 @@ public sealed class LibraryWindow : BaseWindow
     private const string RootId = "Library.Window";
     private const string SearchFieldId = "Library.SearchField";
 
-    public LibraryWindow(AutomationElement window) : base(window) { }
+    public LibraryWindow(AutomationElement window)
+        : base(window)
+    {
+    }
 
     public override void VerifyWindowLoaded() =>
         Assert.That(ByTestId(RootId).IsAvailable, Is.True, "LibraryWindow is not visible");
@@ -186,8 +191,8 @@ public sealed class LibraryWindow : BaseWindow
 }
 ```
 
-- A FlaUI row is a region component taking its container `AutomationElement` and a row key: `container.FindAllDescendants(cf => cf.ByAutomationId(RowId)).FirstOrDefault(row => row.FindFirstDescendant(cf => cf.ByAutomationId(TitleId))?.Name == title)` inside `Retry.WhileNull`, re-resolved on each call, never an index.
-- `Retry.WhileNull` is the wait; the options (`throwOnTimeout`, `timeoutMessage`) are from the FlaUI wiki and were not compiled here. Never `Thread.Sleep` and never `Wait.UntilInputIsProcessed` as a stand-in for a condition.
+- A FlaUI row is a region component taking its container `AutomationElement` and a row key: `container.FindAllDescendants(cf => cf.ByAutomationId(RowId)).FirstOrDefault(row => row.FindFirstDescendant(cf => cf.ByAutomationId(TitleId))?.Name == title)` inside `Retry.Find`, re-resolved on each call, never an index.
+- `Retry.Find` is the wait: it returns the element itself, and throws with the message at the timeout. FlaUI is synchronous, so there is nothing to await; the `.Result` of its other `Retry` methods is a field of a `RetryResult<T>`, not of a `Task`. Never `Thread.Sleep` and never `Wait.UntilInputIsProcessed` as a stand-in for a condition.
 - Search from the window or a container, never from `automation.GetDesktop()`.
 - `ByName` (a label locator) is the fallback rung, with a `missing-testids.md` row.
 
@@ -202,7 +207,7 @@ public sealed class LibraryWindow : BaseWindow
 
 ## Waits
 
-`BaseWindow.Wait` (`WebDriverWait`, Appium) or `Retry.WhileNull` (FlaUI) is the only wait. Add a new wait to the base class, never inline in a window object or a test; no `Thread.Sleep` or `Task.Delay`, including after a click or a window open. The timeout message names the element and the window. Implicit wait stays zero.
+`BaseWindow.Wait` (`WebDriverWait`, Appium) or `Retry.Find` (FlaUI) is the only wait. Add a new wait to the base class, never inline in a window object or a test; no `Thread.Sleep` or `Task.Delay`, including after a click or a window open. The timeout message names the element and the window. Implicit wait stays zero.
 
 ## Procedure
 

@@ -8,7 +8,7 @@
 - Core pattern 1 — upload-assert (the SUT uploaded blob X)
 - Core pattern 2 — process-assert (the SUT processed a blob → side-effect Y)
 - Large-blob upload (block staging) — BlockBlobClient
-- SAS tokens — mint one, prove a credential-less client can use it
+- SAS tokens — prove a credential-less client can use one
 - Snapshots — assert the older content survives an overwrite
 - Access tiers — set and assert (the data-plane tier control)
 - Event Grid → Storage Queue notifications (the bridge to service-bus) — and the Azurite limitation
@@ -67,6 +67,9 @@ IntegrationTests/
 ├── Fixtures/
 │   └── BlobFixture.cs           ← boots Azurite, creates the container(s), exposes the container client
 ├── Storage/
+│   ├── BlobSeeder.cs            ← puts the input blob of a worker test in place
+│   ├── BlobProbe.cs             ← test-side reader: properties, content, snapshots
+│   ├── DownloadClient.cs        ← opens a signed URL without credentials
 │   └── WaitFor.cs               ← bounded condition-wait for processing side-effects (reused from qa-db-testing)
 └── InvoiceUploadTests.cs
 ```
@@ -92,7 +95,7 @@ IntegrationTests/
   assembled blob exists with the expected size/content.
 - **SAS tokens (the presigned-URL analogue)** — `BlobSasBuilder` + `BlobClient.GenerateSasUri(...)` mints a
   time-limited, signed URL that embeds the auth, so a client with **no Azure credentials** can `GET`/`PUT`
-  directly. The test generates one (permissions, `ExpiresOn`) and exercises it with a plain `HttpClient` to
+  directly. The SUT mints one (permissions, `ExpiresOn`); the test opens it with a client that holds no credentials to
   prove it works — and asserts an *expired* one is rejected (403). `GenerateSasUri` needs the client's shared
   key, which it has when built from the Azurite connection string.
 - **Access tiers (the tiering control)** — `BlobClient.SetAccessTierAsync(AccessTier.Hot/Cool/Cold/Archive)`
@@ -112,7 +115,7 @@ IntegrationTests/
   Grid event; routed to a **Storage Queue**, an upload produces a downstream queue message the test asserts (the
   bridge — the Azure parallel to `s3`'s S3 → SQS, cross-link `qa-dotnet:messaging-testing` `service-bus`).
   **The headline `azure-blob` divergence: Azurite does NOT emit Event Grid events** — so this test runs against a real
-  Azure test account, or locally asserts the **subscription wiring config** only. Flagged honestly below.
+  Azure test account, and locally the SUT's own effect is asserted instead. Flagged honestly below.
 
 ## Local store for tests — Azurite (well-known connection string)
 
@@ -126,8 +129,19 @@ module boots the container, owns the readiness wait, and surfaces the connection
 discipline (boot once per fixture; **never `Task.Delay` for readiness** — the
 module owns the wait). **Create the container in fixture setup** through the SDK.
 
+Four things in the fixture carry a reason:
+
+- **The image tag is pinned, never `latest`**, and the module owns the readiness wait.
+- **`--skipApiVersionCheck`**: the SDK sends the newest API version it knows, and an Azurite released before it refuses
+  every call (`The API version … is not supported by Azurite`). With the flag, a package update does not break the suite.
+- **The container name is unique per fixture**, so parallel suites never see each other's blobs.
+- **The connection string holds the dev account's key.** It is public, and it is still never logged: the habit is what
+  protects the real one.
+
 ```csharp
 using Azure.Storage.Blobs;
+using Azure.Storage.Blobs.Models;
+using IntegrationTests.Storage;
 using NUnit.Framework;
 using Testcontainers.Azurite;
 
@@ -137,37 +151,33 @@ public abstract class BlobFixture
 {
     private AzuriteContainer _azurite = null!;
 
-    protected BlobServiceClient Service { get; private set; } = null!;
     protected BlobContainerClient Container { get; private set; } = null!;
-    protected string ContainerName { get; private set; } = null!;
+    protected BlobSeeder Seeder { get; private set; } = null!;
+    protected BlobProbe Blobs { get; private set; } = null!;
 
     [OneTimeSetUp]
     public async Task StartStoreAsync()
     {
-        // Pin the image tag, never `latest`. The module declares its own readiness wait strategy.
         _azurite = new AzuriteBuilder("mcr.microsoft.com/azure-storage/azurite:3.31.0")
+            .WithCommand("--skipApiVersionCheck")
             .Build();
         await _azurite.StartAsync();
 
-        // The module surfaces the well-known devstoreaccount1 connection string (dev key included — never logged).
-        Service = new BlobServiceClient(_azurite.GetConnectionString());
-
-        // Uniquely named container per fixture → independent, parallel-safe (no cross-talk between suites).
-        ContainerName = $"orders-{Guid.NewGuid():N}";
-        Container = Service.GetBlobContainerClient(ContainerName);
+        BlobServiceClient service = new(_azurite.GetConnectionString());
+        Container = service.GetBlobContainerClient($"orders-{Guid.NewGuid():N}");
         await Container.CreateIfNotExistsAsync();
+        Seeder = new BlobSeeder(Container);
+        Blobs = new BlobProbe(Container);
     }
 
     [OneTimeTearDown]
     public async Task StopStoreAsync() => await _azurite.DisposeAsync();
 
-    // Independent tests: empty the container (blobs + snapshots) so each starts clean.
     protected async Task EmptyContainerAsync()
     {
-        await foreach (var item in Container.GetBlobsAsync(states: BlobStates.Snapshots | BlobStates.Version))
+        await foreach (BlobItem blob in Container.GetBlobsAsync())
         {
-            await Container.GetBlobClient(item.Name)
-                .DeleteIfExistsAsync(snapshotsOption: DeleteSnapshotsOption.IncludeSnapshots);
+            await Container.DeleteBlobIfExistsAsync(blob.Name, DeleteSnapshotsOption.IncludeSnapshots);
         }
     }
 }
@@ -182,50 +192,108 @@ public abstract class BlobFixture
 > or empties it in `[SetUp]`. (Note: `GenerateSasUri` with a shared key needs the connection-string client; with
 > `DefaultAzureCredential` mint a **user-delegation SAS** via `GetUserDelegationKeyAsync` instead.)
 
+The seeder puts an input blob in place; the probe reads what the system under test wrote:
+
+```csharp
+using System.Net;
+using Azure;
+using Azure.Storage.Blobs;
+using Azure.Storage.Blobs.Models;
+
+namespace IntegrationTests.Storage;
+
+public sealed class BlobSeeder(BlobContainerClient container)
+{
+    public Task UploadAsync(string name, byte[] content, string contentType) =>
+        container.GetBlobClient(name).UploadAsync(
+            BinaryData.FromBytes(content),
+            new BlobUploadOptions { HttpHeaders = new BlobHttpHeaders { ContentType = contentType } });
+}
+
+public sealed class BlobProbe(BlobContainerClient container)
+{
+    public async Task<BlobProperties> GetPropertiesAsync(string name) =>
+        await container.GetBlobClient(name).GetPropertiesAsync();
+
+    public async Task<BlobProperties?> TryGetPropertiesAsync(string name, CancellationToken ct)
+    {
+        try
+        {
+            return await container.GetBlobClient(name).GetPropertiesAsync(cancellationToken: ct);
+        }
+        catch (RequestFailedException e) when (e.Status == (int)HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+    }
+
+    public async Task<byte[]> ReadBytesAsync(string name)
+    {
+        BlobDownloadResult stored = await container.GetBlobClient(name).DownloadContentAsync();
+        return stored.Content.ToArray();
+    }
+
+    public async Task<string> ReadSnapshotAsync(string name)
+    {
+        List<string> snapshots = [];
+        await foreach (BlobItem blob in container.GetBlobsAsync(
+            new GetBlobsOptions { Prefix = name, States = BlobStates.Snapshots }))
+        {
+            if (blob.Snapshot is not null) snapshots.Add(blob.Snapshot);
+        }
+        BlobDownloadResult older = await container.GetBlobClient(name).WithSnapshot(snapshots.Single()).DownloadContentAsync();
+        return older.Content.ToString();
+    }
+}
+```
+
 ## Core pattern 1 — upload-assert (the SUT uploaded blob X)
 
 The SUT uploads; the test asserts the blob **exists** at the expected name with the right content-type and
-metadata (HEAD via `GetPropertiesAsync`), then reads the body to assert content. `GetPropertiesAsync` throws
+metadata (HEAD via `GetPropertiesAsync`, no body), then reads the body to assert content. `GetPropertiesAsync` throws
 `RequestFailedException` with `Status == 404` when the blob is absent — so a clean "does it exist" check is
-either `ExistsAsync` or a `GetPropertiesAsync` that doesn't throw.
+either `ExistsAsync` or a `GetPropertiesAsync` that doesn't throw. Azure does **not** infer the content-type from the
+`.pdf` suffix, which is why it is asserted.
+
+`InvoiceStore` is production code, constructor-injected with the container client, and the invoice comes from the builder
+of `qa-dotnet:test-data-builder`:
 
 ```csharp
 public class InvoiceUploadTests : BlobFixture
 {
-    private InvoiceStore _sut = null!;   // production code, constructor-injected with the container client
+    private InvoiceStore _sut = null!;
 
     [SetUp]
     public async Task SetUp()
     {
-        await EmptyContainerAsync();             // independent tests — start from empty
-        _sut = new InvoiceStore(Container);      // constructor injection — no static client
+        await EmptyContainerAsync();
+        _sut = new InvoiceStore(Container);
     }
 
     [Test]
-    public async Task Should_store_the_invoice_pdf_When_an_invoice_is_finalised()
+    public async Task Should_StoreTheInvoiceAsPdf_When_AnInvoiceIsFinalised()
     {
-        var invoice = Invoices.Finalised().WithNumber("INV-1001").Build();   // builder (qa/dotnet/skills/test-data-builder)
+        Invoice invoice = Invoices.Finalised().WithNumber("INV-1001").Build();
 
-        await _sut.SaveAsync(invoice);                                       // SUT uploads the blob
+        await _sut.SaveAsync(invoice);
 
-        // HEAD = the cheap existence + shape probe. Asserts name, content-type, and user metadata in one behaviour.
-        var props = (await Container.GetBlobClient("invoices/INV-1001.pdf").GetPropertiesAsync()).Value;
+        BlobProperties stored = await Blobs.GetPropertiesAsync("invoices/INV-1001.pdf");
         Assert.Multiple(() =>
         {
-            Assert.That(props.ContentType, Is.EqualTo("application/pdf"));    // Azure does NOT infer this
-            Assert.That(props.Metadata["invoiceNumber"], Is.EqualTo("INV-1001"));
+            Assert.That(stored.ContentType, Is.EqualTo("application/pdf"), "content type");
+            Assert.That(stored.Metadata["invoiceNumber"], Is.EqualTo("INV-1001"), "invoice number in the metadata");
         });
     }
 
     [Test]
-    public async Task Should_write_the_exact_pdf_bytes_When_storing()
+    public async Task Should_StoreTheRenderedPdf_When_AnInvoiceIsFinalised()
     {
-        var invoice = Invoices.Finalised().WithNumber("INV-1002").Build();
+        Invoice invoice = Invoices.Finalised().WithNumber("INV-1002").Build();
 
         await _sut.SaveAsync(invoice);
 
-        var download = await Container.GetBlobClient("invoices/INV-1002.pdf").DownloadContentAsync();
-        Assert.That(download.Value.Content.ToArray(), Is.EqualTo(invoice.RenderedPdf));   // the stored bytes
+        byte[] stored = await Blobs.ReadBytesAsync("invoices/INV-1002.pdf");
+        Assert.That(stored, Is.EqualTo(invoice.RenderedPdf), "stored bytes of INV-1002");
     }
 }
 ```
@@ -234,43 +302,27 @@ public class InvoiceUploadTests : BlobFixture
 
 Here the SUT is a **worker**: it watches a container (or is driven by a blob event), processes an uploaded blob,
 and produces an observable side-effect — a DB row, a *derived* blob (a thumbnail), or a notification. The
-side-effect is eventually consistent, so **seed the input blob, then poll a probe on a condition**. This reuses
-`qa-dotnet:db-connection`'s `WaitFor.Async` verbatim.
+side-effect is eventually consistent, so **seed the input blob, then poll a probe on a condition**: the properties of the
+derived blob, which `TryGetPropertiesAsync` answers with `null` until the blob is there. The worker is already running
+when the test starts.
 
 ```csharp
 [Test]
-public async Task Should_produce_a_thumbnail_blob_When_an_image_is_uploaded()
+public async Task Should_WriteAThumbnail_When_AnImageIsUploaded()
 {
-    // 1. Seed the input blob the worker watches.
-    await Container.GetBlobClient("uploads/cat.png").UploadAsync(
-        BinaryData.FromBytes(SampleImages.Png1024),
-        new BlobUploadOptions { HttpHeaders = new BlobHttpHeaders { ContentType = "image/png" } });
+    await Seeder.UploadAsync("uploads/cat.png", SampleImages.Png1024, "image/png");
 
-    // 2. The SUT worker picks it up and writes a derived blob.
-
-    // 3. Wait on the SIDE-EFFECT, not on a clock. Poll the HEAD of the derived blob until it exists (or time out).
-    var thumb = await WaitFor.Async(
-        probe:     ct => new BlobProbe(Container).TryGetPropertiesAsync("thumbnails/cat.png", ct),
+    BlobProperties thumbnail = await WaitFor.Async(
+        probe:     ct => Blobs.TryGetPropertiesAsync("thumbnails/cat.png", ct),
         predicate: p  => p.ContentLength > 0,
         timeout:   TimeSpan.FromSeconds(10),
         interval:  TimeSpan.FromMilliseconds(200));
-
-    Assert.That(thumb.ContentType, Is.EqualTo("image/png"));   // one logical assertion: the derived blob
-}
-
-// HEAD-or-null probe: returns the properties if the blob exists, null otherwise (so the poll keeps waiting).
-public sealed class BlobProbe(BlobContainerClient container)
-{
-    public async Task<BlobProperties?> TryGetPropertiesAsync(string name, CancellationToken ct)
-    {
-        try { return (await container.GetBlobClient(name).GetPropertiesAsync(cancellationToken: ct)).Value; }
-        catch (RequestFailedException e) when (e.Status == 404) { return null; }
-    }
+    Assert.That(thumbnail.ContentType, Is.EqualTo("image/png"), "content type of the thumbnail");
 }
 ```
 
-The `WaitFor.Async` wait condition is the same bounded poll as `qa-dotnet:db-connection`, ``service-bus`` Service Bus, and
-``s3`` S3 — included so the node is self-contained:
+The `WaitFor.Async` wait condition is the same bounded poll as `qa-dotnet:db-connection`, the pages of
+`qa-dotnet:messaging-testing` and the S3 page — included so the node is self-contained:
 
 ```csharp
 public static class WaitFor
@@ -282,15 +334,15 @@ public static class WaitFor
         TimeSpan                          interval,
         CancellationToken                 ct = default) where T : class
     {
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(timeout);
-        while (!cts.IsCancellationRequested)
+        T? last = null;
+        DateTime deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
         {
-            var value = await probe(cts.Token);
-            if (value is not null && predicate(value)) return value;
-            await Task.Delay(interval, cts.Token);   // poll cadence INSIDE the wait condition, not an assertion sleep
+            last = await probe(ct);
+            if (last is not null && predicate(last)) return last;
+            await Task.Delay(interval, ct);
         }
-        throw new TimeoutException($"Side-effect did not satisfy the predicate within {timeout}.");
+        throw new TimeoutException($"No {typeof(T).Name} met the condition within {timeout}. Last seen: {last}");
     }
 }
 ```
@@ -303,123 +355,170 @@ public static class WaitFor
 
 For large blobs, `BlobClient.UploadAsync(stream, ...)` already chunks automatically via `StorageTransferOptions`.
 The explicit **block-staging** API (the multipart analogue) stages numbered blocks then commits them into one
-blob — useful when the SUT assembles a blob from parts. The assertion is unchanged: the assembled blob exists
-with the expected size.
+blob, which a SUT needs when it assembles a blob from parts. Block ids are base64 and all of equal length. The gateway,
+shown for the calls it makes:
 
 ```csharp
-[Test]
-public async Task Should_upload_a_large_blob_in_blocks_When_staging_and_committing()
+using Azure.Storage.Blobs;
+using Azure.Storage.Blobs.Models;
+using Azure.Storage.Blobs.Specialized;
+
+public sealed class ExportStore(BlobContainerClient container)
 {
-    var bytes = LargePayloads.OfSize(12 * 1024 * 1024);   // 12 MB → multiple blocks
-    var blockBlob = Container.GetBlockBlobClient("backups/db-2026-06.dump");
+    private const int BlockSize = 4 * 1024 * 1024;
 
-    await new BlockBlobSeeder(blockBlob).StageAndCommitAsync(bytes, blockSize: 4 * 1024 * 1024);
-
-    var props = (await blockBlob.GetPropertiesAsync()).Value;
-    Assert.That(props.ContentLength, Is.EqualTo(bytes.Length));   // assembled blob is the full size
-    // NB: don't assert ContentHash == MD5(bytes) on a staged blob — it isn't auto-computed for block commits.
-}
-```
-
-The seeder stages numbered blocks, then commits them; block IDs must be equal-length base64:
-
-```csharp
-public sealed class BlockBlobSeeder(BlockBlobClient blob)
-{
-    public async Task StageAndCommitAsync(byte[] bytes, int blockSize)
+    public async Task SaveAsync(string name, byte[] content)
     {
-        var blockIds = new List<string>();
-        for (var offset = 0; offset < bytes.Length; offset += blockSize)
+        BlockBlobClient blob = container.GetBlockBlobClient(name);
+        List<string> blockIds = [];
+        for (int offset = 0; offset < content.Length; offset += BlockSize)
         {
-            var id = Convert.ToBase64String(Guid.NewGuid().ToByteArray());
-            using var chunk = new MemoryStream(bytes, offset, Math.Min(blockSize, bytes.Length - offset));
-            await blob.StageBlockAsync(id, chunk);
+            string id = Convert.ToBase64String(Guid.NewGuid().ToByteArray());
+            using MemoryStream block = new(content, offset, Math.Min(BlockSize, content.Length - offset));
+            await blob.StageBlockAsync(id, block);
             blockIds.Add(id);
         }
-        await blob.CommitBlockListAsync(blockIds,
-            new CommitBlockListOptions { HttpHeaders = new BlobHttpHeaders { ContentType = "application/octet-stream" } });
+        await blob.CommitBlockListAsync(blockIds, new CommitBlockListOptions
+        {
+            HttpHeaders = new BlobHttpHeaders { ContentType = "application/octet-stream" },
+        });
     }
 }
 ```
+
+The rule is that nothing is lost between the blocks. The payload is no multiple of the block size, so a store that drops
+the last, short block fails:
+
+```csharp
+[Test]
+public async Task Should_StoreTheWholeExport_When_ItIsUploadedInBlocks()
+{
+    byte[] export = LargePayloads.OfSize(12_000_000);
+
+    await new ExportStore(Container).SaveAsync("backups/db-2026-06.dump", export);
+
+    BlobProperties stored = await Blobs.GetPropertiesAsync("backups/db-2026-06.dump");
+    Assert.That(stored.ContentLength, Is.EqualTo(12_000_000), "size of the stored export");
+}
+```
+
+Never assert `ContentHash == MD5(bytes)` here: it isn't auto-computed for block commits.
 
 > For the common "just upload a big stream" case, prefer `Container.GetBlobClient(name).UploadAsync(stream, new
 > BlobUploadOptions { TransferOptions = new StorageTransferOptions { MaximumTransferSize = 4*1024*1024 } })` —
 > the SDK stages + commits for you. Hand-drive `StageBlock`/`CommitBlockList` only when the SUT itself does.
 
-## SAS tokens — mint one, prove a credential-less client can use it
+## SAS tokens — prove a credential-less client can use one
 
-`BlobSasBuilder` + `GenerateSasUri` build a time-limited, signed URL. The test mints one and exercises it with a
-**plain `HttpClient`** (no Azure creds) to prove the round-trip — then asserts an **expired** one is rejected.
+`BlobSasBuilder` + `GenerateSasUri` build a time-limited, signed URL. The SUT mints it, and its lifetime is configuration:
 
 ```csharp
+using Azure.Storage.Blobs;
 using Azure.Storage.Sas;
 
-[Test]
-public async Task Should_let_a_client_download_via_a_sas_url()
+public sealed class ReportLinks(BlobContainerClient container, TimeSpan lifetime)
 {
-    var blob = Container.GetBlobClient("reports/q2.csv");
-    await blob.UploadAsync(BinaryData.FromString("id,total\n1,1999"),
-        new BlobUploadOptions { HttpHeaders = new BlobHttpHeaders { ContentType = "text/csv" } });
-
-    var sas = blob.GenerateSasUri(new BlobSasBuilder(BlobSasPermissions.Read, DateTimeOffset.UtcNow.AddMinutes(5))
-    {
-        BlobContainerName = ContainerName,
-        BlobName          = blob.Name,
-        Resource          = "b",
-    });
-
-    using var http = new HttpClient();
-    var body = await http.GetStringAsync(sas);            // credential-less client uses the signed URL
-    Assert.That(body, Does.Contain("1,1999"));
+    public Uri Create(string name) => container.GetBlobClient(name)
+        .GenerateSasUri(BlobSasPermissions.Read, DateTimeOffset.UtcNow.Add(lifetime));
 }
+```
 
-[Test]
-public async Task Should_reject_an_expired_sas_url()
+The test opens the link the way a customer does, with a client that holds **no Azure credentials**:
+
+```csharp
+using System.Net;
+
+namespace IntegrationTests.Storage;
+
+public sealed record Download(HttpStatusCode Status, string Body);
+
+public sealed class DownloadClient : IDisposable
 {
-    var blob = Container.GetBlobClient("reports/q2.csv");
-    await blob.UploadAsync(BinaryData.FromString("x"), overwrite: true);
+    private readonly HttpClient _http = new();
 
-    var sas = blob.GenerateSasUri(new BlobSasBuilder(BlobSasPermissions.Read, DateTimeOffset.UtcNow.AddSeconds(-1))
+    public async Task<Download> GetAsync(Uri link, CancellationToken ct = default)
     {
-        BlobContainerName = ContainerName, BlobName = blob.Name, Resource = "b",
-    });
+        using HttpResponseMessage response = await _http.GetAsync(link, ct);
+        return new Download(response.StatusCode, await response.Content.ReadAsStringAsync(ct));
+    }
 
-    using var http = new HttpClient();
-    var response = await http.GetAsync(sas);
-    Assert.That(response.StatusCode, Is.EqualTo(System.Net.HttpStatusCode.Forbidden));   // signature expired
+    public void Dispose() => _http.Dispose();
+}
+```
+
+Two rules rest on it: the link opens the report, and it stops working. The second is staged with a lifetime of one
+second, and the test waits until the answer is no longer `200`. A link signed with an expiry in the past is no
+substitute: production never mints one.
+
+```csharp
+public class ReportLinkTests : BlobFixture
+{
+    private DownloadClient _customer = null!;
+
+    [SetUp]
+    public async Task SetUp()
+    {
+        await EmptyContainerAsync();
+        await Seeder.UploadAsync("reports/q2.csv", "id,total\n1,1999"u8.ToArray(), "text/csv");
+        _customer = new DownloadClient();
+    }
+
+    [TearDown]
+    public void TearDown() => _customer.Dispose();
+
+    [Test]
+    public async Task Should_DownloadTheReport_When_TheLinkIsOpened()
+    {
+        Uri link = new ReportLinks(Container, lifetime: TimeSpan.FromMinutes(5)).Create("reports/q2.csv");
+
+        Download report = await _customer.GetAsync(link);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(report.Status, Is.EqualTo(HttpStatusCode.OK), "status of the download");
+            Assert.That(report.Body, Is.EqualTo("id,total\n1,1999"), "downloaded report");
+        });
+    }
+
+    [Test]
+    public async Task Should_RefuseTheDownload_When_TheLinkHasExpired()
+    {
+        Uri link = new ReportLinks(Container, lifetime: TimeSpan.FromSeconds(1)).Create("reports/q2.csv");
+
+        Download refused = await WaitFor.Async(
+            probe:     async ct => await _customer.GetAsync(link, ct),
+            predicate: d => d.Status != HttpStatusCode.OK,
+            timeout:   TimeSpan.FromSeconds(10),
+            interval:  TimeSpan.FromMilliseconds(250));
+        Assert.That(refused.Status, Is.EqualTo(HttpStatusCode.Forbidden), "status of the expired link");
+    }
 }
 ```
 
 ## Snapshots — assert the older content survives an overwrite
 
-Snapshot a blob, overwrite the base, and assert the snapshot still serves the older content (the data-plane
-analogue of S3 versioning that Azurite supports).
+A snapshot is a point-in-time copy that outlives an overwrite of its base blob (the data-plane analogue of S3 versioning
+that Azurite supports). The rule that rests on it: an amended contract does not wipe the one that was signed.
+`ContractStore` calls `CreateSnapshotAsync` before it overwrites; the test finds the snapshot by listing
+`BlobStates.Snapshots` and reads it with `WithSnapshot`, both inside the probe.
 
 ```csharp
 [Test]
-public async Task Should_keep_the_older_content_When_a_snapshotted_blob_is_overwritten()
+public async Task Should_KeepTheSignedContract_When_ItIsAmended()
 {
-    var blob = Container.GetBlobClient("config/app.json");
-    await blob.UploadAsync(BinaryData.FromString("""{"v":1}"""), overwrite: true);
+    ContractStore contracts = new(Container);
+    await contracts.SaveAsync("C-1001", "signed terms");
 
-    var snapshot = (await blob.CreateSnapshotAsync()).Value.Snapshot;   // point-in-time copy of v1
+    await contracts.SaveAsync("C-1001", "amended terms");
 
-    await blob.UploadAsync(BinaryData.FromString("""{"v":2}"""), overwrite: true);   // base now v2
-
-    // The base serves the new content; the snapshot still serves the old.
-    var current  = (await blob.DownloadContentAsync()).Value.Content.ToString();
-    var oldCopy  = (await blob.WithSnapshot(snapshot).DownloadContentAsync()).Value.Content.ToString();
-    Assert.Multiple(() =>
-    {
-        Assert.That(current, Is.EqualTo("""{"v":2}"""));
-        Assert.That(oldCopy, Is.EqualTo("""{"v":1}"""));   // snapshot retained the older version
-    });
+    string kept = await Blobs.ReadSnapshotAsync("contracts/C-1001.txt");
+    Assert.That(kept, Is.EqualTo("signed terms"), "content of the snapshot of C-1001");
 }
 ```
 
 ## Access tiers — set and assert (the data-plane tier control)
 
-`SetAccessTierAsync` moves a blob between Hot/Cool/Cold/Archive; assert via `GetPropertiesAsync().AccessTier`.
+`SetAccessTierAsync` moves a blob between Hot/Cool/Cold/Archive; assert via `GetPropertiesAsync().AccessTier`, a string.
 This is the **test-fast** tier control. Lifecycle-management *policies* (auto-tier/expire after N days) are a
 **management-plane** config Azurite doesn't implement and whose execution runs ~daily — too slow to assert; if
 you need to test the policy, assert its **config round-trips** against a real account (the `s3` lifecycle
@@ -427,16 +526,14 @@ discipline), never wait for a blob to transition.
 
 ```csharp
 [Test]
-public async Task Should_move_a_blob_to_the_cool_tier()
+public async Task Should_MoveTheReportToTheCoolTier_When_ItIsArchived()
 {
-    var blob = Container.GetBlobClient("archive/2025-report.csv");
-    await blob.UploadAsync(BinaryData.FromString("id,total\n1,1999"), overwrite: true);
+    await Seeder.UploadAsync("reports/2025.csv", "id,total\n1,1999"u8.ToArray(), "text/csv");
 
-    await blob.SetAccessTierAsync(AccessTier.Cool);
+    await new ReportArchive(Container).ArchiveAsync("reports/2025.csv");
 
-    var props = (await blob.GetPropertiesAsync()).Value;
-    Assert.That(props.AccessTier, Is.EqualTo(AccessTier.Cool.ToString()));   // tier round-trips
-    // Do NOT try to assert a lifecycle policy actually tiered/expired a blob — that runs daily; out of a test's reach.
+    BlobProperties archived = await Blobs.GetPropertiesAsync("reports/2025.csv");
+    Assert.That(archived.AccessTier, Is.EqualTo("Cool"), "tier of the archived report");
 }
 ```
 
@@ -449,32 +546,77 @@ asserts the downstream queue message — the Azure parallel to `s3`'s S3 → SQS
 > the emulator, so this end-to-end test **cannot run against Azurite**. Two honest options:
 > 1. **Run it against a real Azure test account** with a blob event subscription routing to a Storage Queue
 >    (the code below) — receive the queue message and assert it names the blob.
-> 2. **Locally, assert the wiring config only** (the event-subscription / queue binding exists and points at the
->    right queue) and assert the SUT's downstream effect directly via the process-assert pattern above.
+> 2. **Locally, assert the SUT's downstream effect directly** via the process-assert pattern above, and leave the
+>    event-subscription / queue binding to the infrastructure code's own checks.
 >
 > Cross-link the s3 sibling's S3 → SQS section as the conceptual parallel, and `qa-dotnet:messaging-testing`
 > for the Azure-native messaging downstream.
 
+The queue probe deletes what it reads and returns a typed event. **Event Grid puts its events on a Storage Queue
+base64-encoded**, and `QueueClient` decodes nothing by default, so the client that is handed to the probe sets
+`MessageEncoding`:
+
 ```csharp
-// Against a REAL Azure test account (NOT Azurite): a BlobCreated event is routed to a Storage Queue.
-[Test]
-[Category("RealAzureAccount")]   // excluded from the Azurite-only CI run
-public async Task Should_fire_a_storage_queue_message_When_a_blob_is_created()
+using System.Text.Json;
+using Azure.Storage.Queues;
+using Azure.Storage.Queues.Models;
+
+namespace IntegrationTests.Storage;
+
+public sealed record BlobEvent(string EventType, string Subject);
+
+public sealed class BlobEventProbe(QueueClient queue)
 {
-    // The blob event subscription → Storage Queue is provisioned out-of-band (IaC). Here we just receive.
-    var queue = new QueueClient(RealAccountConnectionString, "blob-events");
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    await Container.GetBlobClient("incoming/order.json").UploadAsync(BinaryData.FromString("{}"), overwrite: true);
+    public async Task<BlobEvent?> TryReceiveAsync(CancellationToken ct)
+    {
+        QueueMessage? message = await queue.ReceiveMessageAsync(cancellationToken: ct);
+        if (message is null) return null;
 
-    // Poll the queue on a CONDITION (the message arriving), not a sleep — Event Grid delivery is eventual.
-    var message = await WaitFor.Async(
-        probe:     async ct => (await queue.ReceiveMessageAsync(cancellationToken: ct)).Value,
-        predicate: m  => m is not null,
-        timeout:   TimeSpan.FromSeconds(30),
-        interval:  TimeSpan.FromSeconds(1));
+        await queue.DeleteMessageAsync(message.MessageId, message.PopReceipt, ct);
+        return JsonSerializer.Deserialize<BlobEvent>(message.Body, Json);
+    }
+}
+```
 
-    Assert.That(message.MessageText, Does.Contain("incoming/order.json"));   // the event names the blob
-    await queue.DeleteMessageAsync(message.MessageId, message.PopReceipt);
+The fixture points at the real account, whose endpoints come from the environment, and the subscription is provisioned
+out-of-band (IaC). The category keeps the class out of the Azurite-only CI run. Event Grid delivery is eventual, so the
+wait is a condition on the queue, and it looks for **this** test's blob: other runs write to the same account.
+
+```csharp
+[Category("RealAzureAccount")]
+public class OrderFileTests
+{
+    private readonly string _orderId = $"ORD-{Guid.NewGuid():N}";
+    private BlobContainerClient _container = null!;
+    private BlobEventProbe _events = null!;
+
+    [OneTimeSetUp]
+    public void ConnectToTheTestAccount()
+    {
+        _container = new BlobContainerClient(TestAccount.OrdersContainer, new DefaultAzureCredential());
+        _events = new BlobEventProbe(new QueueClient(
+            TestAccount.BlobEventsQueue,
+            new DefaultAzureCredential(),
+            new QueueClientOptions { MessageEncoding = QueueMessageEncoding.Base64 }));
+    }
+
+    [TearDown]
+    public Task TearDown() => _container.DeleteBlobIfExistsAsync($"incoming/{_orderId}.json");
+
+    [Test]
+    public async Task Should_AnnounceTheOrderFile_When_ItIsAccepted()
+    {
+        await new OrderFileStore(_container).SaveAsync(_orderId, "{}");
+
+        BlobEvent announced = await WaitFor.Async(
+            probe:     _events.TryReceiveAsync,
+            predicate: e => e.Subject.EndsWith($"/blobs/incoming/{_orderId}.json", StringComparison.Ordinal),
+            timeout:   TimeSpan.FromSeconds(30),
+            interval:  TimeSpan.FromSeconds(1));
+        Assert.That(announced.EventType, Is.EqualTo("Microsoft.Storage.BlobCreated"), $"event for {_orderId}");
+    }
 }
 ```
 
@@ -491,7 +633,7 @@ public async Task Should_fire_a_storage_queue_message_When_a_blob_is_created()
   bytes; only a single-shot `UploadAsync` auto-sets `ContentHash`.
 - **Expecting Azurite to fire Event Grid events.** Azurite has **no Event Grid** — the blob-event → queue test
   won't trigger locally. *Fix:* run that test against a real test account (`[Category("RealAzureAccount")]`,
-  excluded from the Azurite CI run), or assert the wiring config + the SUT effect directly.
+  excluded from the Azurite CI run), or assert the SUT effect directly.
 - **Trying to assert lifecycle-policy *execution*.** Auto-tier/expire runs on a ~daily management-plane cadence;
   a test can't wait for it (and Azurite doesn't implement it). *Fix:* assert the **access tier** directly
   (`SetAccessTierAsync` → `GetPropertiesAsync`) for the data-plane control; round-trip the **policy config**
@@ -501,8 +643,8 @@ public async Task Should_fire_a_storage_queue_message_When_a_blob_is_created()
   `EmptyContainerAsync` in `[SetUp]`; `[Parallelizable(ParallelScope.None)]` on the storage fixtures unless
   verified isolated.
 - **Deleting a container/blob without including snapshots.** `DeleteAsync` on a blob that has snapshots fails
-  unless you pass `DeleteSnapshotsOption.IncludeSnapshots`. *Fix:* `EmptyContainerAsync` enumerates with
-  `BlobStates.Snapshots` and deletes with `IncludeSnapshots`.
+  unless you pass `DeleteSnapshotsOption.IncludeSnapshots`. *Fix:* `EmptyContainerAsync` deletes with
+  `IncludeSnapshots`.
 - **Scanning `GetBlobs` to check a single blob exists.** A list can momentarily lag a just-written blob and it's
   O(container). *Fix:* `ExistsAsync` / `GetPropertiesAsync` — strongly consistent for the blob, cheap, and 404s
   cleanly when absent.
@@ -514,30 +656,27 @@ public async Task Should_fire_a_storage_queue_message_When_a_blob_is_created()
 
 ## Examples
 
-**End-to-end: an upload → process → derived-blob flow.**
+**End-to-end: an upload that the worker refuses, with the whole life of the test in one class.** The worker of pattern 2
+moves a file that is not an image to `quarantine/`.
 
 ```csharp
 public class ImageProcessingTests : BlobFixture
 {
     [SetUp]
-    public async Task SetUp() => await EmptyContainerAsync();   // independent tests — start from empty
+    public Task SetUp() => EmptyContainerAsync();
 
     [Test]
-    public async Task Should_write_a_thumbnail_When_an_image_is_uploaded()
+    public async Task Should_QuarantineTheUpload_When_ItIsNotAnImage()
     {
-        // The SUT worker is wired: BlobCreated → worker → writes thumbnails/<name>.
-        await Container.GetBlobClient("uploads/photo.png").UploadAsync(
-            BinaryData.FromBytes(SampleImages.Png1024),
-            new BlobUploadOptions { HttpHeaders = new BlobHttpHeaders { ContentType = "image/png" } });
+        await Seeder.UploadAsync("uploads/photo.png", "not an image"u8.ToArray(), "image/png");
 
-        // Wait on the derived blob (the condition-wait) — the worker runs async.
-        var thumb = await WaitFor.Async(
-            probe:     ct => TryGetPropertiesAsync("thumbnails/photo.png", ct),
+        await WaitFor.Async(
+            probe:     ct => Blobs.TryGetPropertiesAsync("quarantine/photo.png", ct),
             predicate: p  => p.ContentLength > 0,
             timeout:   TimeSpan.FromSeconds(15),
             interval:  TimeSpan.FromMilliseconds(250));
-
-        Assert.That(thumb.ContentType, Is.EqualTo("image/png"));   // derived blob produced
+        byte[] quarantined = await Blobs.ReadBytesAsync("quarantine/photo.png");
+        Assert.That(quarantined, Is.EqualTo("not an image"u8.ToArray()), "content of the quarantined file");
     }
 }
 ```
@@ -546,19 +685,18 @@ Lifecycle for this test:
 1. `[OneTimeSetUp]` (in `BlobFixture`) boots Azurite once and creates a **uniquely named container**; the
    container client is surfaced.
 2. `[SetUp]` empties the container so the test starts clean — tests stay independent and order-free.
-3. The test seeds an input blob; the running SUT worker produces a derived blob; the test **polls the HEAD of
-   the derived blob** (the condition-wait) and asserts it exists with the right content-type.
+3. The test seeds an input blob; the running SUT worker moves it; the test **polls the properties of the new blob** (the
+   condition-wait) and asserts its content.
 4. `[OneTimeTearDown]` disposes the container.
 
-**Test-data builder for blob payloads (4+ fields → builder, per the global rules).**
+**Test-data builder for blob payloads (4+ fields → builder, per the global rules).** `InvoiceBuilder` has `WithNumber`,
+`WithTotal`, `WithCustomer`, `WithRenderedPdf` and `Build`; `qa-dotnet:test-data-builder` shows how it is written.
 
 ```csharp
 public static class Invoices
 {
     public static InvoiceBuilder Finalised() => new InvoiceBuilder().WithStatus("Finalised");
 }
-// InvoiceBuilder.WithNumber(...).WithTotal(...).WithCustomer(...).WithRenderedPdf(...).Build()
-// — see qa/dotnet/skills/test-data-builder
 ```
 
 ## Rules (hard constraints)
@@ -579,10 +717,10 @@ public static class Invoices
 - **Assert the access tier directly; assert lifecycle-policy *config* (not execution)** and only against a real
   account — Azurite doesn't implement lifecycle policies.
 - **Azurite emits no Event Grid events** — run the blob-event → queue test against a real account
-  (`[Category("RealAzureAccount")]`), or assert wiring + SUT effect locally.
+  (`[Category("RealAzureAccount")]`), or assert the SUT effect locally.
 - Prefer `ExistsAsync` / `GetPropertiesAsync` over scanning `GetBlobs` for single-blob existence.
 - **Async all the way** — `await` every blob/queue call; never `.Result` / `.Wait()`.
-- Test names `Should_X_When_Y`; one logical assertion per test; builders for 4+-field payloads; structured
+- Test names `Should_X_When_Y`, 70 characters at most; one logical assertion per test; builders for 4+-field payloads; structured
   logging; no secrets in code.
 
 ## Cross-references

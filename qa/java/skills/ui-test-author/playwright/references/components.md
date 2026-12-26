@@ -34,7 +34,7 @@ of the class, never the page.
 | `DatePicker` | the picker wrapper (field, toggle button, calendar dialog) | `select(LocalDate)`; `field()` as the assertion target | `toggle.click()`, the month and year `Dropdown`s, `getByRole(GRIDCELL, setName(day).setExact(true)).click()` |
 | `Dropdown` | the native `<select>` itself | `choose(String optionText)`; `selectedOption()` | `selectOption(new SelectOption().setLabel(text))`; `locator("option:checked")` |
 | `Combobox` | the combobox wrapper (input plus listbox) | `choose(String optionText)`; `input()` | `getByRole(COMBOBOX).fill(text)`, then `getByRole(LISTBOX).getByRole(OPTION, setName(text).setExact(true)).click()` |
-| `DataGrid` | the `role="grid"` element | `row(String key)` returns a `GridRow`; `columnValues(String column)` for an every-row check; `rows()` for `hasCount` | `getByRole(ROW).filter(setHas(gridcell named key))`, `getByRole(COLUMNHEADER).allInnerTexts()` after `waitFor()`; `rows.all()` mapped to each row's cell once `aria-busy` clears |
+| `DataGrid` | the `role="grid"` element | `row(String key)` returns a `GridRow`; `columnValues(String column)` for an every-row check; `rows()` and `rowsOf(String key)` for `hasCount` | `getByRole(ROW).filter(setHas(gridcell named key))`, `getByRole(COLUMNHEADER).allInnerTexts()` after `waitFor()`; `rows.all()` mapped to each row's cell once `aria-busy` clears |
 | `GridRow` | one row, found by its key cell | `cell(String column)` as the assertion target; `perform(String action)` | `getByRole(GRIDCELL).nth(columnIndex)`, `getByRole(BUTTON, setName(action).setExact(true)).click()` |
 | `Pagination` | the `navigation` landmark around the pager | `goTo(int pageNumber)`, `next()`, `previous()`; `current()` | `getByRole(BUTTON, setName(String.valueOf(n)).setExact(true)).click()`; `locator("[aria-current='page']")` |
 | `Modal` | the `dialog` returned by the action that opens it | `confirm()`, `dismiss()`, `fill(...)` for its form; `title()` | `page.getByRole(DIALOG, setName(title))`; buttons by role and name inside it |
@@ -56,9 +56,9 @@ of the class, never the page.
 - The assets model an ARIA `grid` whose cells are all `gridcell`. A grid that renders its key column as
   `rowheader`, or a plain `<table>` (`cell`), is a second class with its own roles, not a parameter.
 - **Every row of a result** is checked through `DataGrid.columnValues(column)`, which returns one column's
-  texts once the grid's `aria-busy` marker clears. The test asserts the list is not empty, then asserts on the
-  whole list with AssertJ `allSatisfy` / `allMatch` (§5): an "every row" check over an empty result proves
-  nothing, and a loop in the test body is forbidden. Never `rows.first()` standing for the result set.
+  texts once the grid's `aria-busy` marker clears. The page returns them as a set of distinct values, and the test
+  compares it with the one value it expects (§5): an empty result gives an empty set and fails, and a loop in the
+  test body is forbidden. Never `rows.first()` standing for the result set.
 - **Test ids that embed the row index** (`cell-value-status-3`): the grid resolves the index from the row's
   content inside the control (the key row's position among `rows`), and builds the id there. The test only
   ever passes the key.
@@ -86,12 +86,11 @@ Every row of a filtered result, in one assertion over the column (`OrdersTest.Sh
 ```java
 ordersPage.placedOn().select(PLACED_ON);
 
-assertThat(ordersPage.orderColumn("Placed on"))
-        .as("Placed on of every listed order")
-        .isNotEmpty()
-        .allSatisfy(placedOn -> assertThat(placedOn).isEqualTo(PLACED_ON.toString()));
+Set<String> placedOnDates = ordersPage.distinctOrderValues("Placed on");
+Assert.assertEquals(placedOnDates, Set.of("2026-03-14"), "Placed on of the listed orders: " + placedOnDates);
 ```
 
-The data comes from setup (`OrdersTest.seedOrderAndOpenOrders`, deleted in `@AfterMethod(alwaysRun = true)`),
-and the body is the action and its outcome. The test never calls `click` or `fill` on a locator a control
+The message carries the values because TestNG's `assertEquals` on two sets prints the message alone.
+
+The data comes from setup (`OrdersTest.seedOrderAndOpenOrders`, deleted by `BaseTest`'s `cleanup`), and the body is the action and its outcome. The test never calls `click` or `fill` on a locator a control
 returns.

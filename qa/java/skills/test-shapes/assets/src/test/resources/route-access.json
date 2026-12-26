@@ -1,0 +1,10 @@
+{
+  "rules": [
+    { "prefix": "/orders", "verbs": ["GET", "POST", "PUT", "DELETE"], "roles": ["customer"] },
+    { "prefix": "/admin", "verbs": ["GET", "POST"], "roles": ["operator"] }
+  ],
+  "openByDesign": [
+    { "path": "/health", "verb": "GET", "reason": "The load balancer calls it without a token" },
+    { "path": "/test-tokens/{caller}", "verb": "POST", "reason": "Signs a test in; exists in test environments only" }
+  ]
+}

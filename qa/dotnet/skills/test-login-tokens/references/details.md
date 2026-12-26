@@ -26,7 +26,7 @@ public static class Auth0Config
     public static string M2MClientId() => Required("AUTH0_M2M_CLIENT_ID");
     public static string M2MClientSecret() => Required("AUTH0_M2M_CLIENT_SECRET");
     public static string RopgClientId() => Required("AUTH0_ROPG_CLIENT_ID");
-    public static string? RopgClientSecret() => Environment.GetEnvironmentVariable("AUTH0_ROPG_CLIENT_SECRET");
+    public static string RopgClientSecret() => Environment.GetEnvironmentVariable("AUTH0_ROPG_CLIENT_SECRET") ?? string.Empty;
     public static string DeviceClientId() => Required("AUTH0_DEVICE_CLIENT_ID");
     public static (string Username, string Password) TestUser() =>
         (Required("AUTH0_TEST_USERNAME"), Required("AUTH0_TEST_PASSWORD"));
@@ -38,13 +38,13 @@ public static class Auth0Config
 ```
 
 `Realm` defaults to Auth0's own default database connection name, not to anything of the app's.
-`RopgClientSecret()` is optional: a public (SPA-style) client sends none.
+`RopgClientSecret()` is optional: a public (SPA-style) client has none, and the SDK leaves an empty secret out of the request.
 
 ### Cached token provider — `Tests/Support/Auth/CachedTokenProvider.cs`
 
 One provider per grant, caching the token for its `ExpiresIn` and re-fetching 60 s early so a token never
-expires mid-test. **No sleep, no per-test fetch.** The clock is injected so the cache logic is unit-testable,
-and a `SemaphoreSlim` keeps NUnit's parallel fixtures from stampeding the token endpoint.
+expires mid-test. **No sleep, no per-test fetch.** A `SemaphoreSlim` keeps NUnit's parallel fixtures from stampeding the
+token endpoint.
 
 ```csharp
 using Auth0.AuthenticationApi;
@@ -52,11 +52,10 @@ using Auth0.AuthenticationApi.Models;
 
 namespace Tests.Support.Auth;
 
-public abstract class CachedTokenProvider(Func<DateTimeOffset>? now = null)
+public abstract class CachedTokenProvider
 {
     private static readonly TimeSpan Skew = TimeSpan.FromSeconds(60);
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private readonly Func<DateTimeOffset> _now = now ?? (() => DateTimeOffset.UtcNow);
     private string? _token;
     private DateTimeOffset _expiresAt;
 
@@ -73,9 +72,9 @@ public abstract class CachedTokenProvider(Func<DateTimeOffset>? now = null)
         {
             if (!IsFresh())
             {
-                var response = await FetchTokenAsync();
+                AccessTokenResponse response = await FetchTokenAsync();
                 _token = response.AccessToken;
-                _expiresAt = _now().AddSeconds(response.ExpiresIn);
+                _expiresAt = DateTimeOffset.UtcNow.AddSeconds(response.ExpiresIn);
             }
             return _token!;
         }
@@ -85,10 +84,10 @@ public abstract class CachedTokenProvider(Func<DateTimeOffset>? now = null)
         }
     }
 
-    private bool IsFresh() => _token is not null && _now() < _expiresAt - Skew;
+    private bool IsFresh() => _token is not null && DateTimeOffset.UtcNow < _expiresAt - Skew;
 }
 
-public sealed class M2MTokenProvider(Func<DateTimeOffset>? now = null) : CachedTokenProvider(now)
+public sealed class M2MTokenProvider : CachedTokenProvider
 {
     private readonly AuthenticationApiClient _client = new(new Uri($"https://{Auth0Config.Domain}/"));
 
@@ -101,13 +100,13 @@ public sealed class M2MTokenProvider(Func<DateTimeOffset>? now = null) : CachedT
         });
 }
 
-public sealed class TestUserTokenProvider(Func<DateTimeOffset>? now = null) : CachedTokenProvider(now)
+public sealed class TestUserTokenProvider : CachedTokenProvider
 {
     private readonly AuthenticationApiClient _client = new(new Uri($"https://{Auth0Config.Domain}/"));
 
     protected override Task<AccessTokenResponse> FetchTokenAsync()
     {
-        var (username, password) = Auth0Config.TestUser();
+        (string username, string password) = Auth0Config.TestUser();
         return _client.GetTokenAsync(new ResourceOwnerTokenRequest
         {
             ClientId = Auth0Config.RopgClientId(),
@@ -123,7 +122,8 @@ public sealed class TestUserTokenProvider(Func<DateTimeOffset>? now = null) : Ca
 ```
 
 The `try`/`finally` releases the semaphore inside the token provider; no test carries one. Setting `Realm` makes the
-request the `password-realm` grant.
+request the `password-realm` grant. Keep `openid` in the scope: the SDK validates the ID token of this grant and throws
+`IdTokenValidationException` when the answer has none.
 
 ### Suite-wide providers — `Tests/Support/Auth/Tokens.cs`
 
@@ -139,24 +139,67 @@ public static class Tokens
 }
 ```
 
-### Stash into an API client — `Authorization: Bearer`
+### Hand the token to an API client — `Authorization: Bearer`
 
-The provider is injected, so a fake can be passed in unit tests; the cache makes per-request attachment cheap.
+The fixture asks the provider for the token and gives it to the client's constructor; the suite's `BaseApiClient`
+(`qa-dotnet:api-client-writer`) sends it as the bearer header. Below, a customer (ROPG) owns the order and a service (M2M),
+whose Auth0 grant holds the read scope only, must not change it. That is a named permission, which the route walk does not see.
 
 ```csharp
-namespace Tests.Support.Auth;
+using System.Net;
+using Allure.NUnit.Attributes;
+using Example.ApiTests.Clients;
+using Example.ApiTests.Models;
+using Example.ApiTests.Support;
+using NUnit.Framework;
+using RestSharp;
+using Tests.Support.Auth;
 
-public sealed class OrdersClient(HttpClient http, CachedTokenProvider tokens)
+namespace Example.ApiTests.Tests;
+
+[AllureFeature("Orders")]
+public sealed class OrderPermissionTests : BaseApiTest
 {
-    public async Task<HttpResponseMessage> GetOrderAsync(string id)
+    private OrderClient _customerClient = null!;
+    private OrderClient _reportingServiceClient = null!;
+
+    [OneTimeSetUp]
+    public async Task SignIn()
     {
-        var token = await tokens.GetAccessTokenAsync();
-        using var request = new HttpRequestMessage(HttpMethod.Get, $"/orders/{id}");
-        request.Headers.Authorization = new("Bearer", token);
-        return await http.SendAsync(request);
+        _customerClient = new OrderClient(await Tokens.TestUser.GetAccessTokenAsync());
+        _reportingServiceClient = new OrderClient(await Tokens.M2M.GetAccessTokenAsync());
+    }
+
+    [OneTimeTearDown]
+    public void SignOut()
+    {
+        _customerClient.Dispose();
+        _reportingServiceClient.Dispose();
+    }
+
+    [Test]
+    [Category("critical")]
+    public async Task Should_KeepTheOrder_When_AServiceMayOnlyReadOrders()
+    {
+        OrderDto order = await _customerClient.CreateAsync(new NewOrderDto { Quantity = 5 }, HttpStatusCode.Created);
+        Cleanup.Register(() => _customerClient.DeleteAsync(order.Id, HttpStatusCode.NoContent));
+
+        RestResponse refusal = await _reportingServiceClient.ChangeQuantityAsync(order.Id, 9);
+
+        OrderDto unchanged = await _reportingServiceClient.GetAsync(order.Id, HttpStatusCode.OK);
+        Assert.Multiple(() =>
+        {
+            Assert.That(refusal.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden), refusal.Content);
+            Assert.That(unchanged.Quantity, Is.EqualTo(5), "quantity after the refusal");
+        });
     }
 }
 ```
+
+- Two identities are two clients. A test never switches the token of one.
+- A fixture that can run for longer than the 60 s skew builds its clients in `[SetUp]`: the token is cached, so that costs
+  nothing.
+- `API_BASE_URL` is the API's address. `AUTH0_AUDIENCE` is an identifier that only looks like one: never call it.
 
 ### Seed the Playwright signed-in state from a token (skip the login UI)
 
@@ -187,12 +230,12 @@ public class AuthSetup
     [OneTimeSetUp]
     public async Task SaveSignedInState()
     {
-        var baseUrl = BaseTest.RequiredEnv("BASE_URL");
-        var token = await Tokens.TestUser.GetAccessTokenAsync();
-        using var playwright = await Playwright.CreateAsync();
-        await using var browser = await playwright[PlaywrightSettingsProvider.BrowserName].LaunchAsync(PlaywrightSettingsProvider.LaunchOptions);
-        var context = await browser.NewContextAsync(new() { BaseURL = baseUrl, StorageState = TokenState(baseUrl, token) });
-        var page = await context.NewPageAsync();
+        string baseUrl = BaseTest.RequiredEnv("BASE_URL");
+        string token = await Tokens.TestUser.GetAccessTokenAsync();
+        using IPlaywright playwright = await Playwright.CreateAsync();
+        await using IBrowser browser = await playwright[PlaywrightSettingsProvider.BrowserName].LaunchAsync(PlaywrightSettingsProvider.LaunchOptions);
+        IBrowserContext context = await browser.NewContextAsync(new() { BaseURL = baseUrl, StorageState = TokenState(baseUrl, token) });
+        IPage page = await context.NewPageAsync();
 
         await page.GotoAsync("/");
         await Expect(new HomePage(page).Greeting, "greeting with the seeded token").ToBeVisibleAsync();
@@ -258,32 +301,32 @@ public sealed class DeviceCodeProvider(HttpClient http)
 {
     public async Task<string> GetDeviceTokenAsync()
     {
-        var clientId = Auth0Config.DeviceClientId();
-        var flow = await new AuthenticationApiClient(new Uri($"https://{Auth0Config.Domain}/")).StartDeviceFlowAsync(new DeviceCodeRequest
+        string clientId = Auth0Config.DeviceClientId();
+        DeviceCodeResponse flow = await new AuthenticationApiClient(new Uri($"https://{Auth0Config.Domain}/")).StartDeviceFlowAsync(new DeviceCodeRequest
         {
             ClientId = clientId,
             Scope = "openid profile email",
             Audience = Auth0Config.Audience,
         });
         TestContext.Out.WriteLine("Approve the device at {0}", flow.VerificationUriComplete);
-        var deadline = DateTimeOffset.UtcNow.AddSeconds(flow.ExpiresIn);
-        var interval = TimeSpan.FromSeconds(flow.Interval);
+        DateTimeOffset deadline = DateTimeOffset.UtcNow.AddSeconds(flow.ExpiresIn);
+        TimeSpan interval = TimeSpan.FromSeconds(flow.Interval);
         while (DateTimeOffset.UtcNow < deadline)
         {
             await Task.Delay(interval);
-            using var response = await http.PostAsync($"https://{Auth0Config.Domain}/oauth/token", new FormUrlEncodedContent(new Dictionary<string, string>
+            using HttpResponseMessage response = await http.PostAsync($"https://{Auth0Config.Domain}/oauth/token", new FormUrlEncodedContent(new Dictionary<string, string>
             {
                 ["grant_type"] = "urn:ietf:params:oauth:grant-type:device_code",
                 ["device_code"] = flow.DeviceCode,
                 ["client_id"] = clientId,
             }));
-            using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            using JsonDocument body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
             if (response.IsSuccessStatusCode)
             {
                 return body.RootElement.GetProperty("access_token").GetString()
                     ?? throw new InvalidOperationException("The token response carries no access_token");
             }
-            var error = body.RootElement.GetProperty("error").GetString();
+            string? error = body.RootElement.GetProperty("error").GetString();
             if (error == "slow_down")
             {
                 interval += TimeSpan.FromSeconds(5);
@@ -300,85 +343,3 @@ public sealed class DeviceCodeProvider(HttpClient http)
 
 `Task.Delay(interval)` is the one sanctioned delay: the server dictates the interval, and polling faster earns
 `slow_down`. It is never a wait for application state.
-
-### NUnit — M2M token reaches the API as a Bearer header
-
-```csharp
-using System.Net;
-using NUnit.Framework;
-using Tests.Support.Auth;
-
-namespace Tests;
-
-public class OrdersApiTests
-{
-    [Test]
-    public async Task Should_Return200_When_CalledWithAnM2MToken()
-    {
-        using var http = new HttpClient { BaseAddress = new Uri(Auth0Config.Audience) };
-        var client = new OrdersClient(http, Tokens.M2M);
-
-        using var response = await client.GetOrderAsync("ord_123");
-
-        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), await response.Content.ReadAsStringAsync());
-    }
-}
-```
-
-### NUnit — the provider caches, not re-fetches (offline, fake clock)
-
-```csharp
-using Auth0.AuthenticationApi.Models;
-using NUnit.Framework;
-using Tests.Support.Auth;
-
-namespace Tests;
-
-public class CachedTokenProviderTests
-{
-    [Test]
-    public async Task Should_ReuseTheToken_When_ItIsNotNearExpiry()
-    {
-        var now = DateTimeOffset.UnixEpoch;
-        var provider = new CountingProvider(() => now);
-        await provider.GetAccessTokenAsync();
-        now = now.AddMinutes(30);
-
-        var token = await provider.GetAccessTokenAsync();
-
-        Assert.Multiple(() =>
-        {
-            Assert.That(token, Is.EqualTo("tok-1"));
-            Assert.That(provider.Fetches, Is.EqualTo(1));
-        });
-    }
-
-    [Test]
-    public async Task Should_RefetchTheToken_When_PastExpiryMinusSkew()
-    {
-        var now = DateTimeOffset.UnixEpoch;
-        var provider = new CountingProvider(() => now);
-        await provider.GetAccessTokenAsync();
-        now = now.AddSeconds(3600);
-
-        var token = await provider.GetAccessTokenAsync();
-
-        Assert.Multiple(() =>
-        {
-            Assert.That(token, Is.EqualTo("tok-2"));
-            Assert.That(provider.Fetches, Is.EqualTo(2));
-        });
-    }
-
-    private sealed class CountingProvider(Func<DateTimeOffset> now) : CachedTokenProvider(now)
-    {
-        public int Fetches { get; private set; }
-
-        protected override Task<AccessTokenResponse> FetchTokenAsync()
-        {
-            Fetches++;
-            return Task.FromResult(new AccessTokenResponse { AccessToken = $"tok-{Fetches}", ExpiresIn = 3600 });
-        }
-    }
-}
-```

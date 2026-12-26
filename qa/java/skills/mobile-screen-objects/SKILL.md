@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # QA — Appium Page Object Builder (Java)
 
-Turns a discovered element inventory into a **Java Appium page object** — a `BaseAppiumPage` subclass under `src/main/java/pom/mobile/`. It consumes the element table + locator-ladder rungs from `qa/java/skills/mobile-screen-explorer` (or an inventory the user supplies directly) and emits/updates one screen class. This skill owns **codegen and the create/update diff** — the page-object *conventions* (base class, finder methods, `verifyPageLoaded`, naming, return types, waits) are owned by `qa/java/skills/ui-test-author/appium`; load it and follow it rather than re-deriving the rules here.
+Turns a discovered element inventory into a **Java Appium page object** — a `BaseAppiumPage` subclass under `src/test/java/pom/mobile/`. It consumes the element table + locator-ladder rungs from `qa/java/skills/mobile-screen-explorer` (or an inventory the user supplies directly) and emits/updates one screen class. This skill owns **codegen and the create/update diff** — the page-object *conventions* (base class, finder methods, `verifyPageLoaded`, naming, return types, waits) are owned by `qa/java/skills/ui-test-author/appium`; load it and follow it rather than re-deriving the rules here.
 
 ## Inputs needed
 
@@ -27,7 +27,7 @@ Before writing, **load `qa/java/skills/ui-test-author/appium/SKILL.md`** and app
 - **Every page object has a `verifyPageLoaded()`** asserting the landmark is visible (the only assertion allowed inside a page object)
 - No `PageFactory`/`@FindBy`/`@AndroidFindBy`, no raw `RemoteWebElement`
 - No `Thread.sleep` — the base class's `WebDriverWait` handles timing
-- Package `pom.mobile`; file `src/main/java/pom/mobile/<Screen>Page.java`; multi-step screens in a sub-package.
+- Package `pom.mobile`; file `src/test/java/pom/mobile/<Screen>Page.java`; multi-step screens in a sub-package.
 - **Repeating rows and cards are region components**: a row key, re-resolved on every call, picked by its content, never by index (`OrderRow` in the assets). They do not extend `BaseAppiumPage`.
 - **Native controls are control components at first use** (a picker wheel, a date picker, a segmented control, a bottom sheet): a class in `components.controls` that takes the control's container id and exposes intent with domain types (`select(LocalDate)`, `choose(String option)`). A control whose operation differs per platform is one class per platform, built by the per-platform page (`page-object-design`'s multi-platform strategy), never a `switch` on the platform.
 - Methods are one user action each, named for the action (`signIn`), never the outcome; no boolean parameter selecting behaviour.

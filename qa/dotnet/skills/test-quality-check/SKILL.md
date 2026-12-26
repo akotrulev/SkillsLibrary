@@ -36,35 +36,37 @@ introduce small faults — a **mutant** — and re-runs the tests that cover tha
   a real, located **gap in your assertions** (or dead code).
 - A mutant is **No coverage** if no test even runs the line — worse than a survivor: nothing exercises it.
 
-**Mutation score = killed / (killed + survived + no-coverage + timeout)** (Stryker reports both a score
-including and excluding no-coverage mutants). Unlike coverage, this is a *causal* metric: it can only go up
+**Mutation score = (killed + timeout) / (killed + timeout + survived + no-coverage)**; the score of covered code
+leaves the no-coverage mutants out. Unlike coverage, this is a *causal* metric: it can only go up
 by writing a test that actually catches a behavioural change. Stryker is fast because it uses **coverage
 analysis** to run only the tests that reach each mutant, not the whole suite per mutant.
 
 ### Example of a surviving mutant
 
 ```csharp
-int ApplyDiscount(int price, int pct) =>
-    price - (price * pct / 100);   // Stryker mutates '-' → '+' (arithmetic mutator)
+public int ApplyDiscount(int price, int percent) => price - (price * percent / 100);
 ```
 
 ```csharp
 [Test]
-public void DiscountsPrice()
+public void Should_ReduceThePrice_When_ADiscountApplies()
 {
-    var result = _svc.ApplyDiscount(100, 10);
-    Assert.That(result, Is.Not.Null);   // executes the line (100% coverage) but never checks the value
+    int discounted = _pricing.ApplyDiscount(price: 100, percent: 10);
+
+    Assert.That(discounted, Is.Positive);
 }
 ```
 
+The arithmetic mutator turns the `-` into `+`. The test runs the line (100% coverage) and never checks the number.
+
 The `+`/`-` mutant **survives** — the test asserts nothing about the number. Coverage says "done"; Stryker
-says "your test is blind". The fix is `Assert.That(result, Is.EqualTo(90))`. **That is the entire value of
+says "your test is blind". The fix is `Assert.That(discounted, Is.EqualTo(90))`. **That is the entire value of
 the tool.**
 
 ## Mutators — what faults Stryker seeds
 
-Stryker mutates by category and is **on-by-default for all mutators**; you *exclude* the ones you don't want
-rather than opt in. The main categories:
+Stryker mutates by category. The default `mutation-level` (`Standard`) runs all but the regex, `Math` and string-method
+mutators, which need `Advanced`; you *ignore* the ones you don't want. The main categories:
 
 | Category | Example mutation | Notes |
 |---|---|---|
@@ -72,11 +74,11 @@ rather than opt in. The main categories:
 | **Equality / relational** | `==`→`!=`, `>`→`>=` (boundary) | Boundary mutants surface off-by-one blindness. |
 | **Logical / boolean** | `&&`→`||`, `true`→`false` | |
 | **String** | `"x"`→`""`, interpolation emptying | Catches "asserts the call, not the text". |
-| **Linq** | `.First()`→`.Last()`, `.All()`→`.Any()` | High-value for data-shaping code. |
+| **Linq** | `.Last()`→`.First()`, `.All()`→`.Any()` | High-value for data-shaping code. |
 | **Statement / block removal** | remove a method body, `return` | Proves the statement's effect is observed. |
 | **Unary / update / checked / init** | `++`→`--`, `i = 0`→`i = 1` | |
 
-Tune the set with `mutate` (file globs) and `excluded-mutations` in config, and keep it under version control
+Tune the set with `mutate` (file globs) and `ignore-mutations` in config, and keep it under version control
 so the gate is reproducible. **Start with defaults**; only exclude a category once you've confirmed it
 produces mostly equivalent mutants for your code.
 
@@ -87,7 +89,7 @@ is pinned and reproducible (never `-g` global for a gated build):
 
 ```bash
 dotnet new tool-manifest                       # if .config/dotnet-tools.json doesn't exist yet
-dotnet tool install dotnet-stryker             # pins the version into the manifest (e.g. 4.16.0)
+dotnet tool install dotnet-stryker             # pins the version into the manifest (e.g. 5.2.0)
 ```
 
 Run it **from the unit-test project directory** (or pass `--project` / a solution + `--test-project`):
@@ -106,7 +108,7 @@ dotnet stryker                                 # full run; HTML report → Stryk
     "project": "Orders.csproj",
     "test-projects": ["../../tests/Orders.UnitTests/Orders.UnitTests.csproj"],
     "mutate": ["**/*.cs", "!**/Migrations/**", "!**/*.Generated.cs"],
-    "excluded-mutations": [],
+    "ignore-mutations": [],
     "thresholds": { "high": 80, "low": 60, "break": 60 },
     "reporters": ["html", "progress", "cleartext"],
     "since": { "enabled": false }
@@ -144,8 +146,8 @@ enough for CI:
 3. **Use `--concurrency`** to match CI cores (Stryker parallelises test runs across mutants), and let coverage
    analysis (on by default) skip tests that don't reach a mutant.
 
-An infinite-loop mutant shows up as a **timeout** — that counts as a *kill*, not an error; tune `--timeout`
-only if legitimately slow tests are being flagged.
+An infinite-loop mutant shows up as a **timeout** — that counts as a *kill*, not an error; raise `additional-timeout` in the
+config only if legitimately slow tests are being flagged.
 
 ## Threshold philosophy — ratchet, never big-bang
 
@@ -190,7 +192,7 @@ suppress it **with a documented reason** so the gate stays honest:
 
 ```csharp
 // Stryker disable once Arithmetic: overflow path is unreachable for validated inputs (see FooValidator)
-var total = a + b;
+int total = subtotal + fee;
 ```
 
 Blanket-disabling to hit a number is the same sin as `Is.Not.Null` padding — every suppression needs a reason
@@ -199,5 +201,5 @@ a reviewer would accept.
 ## Sources
 
 - [Stryker.NET — official docs](https://stryker-mutator.io/docs/stryker-net/introduction/) · [Configuration](https://stryker-mutator.io/docs/stryker-net/configuration/)
-- [dotnet-stryker on NuGet (4.16.0)](https://www.nuget.org/packages/dotnet-stryker) · [Quickstart — C#](https://stryker-mutator.io/stryker-net/quickstart)
+- [dotnet-stryker on NuGet (5.2.0)](https://www.nuget.org/packages/dotnet-stryker) · [Quickstart — C#](https://stryker-mutator.io/stryker-net/quickstart)
 - [Mutation Testing with Stryker in .NET Projects — Hamed Shirbandi](https://medium.com/@hamed.shirbandi/test-quality-check-with-stryker-in-net-projects-ff1f05ddce8f)

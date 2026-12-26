@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 The Java expression of the family the .NET sibling leads (`qa-dotnet:realtime-stream-testing`): the four ideas
 and the section order are the same; the protocol clients are OkHttp / Spring, the await primitive is Awaitility /
-`BlockingQueue.poll`, and the browser surface is Playwright for Java on J1's `BaseTest`.
+`BlockingQueue.poll`, and the browser surface is Playwright for Java on the suite's `BaseTest`.
 
 Real-time tests assert one of two things about a **continuously-open stream** — a connection with no single
 synchronous return you can assert on the next line:
@@ -29,7 +29,8 @@ synchronous return you can assert on the next line:
 >    action that triggers the first frames, or you race the server and lose them.
 > 3. **Assert the whole lifecycle, not just a payload.** The open handshake (HTTP **101 Switching Protocols**
 >    for WS — surfaced in `onOpen`), the frames, **and** the clean close (close code **1000**, or the
->    contract's documented close code). "Server emits N then closes" = await `size == N`, *then* assert the close.
+>    contract's documented close code), made by the server and not by the test's own `close()`. "Server emits N then
+>    closes" = read until the server closes, *then* assert the count and the code.
 > 4. **Two transports × two surfaces — choose deliberately.** **Transport:** WebSocket (bidirectional) vs SSE
 >    (server→client, auto-reconnect). **Surface:** protocol-client (connect from test code, no browser —
 >    backend/contract verification) vs browser (the app's UI opens the stream — Playwright **observe** or
@@ -44,7 +45,7 @@ synchronous return you can assert on the next line:
 | Server pushes a one-way feed (notifications, progress, live dashboard) | SSE | **protocol-client** — OkHttp-SSE / `WebClient` `Flux<ServerSentEvent>` |
 | The app's **UI** opens a WS and you assert what crosses the wire | WebSocket | **browser** — `waitForWebSocket` + `waitForFrameReceived` (observe) |
 | The UI opens a WS and you want **deterministic** frames (no real server) | WebSocket | **browser** — `routeWebSocket` (mock) |
-| The UI **renders** a fixed set of SSE events | SSE | **browser** — a one-time `text/event-stream` route over a `204` route |
+| What the UI does with a fixed set of SSE events | SSE | **browser** — a one-time `text/event-stream` route over a `204` route |
 | SSE **timing**, reconnect or `Last-Event-ID` resume | SSE | a **real SSE server** — the protocol client, or the browser against it |
 | Async **queue/topic** (OrderPlaced lands on a queue, a consumer reacts) | — | **not this skill** → `qa-java:messaging-testing` etc. |
 
@@ -62,7 +63,7 @@ synchronous return you can assert on the next line:
   **real port** so the WS upgrade works (an in-memory mock servlet can't upgrade)
 - Browser surface: Playwright for Java at the pin in the **Versions** table of
   `qa/java/skills/ui-test-author/playwright/SKILL.md` (this skill pins nothing; `routeWebSocket` needs ≥ 1.48).
-  Browser classes **extend J1's `BaseTest`** and reach the page through page objects and one `MockStreams` fixture
+  Browser classes **extend `BaseTest`** (`qa/java/skills/ui-test-author/playwright`) and reach the page through page objects and one `MockStreams` stub
 - The SUT's stream client is **constructor-injected** with its URL / an `OkHttpClient` — never a hard-coded
   URL read inside an `@Test`. Test-side clients: `WebSocketProbe`, `SseProbe` (`references/details.md`)
 
@@ -79,29 +80,48 @@ synchronous return you can assert on the next line:
 
 ## The bounded condition-wait — the heart of every real-time test
 
-A frame arrives whenever the server sends it. The listener pushes frames into a `BlockingQueue`; the test either
-`poll(timeout)`s for the next one or uses **Awaitility** for the "until N frames" gate.
+A frame arrives whenever the server sends it. The listener pushes frames into a `BlockingQueue` and completes a
+`CompletableFuture` when the stream ends; the test polls for the next frame, or waits for the end and reads them all.
 
 ```java
-public final class AwaitFrame {
+package com.example.apitests.support.realtime;
 
-    public static <T> T next(BlockingQueue<T> queue, Duration timeout) throws InterruptedException {
-        T frame = queue.poll(timeout.toMillis(), TimeUnit.MILLISECONDS);
+import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+
+public final class AwaitFrame {
+    public static final Duration TIMEOUT = Duration.ofSeconds(5);
+
+    private AwaitFrame() {
+    }
+
+    public static <T> T next(BlockingQueue<T> frames, CompletableFuture<?> ended) throws InterruptedException {
+        T frame = frames.poll(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
         if (frame == null) {
-            throw new AssertionError("No frame arrived within " + timeout);
+            throw new AssertionError("No frame arrived within " + TIMEOUT + "; end of the stream: " + ended);
         }
         return frame;
     }
 
-    public static void untilCount(BlockingQueue<?> queue, int count, Duration timeout) {
-        await("at least " + count + " frames").atMost(timeout).pollInterval(Duration.ofMillis(50))
-                .until(() -> queue.size() >= count);
+    public static <T> List<T> untilTheEnd(BlockingQueue<T> frames, CompletableFuture<?> ended)
+            throws InterruptedException, ExecutionException {
+        try {
+            ended.get(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+            return List.copyOf(frames);
+        } catch (TimeoutException e) {
+            throw new AssertionError("The stream did not end within " + TIMEOUT + "; frames that arrived: " + frames, e);
+        }
     }
 }
 ```
 
-`poll(timeout)` and `await().until(...)` return the instant the condition holds and *fail* if it never does. A
-fixed sleep races the server — slow when the frame is fast, flaky when it's slow.
+Both return the instant the condition holds and *fail* if it never does, with what did arrive; a stream that broke reports its own
+exception. A fixed sleep races the server — slow when the frame is fast, flaky when it's slow.
 
 ## Deep-dive reference
 
@@ -117,52 +137,61 @@ Browser page objects and `MockStreams`):
 
 | Call | Gives the test |
 |---|---|
-| `dashboardPage.openWatchingPrices()` | navigates and returns the Playwright `WebSocket` it armed **before** navigating |
-| `dashboardPage.acmePrice()` / `statusPage.alert()` / `statusPage.notifications()` | the locators the stream drives |
-| `mockStreams.pushOutageOnSubscribe(region)` | a `routeWebSocket` mock answering the page's subscribe frame |
-| `mockStreams.serveNotifications(events)` | a one-time `text/event-stream` body, then `204` for every reconnect |
+| `tradingPage.open()` | navigates, waits until the ticker says `Live`, and returns the Playwright `WebSocket` it armed **before** navigating |
+| `tradingPage.acmePrice()` / `tradingPage.buyButton()` / `alertsPage.items()` | the locators the stream drives |
+| `pricesClient.setPrice(symbol, price)` | stages a price through the API, so the screen is compared with a literal |
+| `mockStreams.haltTradingOnSubscribe(symbol)` | a `routeWebSocket` mock answering the page's subscribe frame |
+| `mockStreams.serveAlerts(alerts)` | a one-time `text/event-stream` body, then `204` for every reconnect |
 
 ## Browser surface 1 — OBSERVE WebSocket frames
 
 When the **app's UI** opens the socket and the real backend is fine, **observe** the frames. The page object arms
-`waitForWebSocket` before it navigates; the test awaits a frame on a predicate, never a sleep.
+`waitForWebSocket` before it navigates; the test awaits a frame on a predicate, with the action inside the wait, never a sleep.
 
 ```java
-@Test
-public void Should_ShowAcmePrice_When_SocketPushesAcmeUpdate() {
-    WebSocket socket = dashboardPage.openWatchingPrices();
+@Test(groups = {"prices", "critical"})
+public void Should_ShowTheNewPrice_When_ItChangesOnAnOpenPage() {
+    WebSocket prices = tradingPage.open();
 
-    WebSocketFrame frame = socket.waitForFrameReceived(
-            new WebSocket.WaitForFrameReceivedOptions().setPredicate(f -> f.text().contains("\"symbol\":\"ACME\"")),
-            () -> { });
+    prices.waitForFrameReceived(
+            new WebSocket.WaitForFrameReceivedOptions().setPredicate(frame -> frame.text().contains("101.50")),
+            () -> pricesClient.setPrice("ACME", new BigDecimal("101.50")));
 
-    PriceUpdate update = new Gson().fromJson(frame.text(), PriceUpdate.class);
-    assertThat(dashboardPage.acmePrice()).containsText(update.price());
+    assertThat(tradingPage.acmePrice()).hasText("101.50");
+}
+
+@Test(groups = {"prices", "critical"})
+public void Should_StopThePriceFeed_When_TheUserSignsOut() {
+    WebSocket prices = tradingPage.open();
+
+    tradingPage.signOutAndWaitForClose(prices);
+
+    Assert.assertTrue(prices.isClosed(), "price socket " + prices.url() + " closed after the sign-out");
 }
 ```
 
-`PriceUpdate` is a `record (String symbol, String price)`; Gson is Playwright for Java's own dependency.
+`ACME` is a symbol only this class changes. A price set before the ticker says `Live` is pushed to nobody.
 
 `WebSocket` exposes `onFrameSent` / `onFrameReceived` (`WebSocketFrame.text()` / `.binary()`), `onClose`,
-`isClosed()` and the `waitForFrame…` methods — enough to assert direction, payload and lifecycle of what the page
+`isClosed()` and the `waitForFrame…` methods; Java has no wait for the close, so the page object waits on `isClosed()` — enough to assert direction, payload and lifecycle of what the page
 actually sends and receives. A failed observe test's trace records the WebSocket traffic
 (`qa/java/skills/evidence-capture`).
 
 ## Browser surface 2 — MOCK WebSocket frames (`routeWebSocket`, ≥ 1.48)
 
 When you need **deterministic** frames, **mock** the socket. By default the routed socket does **not** connect
-to the real server — `MockStreams.pushOutageOnSubscribe` answers the page's subscribe frame with a canned outage
+to the real server — `MockStreams.haltTradingOnSubscribe` answers the page's subscribe frame with a canned halt
 frame. The route's handler is a `Consumer<WebSocketFrame>`: it reads the page's message with `frame.text()`.
 Register it **before** the page opens the socket.
 
 ```java
-@Test
-public void Should_ShowOutageAlert_When_AlertSocketPushesOutage() {
-    mockStreams.pushOutageOnSubscribe("EU");
+@Test(groups = {"trading", "critical"})
+public void Should_BlockNewOrders_When_TradingIsHalted() {
+    mockStreams.haltTradingOnSubscribe("ACME");
 
-    statusPage.open();
+    tradingPage.open();
 
-    assertThat(statusPage.alert()).containsText("EU outage");
+    assertThat(tradingPage.buyButton()).isDisabled();
 }
 ```
 
@@ -177,21 +206,21 @@ Playwright has **no stream API for SSE** — `EventSource` is a streaming HTTP `
 with **one whole body, then ends the response**. The page's `EventSource` reads every event in that body at once,
 fires `error`, and **reconnects** after `retry:` ms — fetching the same events again. A "chunked"
 `text/event-stream` body is therefore not a stream: it cannot model events arriving over time, a slow stream or
-a mid-stream drop, and it replays on every reconnect. What it can model is "the UI renders this fixed set of
-events": `MockStreams.serveNotifications` answers the first request with the events (`setTimes(1)`) and every
+a mid-stream drop, and it replays on every reconnect. What it can model is a fixed set of events, to prove what the page does
+with them: `MockStreams.serveAlerts` answers the first request with the events (`setTimes(1)`) and every
 reconnect with **`204`**, which tells `EventSource` to stop reconnecting.
 
 ```java
-@Test
-public void Should_ListThreeNotifications_When_StreamDeliversThreeEvents() {
-    mockStreams.serveNotifications(List.of(
-            new NotificationEvent("1", "notification", "Build passed"),
-            new NotificationEvent("2", "notification", "Deploy started"),
-            new NotificationEvent("3", "notification", "Deploy finished")));
+@Test(groups = {"alerts", "regression"})
+public void Should_WarnOnce_When_TheSameAlertIsPushedTwice() {
+    mockStreams.serveAlerts(List.of(
+            new AlertEvent("42", "Margin call on ACME"),
+            new AlertEvent("42", "Margin call on ACME"),
+            new AlertEvent("43", "Trading resumes at 14:00")));
 
-    statusPage.open();
+    alertsPage.open();
 
-    assertThat(statusPage.notifications()).hasText(new String[] {"Build passed", "Deploy started", "Deploy finished"});
+    assertThat(alertsPage.items()).hasText(new String[] {"Margin call on ACME", "Trading resumes at 14:00"});
 }
 ```
 
@@ -200,15 +229,17 @@ assert through the protocol client (`references/details.md`), or drive the brows
 
 ## Anti-patterns
 
-- **`Thread.sleep(2000)` then read one frame.** Races the server. *Fix:* `AwaitFrame.next(queue, timeout)`.
+- **`Thread.sleep(2000)` then read one frame.** Races the server. *Fix:* `AwaitFrame.next(frames, ended)`.
 - **Buffering the SSE response with a read timeout.** A finite `readTimeout` aborts an open-ended stream
   mid-flight. *Fix:* `readTimeout(Duration.ZERO)` on the OkHttp-SSE client (or `WebClient` + `StepVerifier`).
 - **Wiring the listener / subscribing *after* the action.** *Fix:* `newWebSocket` / `session.subscribe(...)` /
   `waitForWebSocket` **before** the trigger.
 - **Never closing the socket** (or asserting only the payload). *Fix:* close in `@AfterMethod(alwaysRun = true)`;
-  assert `closeCode()`.
+  assert the server's `closeCode()`.
+- **Closing the socket in the test, then asserting code 1000.** The server only echoes the test's own close. *Fix:* read until
+  the server closes.
 - **A `route.fulfill` "chunked" `text/event-stream` body as an SSE stream.** It arrives at once and replays on
-  every reconnect. *Fix:* a fixed event set over a `204` route for rendering; a real SSE server for timing.
+  every reconnect. *Fix:* a fixed event set over a `204` route; a real SSE server for timing.
 - **`ws.onMessage(message -> message.contains(...))` on a `WebSocketRoute`.** The handler receives a
   `WebSocketFrame`, not a `String`. *Fix:* `frame.text()`.
 - **Raw `page.` calls in a browser test.** *Fix:* page objects and `MockStreams`.
@@ -220,7 +251,7 @@ assert through the protocol client (`references/details.md`), or drive the brows
   `waitForFrameReceived(predicate)`. No `Thread.sleep` / `page.waitForTimeout` as a wait.
 - **Drain before you act** — wire the listener / `subscribe` / arm `waitForWebSocket` **before** the trigger.
 - **Assert the whole lifecycle** — the 101 upgrade, the frames, **and** the clean close (code **1000** / the
-  contract's close code). "N then close" = await count N, *then* assert close.
+  contract's close code), made by the server. "N then close" = read until the server closes, *then* assert both.
 - **Use the right client** — OkHttp `WebSocket` (raw, reassembles), `WebSocketStompClient` (STOMP), OkHttp-SSE /
   `WebClient` `Flux` (SSE, no read timeout).
 - **Browser SSE is mocked only as a fixed event set followed by `204`**; anything about time goes to a real server.

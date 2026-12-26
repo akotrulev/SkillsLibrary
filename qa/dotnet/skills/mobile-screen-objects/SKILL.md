@@ -26,7 +26,7 @@ Before writing, **load `qa/dotnet/skills/ui-test-author/appium/SKILL.md`**; it a
 
 ## Template
 
-The shape to emit is [`qa/dotnet/skills/ui-test-author/appium/assets/page_template.cs`](../ui-test-author/appium/assets/page_template.cs); `LoginPage.cs` beside it shows a navigating action (`SignIn` returns `OrdersPage`) and `OrderRow.cs` a scoped component. Copy and rename; do not retype.
+The shape to emit is [`qa/dotnet/skills/ui-test-author/appium/assets/ScreenNamePage.cs`](../ui-test-author/appium/assets/ScreenNamePage.cs); `LoginPage.cs` beside it shows a navigating action (`SignIn` returns `OrdersPage`) and `OrderRow.cs` a scoped component. Copy and rename; do not retype.
 
 For an element with no test id, use the fallback finder and record the row in `missing-testids.md` (page, element, suggested id, fallback in use). The code carries no marker; the constant's name says it is a fallback. Prefer a native query (`ByAndroidUiAutomator` / `ByIosClassChain`) over XPath whenever the source exposes one:
 

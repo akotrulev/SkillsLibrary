@@ -7,10 +7,10 @@
 - **Rules are short, said once, and shown** with a good and a bad example where they are misread.
 - **Every sample obeys the rules**, and a script fails when one does not.
 
-**Status:** `L1`, `R1`, `R2`, `W1` and `S1` are built: the sample checker with both baselines (1,353 .NET findings, 832 Java), the
-rule files of both stacks, the shared text on what is automated, and the .NET `test-shapes` with the sample API they run against.
-Next: `S2` and `W2`, side by side. Unverified: whether agents follow the new text (`E1`); the .NET data-check, UI and journey shapes, which
-build and have not run; each task's `As built` lists the rest. The writers and agents do not point at the shapes until `W2` and `W3`.
+**Status:** every `L`, `R`, `W`, `S`, `T` and `N` task and `J1` to `J4` are built: the sample checker, the rule files, the shared text on what is automated, the `test-shapes`, the writers,
+reviewers and agents, the scaffolds of both stacks, every .NET sample (its baseline is empty), and the Java samples up to analytics (133 findings left in the Java baseline, from 266).
+Next: `J5`, then `J6`, `E1`, `G1`. Unverified: whether agents follow the new text (`E1`); the CI recipes on a real GitHub or Azure run; the samples against real Stripe, Auth0, LaunchDarkly, SQS or a
+cluster; each task's `As built` lists the rest.
 
 **Test design:** none. The plan serves no stories: it changes skill text, agents, manifest entries and repo tools. The
 checks are the sample checker (§6), the shape projects that run against a sample API (§4), and the sweep in `G1`.
@@ -387,7 +387,176 @@ suite projects, so the `var` ban does not reach the application's code.
 - *Production is refused by name:* the probe reads `TEST_ENVIRONMENT`, which has no default, and stops on `prod…`. Cost: an
   environment named otherwise is not recognised.
 
+**D15 — How the .NET writers and agents read §2, §3 and D5 (2026-12-26, W2).**
+- *Allure's severity chart does not reflect the tier*, as D5 says it does. `Allure.NUnit` 2.15.0 writes an NUnit category as a tag, and
+  Allure files a result without a severity as `normal`. `test-reports` says so. Cost: the chart is of no use; the report filters by tag.
+- *A project's own rule file may ask for story or severity per test*, and then it wins.
+- *`graphql` and `grpc` got the pointer to `test-shapes` and nothing else.* Their samples are N3's, so SAMPLES still lists 15 and 17
+  findings on those two files, none of them new. Cost: until N3 their samples break the rules they point at.
+- *A candidate to delete that carries a case id is still reported*, with the id: the user first decides whether the case turns manual.
+- *`qa-bdd-dotnet` and `qa-llm-dotnet` load `test-shapes` too. `qa-performance-dotnet` does not*: a load scenario is not one of the shapes.
+
+**D16 — How the Java shapes read §4 and §5 (2026-12-26, S2).** They follow D14, and differ from the .NET ones where Java does:
+- *The walk sends no content type.* RestAssured gives a `POST` a form content type, and the sample API answers `415` to that before it
+  looks at the caller. `noContentType()` on the walk's request puts that right.
+- *All tests sit in the package `tests`*, the only one the API scaffold's `testng.xml` runs; `route-access.json` is in `src/test/resources`.
+- *One module, three test tasks:* `test` (TestNG, without the `database` group), `databaseTest`, and `cucumberTest` on the JUnit Platform,
+  as `qa-java-bdd.md` asks. That puts two Allure adapters in one module, so the line in `qa-java-suite.md` now says one adapter per test task.
+- *A failed test keeps its data and logs it*, as `qa-java-data.md` asks: a `TeardownRegistry` in both projects. In the Playwright assets
+  `BaseTest` runs it, so a test class has no teardown method of its own. Cost: the .NET shapes delete in both cases.
+- *`AuthSetup` is an asset now*, listed in the Playwright `testng.xml`. Cost: every UI run signs in first, a run of signed-out classes too.
+- *The UI clients take their status from `java.net.HttpURLConnection`*, since Apache's `HttpStatus` arrives with RestAssured only.
+  Cost: it has no constant for `422` or `429`.
+
+**D17 — How the .NET gaps of §7 are filled (2026-12-26, T1).**
+- *The header is a second constructor of the shapes' `BaseApiClient`*, `(headerName, headerValue)`; the token constructor calls it. Not a
+  credential type: there are two cases. The Playwright client needs none, because its context holds the header.
+- *Two versions keep one class name* in two folders, `V1/OrderClient` and `V2/OrderClient`. Cost: the rare test of both needs a `using` alias.
+- *The `object` body overload is gone:* it served missing-field tests, which §2 excludes, and `api.md` bans it. A malformed body is one named method.
+- *Selenium's switch to a new tab is a `BasePage` method*, `ClickIntoNewTab`, because it needs the handles from before the click.
+- *One Key Vault per environment*, `kv-qa-dev` and `kv-qa-staging`, in place of `kv-qa`: the environment list has to change what a job reads.
+  Cost: a project with one vault splits it or prefixes its secret names.
+- *Tiers in the manual run add up*, as the lanes do: `critical` includes `smoke`, and `regression` is everything.
+- *GitLab got no recipe of its own*, since §7 names GitHub and Azure.
+
+**D18 — What a messaging sample proves, and where the wait lives (2026-12-26, N1).**
+- *A test that sends to the broker and reads its own message back is replaced*, on every page: re-reading the log, per-key order, redelivery,
+  deduplication, redrive, fan-out, routing. It proved Kafka or SQS, or the fixture's topology. The system under test now sends or consumes, and the
+  rule is named: a duplicate gives one shipment, a retried submit is announced once, a dead worker loses no order.
+- *`Receive` on a probe throws when nothing arrives*, with the queue and the window, in place of `Is.Not.Null` and a `!` in each test. `Count` serves
+  "exactly N" and "none". Cost: NUnit reports a missing message as an error, not as a failed assertion.
+- *Input is sent by a seeder per broker*, so the consumer test shows the rule and not the client library.
+- *The effect of a consumer is read through the API*, no longer from a shipments table (§3 rule 7).
+
+**D19 — What a storage or email sample proves (2026-12-26, N2).** It follows D18.
+- *A test that calls the store itself and reads the answer back is replaced:* multipart, presigned and SAS links, versions, snapshots, tiers, lifecycle, S3 to SQS. The
+  system under test makes the call and the rule is named: an export is whole, a link expires, an amended contract keeps the signed one.
+- *Three production gateways are shown* (`ExportStore` and `ReportLinks` per page, SendGrid's `Notifier`), because the SDK call is what those sections teach. Cost: a
+  reader may take them for test code; each is introduced as the system under test.
+- *An expired link is staged with a lifetime of one second and a wait*, not an expiry in the past, which production never signs. Cost: about a second.
+- *SendGrid's builders and `Notifier` moved out of the test project.* The page had the test project own them, so its tests proved a copy. The test of a malformed template
+  id, which built its own message, is gone: the live check runs once per email with the deployed ids. Cost: it needs the ids in the environment, no longer defaults.
+- *The second end-to-end sample repeated the thumbnail test*, on both pages. It now proves the refusal: a file that is not an image is quarantined.
+
+**D19 — How the Java writers and agents read §2, §3 and D5 (2026-12-26, W3).** They follow D15, and differ where Java does:
+- *The case id is `@TmsLink("TC-…")`, no longer the `description`* of `@Test`. A run of the shapes shows why: allure-testng puts a description in place of
+  the test's name, and `@TmsLink` keeps the name and gives a link. Cost: one annotation more. A quarantined test with an id carries `@Test`,
+  `@TmsLink`, `@Issue` and `@Flaky`, one over C07, so `qa-java.md` leaves `@Flaky` out of the count; the checker does not.
+- *The Java report cannot be filtered by tier*, since a TestNG group becomes no label. `test-reports` says to run that tier instead. In Cucumber a
+  `@critical` tag becomes the severity.
+- *The Playwright client writes its own JSON* with the suite's mapper: Playwright's Gson ignores `@JsonProperty`, and a renamed component got `400`.
+- *`422` is a constant of the Playwright base client*, since `HttpURLConnection` has none.
+- *`graphql` and `grpc` got the pointer and corrected prose*, and their samples stay J3's. Cost: until then they break the rules they point at.
+
+**D20 — How the small Java gaps were closed (2026-12-26, T2).** They follow D17, and differ where Java does:
+- *A tier is a Gradle property, `-Ptier=smoke|critical|regression`*, in both scaffolds and the shard blocks. It excludes the groups above the tier, because
+  TestNG joins included groups with OR and a shard group would let every test back in. Cost: a tier with a new name is a line in the build. Below
+  `regression` an empty shard is allowed (`fail-on-empty`).
+- *The API suite obeys the tier list too*, unlike .NET, where it runs whole: here it costs one flag.
+- *The certificate option is an environment variable only*, `ACCEPT_UNTRUSTED_CERTIFICATES`, not a line of `env.properties` nor a `-D`, and `TEST_ENVIRONMENT` must be set
+  beside it. A name that starts with `prod`, or none, throws. Cost: one more variable on a self-signed environment.
+- *The base client's identity is a header name and a value*; the token constructor is one case of it. The class of `test-shapes` changed with it, as in T1.
+- *An API key's header is hidden in the report by the base client* (`LogConfig.blacklistHeader`): Allure's filter hides `Authorization` only.
+- *Selenium's `BasePage` makes a new `WebDriverWait` per call*: `withMessage` changed the shared one, so a page's landmark message stuck to every later failure.
+- *The Java CI jobs read `API_URL`*, the name `Env` reads; they set `API_BASE_URL`, which nothing did.
+
+**D21 — What a database, contract, GraphQL or gRPC sample proves (2026-12-26, N3).** It follows D18 and D19.
+- *The database pages stand on one named case:* `refunds`, which a finance export works from and no API returns. The order, count and `LIKE` samples read what an API shows, so
+  they became refund samples. The Testcontainers sample reads its balance through the API. Cost: the pages show fewer kinds of table.
+- *`ExistsAsync(table, whereClause, parameters)` and `DbWaits` are gone.* The first took SQL as strings; the second was a second copy of the poll. `WaitFor.Async` lives in
+  `db-connection`, one method per fact in the probe. Cost: `verification-queries` needs its neighbour for the poll.
+- *A probe's row is compared whole with one literal*, `Is.EqualTo(new RefundRow(...))`: a missing row fails the same assertion, with no `!`. The row holds only what is asserted.
+- *The GraphQL and gRPC results have `ReadData()`, `ReadError()`, `Read()` and `ReadErrorInfo()`*, which throw with the evidence. The call still never throws on a refusal. Cost: as in
+  D18, NUnit reports an unexpected refusal as an error, not as a failed assertion.
+- *Unknown id, blank field and missing token are gone from both.* In their place: an email is unique, a deleted user is hidden and frees the email, another company's user is hidden.
+  One anonymous test per GraphQL endpoint or gRPC service replaces the route walk, which reads OpenAPI and sees neither; it is prose, not a sample.
+- *The deadline sample no longer proves the gRPC library.* The service gives up on a slow dependency, and its `ErrorInfo` tells that from the client's own timeout.
+- *In `data-driven-testing` a second source is a second `[TestCaseSource]` on one test*, where the page had a second test.
+- *DTOs follow the shapes:* records in `Example.ApiTests.Models`, `New{Resource}Dto` for a new one; `{Resource}ModDto` stays for a PATCH, as the Java client writer has it.
+
+**D22 — How the Java messaging samples differ from the .NET ones (2026-12-26, J1).** They follow D18 in what each test proves.
+- *A missing message is a failed assertion on the Kafka, SQS and Service Bus pages*: their probe throws `AssertionError`, as the shapes' base client does. The RabbitMQ probe waits
+  with Awaitility, as the task asked, so there it is a `ConditionTimeoutException`, which Allure reports as broken.
+- *A consumer's effect is asserted inside `untilAsserted`*, where .NET waits for "no longer pending" and asserts after. The timeout's message ends with the last status seen. Cost: a
+  shipment that ended as `Failed` uses up the whole window.
+- *RabbitMQ counts without reading:* `messageCount` held by Awaitility's `during`, in place of a drain loop. Cost: it needs a queue no consumer reads.
+- *The pages moved to Testcontainers 2* (the 2.0.5 of `distributed-app-testing`), with the 1.x artifact and package named beside it. Service Bus did not compile on 2.x as written.
+
+**D23 — What a payment, token, network or stream sample proves (2026-12-26, N4).** It follows D18, D19 and D21.
+- *A mock stages a state that a rule hangs on.* Empty, error, spinner, skeleton and offline screens were one screen's rendering. In their place: a shipped order offers no cancellation, a failed or offline checkout
+  keeps the cart and charges nothing, a held checkout blocks a second order, a halt blocks buying, a repeated alert shows once. Cost: no sample shows a loading state any more; the pages say where it is proven.
+- *"The page raised no errors" is gone as a test,* since it names no rule. `PageErrorsAsync()` stays in the prose.
+- *CDP holds a page to a budget* (Slow 3G, CPU, layouts, heap). The cache sample now asks whether reloaded prices came from the cache, with the cache on; turning it off serves the cold load.
+- *The token cache has no unit tests and no injected clock.* They tested the harness, which §2 excludes. The one token test uses both grants: a service that may only read cannot change a customer's order.
+  Cost: the cache is proven by use only.
+- *A client gets its token in the constructor*, as `api-client-writer` says; the page injected the provider. Cost: a fixture that outlives the 60 s skew builds its clients in `[SetUp]`.
+- *The payment pages use the shapes' async clients.* The amount charged is a literal from the seeded catalog, no longer the order's own total.
+- *A stream probe reads until the server closes*, or returns the next typed message, in place of "take N". Two members talk in the chat samples, because one client hearing itself proves the socket. The SSE page
+  gained the resume test its prose asked for.
+
+**D24 — How the Java storage and email samples differ from the .NET ones (2026-12-26, J2).** They follow D19 in what each test proves.
+- *The export test builds its own client with `multipartEnabled(true)`*, since splitting is a setting of the client and the store only receives it. Cost: the test shows the setting, and only the
+  application's own wiring proves that production has it.
+- *An expired link and a missing thumbnail fail in Awaitility* (`untilAsserted` with the last status, or the alias), as in D22.
+- *The IMAP tests take no `since`.* IMAP's `SINCE` compares dates only, so a bound at the test's start misses its own mail around midnight. The mailbox searches from a day back, and the unique alias
+  makes the match exact. The teardown deletes all mail to an alias, not only the message that was read. Cost: the .NET page still passes `since`.
+- *The Gmail and Mailosaur tests call an `AccountClient`*, written like the clients of `test-shapes`, because the application runs elsewhere. The Mailpit test keeps `TestRestTemplate`: its application runs
+  in the test's own Spring context.
+- *The reset test signs its user up first.* The .NET one resets the password of an address that was never registered.
+
 ---
+
+**D25 — How the Java GraphQL, gRPC, contract and database samples differ from the .NET ones (2026-12-26, J3).** They follow D21 in what each test proves.
+- *`readData()`, `readError()`, `read()` and `readErrorInfo()` throw `AssertionError`*, so an unexpected refusal is a failed assertion here, where NUnit reports an error.
+- *A partial GraphQL response compares `data` whole with one literal record*, in place of a null-safe read per field: Java has no `?.`.
+- *GraphQL variables are a record of their own* (`UserIdVariables`), and the client's methods take a `Record`, not an `Object`. Cost: one small record per shape of variables.
+- *Client streaming ends in a `CompletableFuture`, bounded by the call's deadline*, in place of a latch with a second timeout. The deadline is set per call: one set on the stub counts from its creation.
+- *The directory stub is reset in a hook of its own.* The Java `cleanup` keeps what a failed test registered, so a staged delay would stay for the next test; .NET's deletes always.
+- *Awaitility waits for the row, and the assertion after it compares the values.* `DbWaits` and `DbAssertions` are gone, and no class of ours replaces them.
+- *The Postgres container is started once per JVM and nothing stops it*: Ryuk does. Cost: a CI job that turns Ryuk off removes containers itself.
+- *Truncate is the default clean-up, rollback the exception.* A rollback reaches only what runs on the test's own thread, not a call over HTTP.
+- *A Pact message test names a second verification class only where the provider has no HTTP pact.* Otherwise one class serves both, with an added `MessageTestTarget`.
+
+**D26 — What a failure, flag, time, language, analytics or security sample proves (2026-12-26, N5).** It follows D18, D21 and D23.
+- *A fault test asserts what the shop still holds afterwards* (orders stored, nothing half-saved), not that a call was slow. The flaky-network test no longer demands that every call succeeds, which was
+  luck: it asserts that each order the shop accepted is stored.
+- *A flag is tested through the service that reads it.* The old targeting test evaluated the flag itself, so it proved the test's own provider.
+- *Access is the route walk of `test-shapes`, then ownership, then one named permission.* The table of delegates and the assertion helper class are gone.
+- *A wait is for "the charge is there", never "the amount is right"*, so a wrong amount fails at once. The duplicate-delivery test reads the inbox table: no API shows that a delivery was processed.
+- *Language: one page proves the shop speaks the visitor's language*; whether each string is translated is the file comparison's job. A plural is read from the application's catalog, not from a message
+  written in the test. The pseudo culture is `qps-ploc`, no longer `en-XA`: the .NET SDK builds the first like any language and silently drops the second into the main assembly.
+- *The ZAP gate has one passing value.* The scan runs with `-I` and must exit `0`. "Not 1" also passed when the scan never reached the application (`3`). Cost: a warning no longer shows in the exit code, only in the report.
+
+**D27 — What the AI, mobile, desktop, load and CI samples prove, and where they left the plan's wording (2026-12-26, N6).** It follows D18 and D26.
+- *The desktop `.Result!` is not awaited; it is gone.* The plan read it as a blocked task. FlaUI is synchronous: `.Result` is a plain property of its `RetryResult<T>`. `Retry.Find` returns the element itself and
+  throws at the timeout, so there is nothing to await and nothing to unwrap. `rules/desktop-tests.md:19` names it too.
+- *The in-code AI lane calls Claude through Anthropic's own SDK* (`Anthropic` 13.25.0, which implements `IChatClient`). The old client handed the Anthropic key to `OpenAI.OpenAIClient`.
+- *No sampling parameter on a Claude call.* Anthropic's migration guide says `temperature`, `top_p` and `top_k` can answer `400`. A regression run pins the model id; `temperature: 0` stays for providers that take it,
+  and in the promptfoo YAML, where promptfoo drops it for those models. The `qa-llm-dotnet` agent says the same.
+- *A stochastic behaviour is asserted as a count* ("at least 4 refusals in 5 samples"), returned by the client. A typed record from the client replaces `JsonSerializer` in a test.
+- *The red-team gate generates, then evaluates.* `redteam run -o` writes the generated attacks, not the results, so the old gate read a file that was never written. An attack with no answer stops the run.
+- *NBomber's gate is our exit code.* `Run()` returns normally when a threshold fails. `rules/performance.md` named `HttpClientFactory.Create()` and `Http.Send`; the first does not exist and the second is obsolete in `NBomber.Http` 7.
+- *`appium/references/details.md` links to the assets instead of copying them.* The copies had drifted. `page_template.cs` is now `ScreenNamePage.cs`, because StyleCop wants the file named after its type.
+- *A hotspot retry gives its date and reason in `[Test(Description = …)]`.* A fourth attribute and a doc comment on a test are both findings.
+
+**D28 — What the web UI, accessibility, visual and grid samples prove, and one test that is gone (2026-12-26, N7).** It follows D18 and D26.
+- *The .NET WebMCP asset has four tests, not five.* Playwright 1.63 bundles Chromium 153, which leaves `consequentialHint` out of `getTools()`: a run showed it, and that the same page on Chromium 159 reports it. The
+  test could never pass. Cost: checklist item D19 has no .NET test until 1.64.
+- *The negative-quantity and object-schema WebMCP tests stay*, though §2 leaves out field rules. The browser checks neither for a tool, so the tool's own answer is the contract under test. The example contract is shared with the frozen TypeScript asset.
+- *The accessibility page announces a refusal, one account per email*, in place of "Enter an email address", which is a field's own message.
+- *The axe probe returns a report of rule ids* (`A11yReport`: all, new, blocking), so no test queries axe's result.
+- *The page on a non-.NET service refuses an order because the payment is declined*, in place of a create that answers `201`. It uses the downstream stub, which is what that fixture is for.
+- *A test class rerun on a device or a grid suppresses `NUnit1034`* with its reason. The analyzer set reports a concrete base fixture as an error, and here running it twice is the point.
+
+**D29 — How the Java payment, token, network, stream, failure, flag, time, language and analytics samples differ from the .NET ones (2026-12-26, J4).** They follow D23, D25 and D26 in what each test proves.
+- *A list compared with `List.of()` carries the list in its message.* On lists of different length TestNG 7.12.0 prints the two sizes and nothing else; NUnit prints the elements. Cost: the value stands twice in the line.
+- *The proxy page reads its recorded entries after the page's own signal.* `waitForQuiescence` never settled with Chrome 159, whose background calls go through the proxy too. Cost: the test needs a visible sign that the checkout ended.
+- *`CdpControls.attach` sends `Performance.enable`*, before the page opens. Sent after the render, as before, `LayoutCount` starts near zero and the budget cannot fail.
+- *In a Compose stack every wait has its own startup budget.* `withStartupTimeout` on the container does not lengthen them: each gave up after its own 60 s.
+- *An amount from the Stripe SDK goes into a `long` first.* TestNG has no `assertEquals(Long, long)`.
+- *The page signs out and waits for the socket to close in one page method*, over `page.waitForCondition(prices::isClosed)`: Playwright for Java has no `waitForClose` on a WebSocket.
+- *Two sections moved to references*, to keep each `SKILL.md` under 16,000 characters: the in-process Spring mode, to `distributed-app-testing/references/in-process-spring.md`, and the retry count and flappy
+  dependency of `failure-injection-testing`, to its `details.md`. Cost: one more read for either subject.
 
 ## Answered questions (2026-12-26)
 
@@ -412,7 +581,9 @@ chosen: too much in one test.
 
 ## Open questions
 
-None.
+**O-J2 — TestNG 7.13.0 deprecates `org.testng.Assert` (found by J2, 2026-12-26; for the owner, before `G1`).** It came out on 2026-12-22. The class is marked `@deprecated`: "TestNG no longer maintains its
+own assertion library. Use a dedicated assertion library such as AssertJ". `SoftAssert` carries no such mark. This is the opposite of O8 and D7. Until it is answered, D7 stands and the suites stay on 7.12.0, where
+nothing is deprecated. The choices: stay on TestNG assertions and pin 7.12.0; stay on them and accept the deprecation warning on newer versions; or go back to AssertJ and undo D7 in the rules, the checker and the samples.
 
 ---
 
@@ -581,6 +752,24 @@ exemption file per stack. Nothing under `qa/` changed.
 
 **Not in S2:** pointing the writer skills and agents at the shapes (W3).
 
+**As built (2026-12-26):** `qa/java/skills/test-shapes/` (`SKILL.md` and one Gradle project in `assets/`), the Playwright assets corrected,
+the journey test with its reference, the manifest entry and the catalog row; D16.
+- **Proof, shapes:** in `gradle:9.6.0-jdk21`, with `-Xlint:all -Werror`: both projects compile. Against the sample API `test` passes 10 and
+  `cucumberTest` 3, no failure. `databaseTest` alone picks up the data check and stops at `DATABASE_URL is not set`.
+- **Proof, leak:** with `LEAK_ONE_ROUTE=true` exactly two tests fail, the no-token walk and the customer walk, each with
+  `GET /admin/orders/export answered 200`. With `TEST_ENVIRONMENT=production` the class stops in its setup, before a request.
+- **Checks:** SAMPLES `0 findings`, PARSE `66 samples, 0 new, 0 known` on every touched file; the Java baseline fell from 832 to 809; LINT clean,
+  `token-audit.py` with the three violations `W1` left.
+- **Secrets:** no token is in the Allure results: the adapter redacts `Authorization`, and `TokenProvider` sends without the Allure filter.
+- **Playwright skill:** AssertJ is out of the build, the assets and four references (`lifecycle.md`, `components.md`, `assertions.md`,
+  `server-rendered-pages.md`), whose samples no longer compiled against the build. Seeding goes through `OrdersClient` and `SessionsClient`
+  on a new `BaseApiClient`; `DataGrid.rowsOf(key)` is the target for a count. `ui-project-setup` copies the two new support files.
+- **Found on the way:** TestNG's `assertEquals` on two sets fails with the message alone, so the message carries the values; the example in
+  `qa-java.md` does not, and that file is at its limit. In the Allure results a TestNG group is no label at all, a `description` replaces
+  the test's name (`TC-ORD-003`), and Cucumber's `@critical` becomes a severity. `W3` has all three in its prompt.
+- **Unverified:** the data-check, UI and journey shapes build and were not run; an integer placeholder in the walk has no route in the
+  sample to prove it; the two scaffolds with the new files (`T2` builds them).
+
 ### W1 — What is automated, in the shared skills, the plan format and the backend rules
 
 **Stack:** `docs` · **Agent:** `general-purpose`
@@ -632,6 +821,24 @@ exemption file per stack. Nothing under `qa/` changed.
 
 **Not in W2:** client, scaffold, BDD and CI gaps (T1); samples of the other skills (N1–N7).
 
+**As built (2026-12-26):** the writer starts from a list of rules and access decisions, `qa-api-dotnet` works from it, and both
+reviewers and the checklist report what §2 excludes; D15.
+- **Writer:** `SKILL.md` rewritten; its `details.md`, with the fence that did not parse, is replaced by `templates.md`, which
+  holds only what no shape shows: a state change, a deletion, a filter over reference data, a named permission.
+- **Playwright API skill:** an asynchronous `BaseApiClient` with `ReadProblemAsync`, one client per identity, and the route walk over
+  `FetchAsync`; the base class runs the cleanup registry and sets `MaxRedirects = 0`.
+- **Checklist:** new rows B13–B15, H14, H15, I15–I17, J15, N9 and N10; A3, A11, B2, H6, H9, I6, L2 and N1 reworded; no id renumbered.
+- **More than the task named:** the BDD, LLM and performance agents name `analyzers.md`, and `qa-reporting-dotnet` no longer tags by severity.
+- **Proof, templates:** copied into the shape project with the files of `analyzers.md`, `-warnaserror`: 0 warnings, 0 errors, and an added
+  `var` fails with `IDE0008`. Against the sample API the state-change and deletion templates pass. The Playwright variant:
+  `Passed: 6, Failed: 0`; with the leak on, `Failed: 2, Passed: 4`, each naming `GET /admin/orders/export answered 200 OK`.
+- **Proof, checklist:** the new and changed search patterns were run on one file with the faults planted and on the shapes: each planted
+  fault is found, and the shapes give no false hit on the *B*, *I* and *N* rows. No fault was planted for A3, H14, N10 or I17's `*Calculator`.
+- **Checks:** SAMPLES `0 findings` on 22 of the 24 touched files, the other two as D15 says; PARSE `34 samples, 0 new, 0 known`; the .NET
+  baseline fell from 1,353 to 1,309; LINT clean, `token-audit.py` with the three violations `W1` left. Largest agent 12,817 characters.
+- **Unverified:** no agent has written a suite from these steps (`E1`). The filter and named-permission templates build and cannot pass
+  against the sample API, which has no such routes. The Selenium, Appium and report samples only parse.
+
 ### W3 — The Java writers, reviewers and agents follow the new standard
 
 **Stack:** `docs` · **Agent:** `general-purpose`
@@ -647,6 +854,25 @@ exemption file per stack. Nothing under `qa/` changed.
 - Remove story and severity from templates (D5) and correct `qa/reporting/java/skills/test-reports/SKILL.md` where it demands them.
 
 **Not in W3:** client, scaffold, BDD and CI gaps (T2); samples of the other skills (J1–J6).
+**As built (2026-12-26):** the Java writer starts from a list of rules and access decisions, `qa-api-java` works from it, and both reviewers
+report what §2 excludes; D19.
+- **Writer:** `SKILL.md` rewritten, with a new `references/templates.md`: the four rules no shape shows, and a body refused as sent, through
+  one client method that takes the text. The endpoint check in `generation-checks.md` reads the `*_PATH` constants the shapes use.
+- **Playwright API skill:** rewritten, with a new `references/templates.md`: a `BaseApiClient` on the context, one client per identity, and what
+  the route walk changes.
+- **The case id is `@TmsLink`** in `qa-java.md`, five shape and journey tests, `journey-tests.md`, the Playwright skill and `test-reports`.
+- **Agents:** all seven name `qa-java-lint.md`; six load `test-shapes`; `qa-reporting-java` no longer tags by severity. The largest is 11,839 characters.
+- **More than the task named:** the prose of `graphql`, `grpc`, `mobile-screen-objects`, `gherkin-step-code` and the Selenium and Appium skills no longer
+  sends code to `src/main/java` or names AssertJ. The Selenium samples assert with TestNG.
+- **Not reached:** AssertJ is still in the samples of `graphql`, `grpc` (its dependency line too), `gherkin-step-code`, `mobile-screen-objects`,
+  `desktop-window-objects` and in the Appium assets. They belong to T2, J3 and J5, whose prompts say so.
+- **Proof, templates:** run in the shape project against the sample API: 14 tests, 2 failed, the filter and the named permission, for which the
+  sample API has no route. The Playwright variant: its 2 rule tests and 4 walk tests pass; with the leak on, 2 walk tests fail, each naming
+  `GET /admin/orders/export answered 200`. The Playwright assets and the Selenium samples (missing classes stubbed) compile.
+- **Checks:** SAMPLES has findings on 6 of the touched files only, the samples named above; PARSE `113 samples, 0 new, 0 known`; the Java
+  baseline fell from 806 to 777; LINT clean, `token-audit.py` with the three violations it had.
+- **Unverified:** no agent has written a suite from these steps (`E1`). The `RefundRuleTest` sample in `test-reports` only parses, and so do the
+  signed-body method and its Playwright form with bytes.
 
 ### T1 — The small .NET gaps, and scaffolds that enforce the style
 
@@ -663,6 +889,28 @@ exemption file per stack. Nothing under `qa/` changed.
 
 **Not in T1:** Java (T2); samples of other skills (N1–N7).
 
+**As built (2026-12-26):** both scaffolds take the analyzer set from `api-project-setup/references/analyzers.md`, which now holds the four pins as
+`PackageVersion` lines, and rows 20–25 of §1.3 each have a .NET recipe; D17.
+- **Proof, API scaffold:** generated from the skill's own commands and fences: 0 warnings, 0 errors; its smoke test passes against the sample
+  API (`Passed: 1`). An added `var` fails with `IDE0008`, extra blank lines with `SA1507`. FluentAssertions is named only as a banned symbol.
+- **Proof, UI scaffold:** the same with the Playwright assets: 0 warnings, 0 errors, then `IDE0008` and `SA1507`. The Reqnroll project of
+  `bdd-project-scaffold` builds clean beside it, with `hooks.md` corrected (eight `var`, member order, blank lines).
+- **Proof, client:** the template, the API-key client, the `V2` client and the trace interceptor build in the shape project with warnings as
+  errors, and its 13 tests still pass. A test against a local listener received `X-Api-Key: key-1` and `traceparent`, and no `Authorization`.
+- **Proof, new tab:** both samples ran against a local page, Playwright 1.63 and Selenium on headless Chrome: `Passed: 1` each.
+- **Proof, CI:** the 17 YAML blocks of the two references parse and `actionlint` reports nothing on the six workflows. A restore against a local feed
+  sent the user and token of `NuGetPackageSourceCredentials_company`; without the mapping it fails with `NU1507`.
+- **Checks:** SAMPLES `0 findings` and PARSE `0 new, 0 known` on the touched files; the .NET baseline fell from 1,309 to 1,286; LINT clean, `token-audit.py`
+  with the three violations `W1` left. `api-project-setup` was over the size limit, so its multi-module section is now `references/multi-module.md`.
+- **More than the task named:** `dotnet new sln` writes a `.slnx` on SDK 10, so both layouts say so; the template's `Class1.cs` fails StyleCop and is
+  deleted; the API scaffold's smoke test goes through a `HealthClient` on the shapes' base client; two Selenium constructors moved for `SA1128`.
+- **Found, not fixed:** the Appium assets fail the analyzer set with 40 errors, and `NBomber` 6.0.0 brings a `MessagePack` with known vulnerabilities, which
+  is an error on restore (`NU1902`, `NU1903`): both in `N6`'s prompt. NuGet has `Microsoft.Playwright.NUnit` 1.66.1, while the Playwright skill
+  says 1.64 is not there yet; the 1.63 pin is `qa-version-check.py`'s and stays.
+- **Unverified:** no pipeline ran on GitHub or Azure, so the two lists, the vault per environment, `NuGetAuthenticate@1` and the image's secret mount are
+  read from the vendors' pages; Azure's template expressions only parse. `AspectInjector` was off in every build here, so no Allure weave. The Selenium
+  lane was built as pages and one test: no skill shows its `BaseTest` or `DriverFactory`.
+
 ### T2 — The small Java gaps, and scaffolds on TestNG assertions
 
 **Stack:** `docs` · **Agent:** `general-purpose`
@@ -677,6 +925,26 @@ exemption file per stack. Nothing under `qa/` changed.
 - BDD: the steps rule, with one sample. CI: the private feed and the manual run with its two lists.
 
 **Not in T2:** .NET (T1); samples of other skills (J1–J6).
+
+**As built (2026-12-26):**
+- **Built:** both scaffolds without AssertJ, each with `assets/README.md`, the certificate option, tiers and Checkstyle wired from `api-project-setup/references/lint.md`; the API one
+  also with `allure.properties`. `api-client-writer/SKILL.md` rewritten on the shapes' base client ("An API key or a custom header", "v1 beside v2"). "A link that opens a new tab" in the
+  Playwright and Selenium skills; WebDriverManager gone. The steps rule in `gherkin-step-code/SKILL.md`, pointing at `ShippedOrderSteps.java`. "A private package feed" in the Java
+  `ci-pipelines/SKILL.md`, "The manual run" and the feed's credential in its two host pages. D20 says what differs.
+- **Proof, scaffolds** (`gradle:9.6.0-jdk21`, `-Xlint:all,-processing -Werror`): both compile and pass `checkstyleTest`; a planted class is red with six of the seven ids. The API smoke
+  passes against the sample API, its expected value set to that API's `up`. The UI scaffold passes 3 of 3 (login twice, and the new tab) in Chromium against a scratch page. Both fat jars run.
+- **Proof, certificates**, against a self-signed server: off is `SSLHandshakeException`; on passes; `production` is "refused for production"; no `TEST_ENVIRONMENT` is "not set".
+- **Proof, the rest:** the shapes run again, 10 TestNG and 3 Cucumber green, exactly two red with the leak on. An API key sent by `PartnerOrderClient` arrives and is in no Allure
+  file; without the `blacklistHeader` line it is in one. Selenium's new tab passes in Chrome with Selenium Manager. The BDD scaffold runs; a second method with a step's text gives
+  `DuplicateStepDefinitionException`. A private feed with basic auth: right credential builds, none or a wrong one fails, and the build secret is not in the image's history.
+- **Checks:** SAMPLES `0 findings`; PARSE `39 samples, 0 new, 1 known` (`fat-jar-and-container.md:65`, J5's); BASE java from 777 to 770; `actionlint` clean on the seven workflows,
+  every Azure block parses; LINT clean, `token-audit.py` with its three known violations.
+- **More than the task named:** `AuthSetup`'s `try` moved out of its hook, which the style check forbids; the container commands pass `TEST_ENVIRONMENT`.
+- **Found, not fixed:** `test-login-tokens`' `TokenAuthSetup` has the same `try` in a hook (J4's prompt). `perf` on Azure reads `$(API_BASE_URL)`, which no step of that job sets, in
+  Java and .NET (J5's and N6's prompts). `visual-regression` still reads the single vault `kv-qa` (J6's prompt). A Java pull request runs every tier, where `ci-conventions` wants
+  `smoke`. A test class without a shard group runs in no shard. `skill-lint.py` takes an asset README passed as a file for an agent (R13); run on the folder it is clean.
+- **Unverified:** no pipeline ran on GitHub or Azure, so the lists, the vault per environment and `System.AccessToken` as the feed's password are read from the vendors' pages. No
+  browser ran inside the Gradle image: the UI and Selenium runs used the build's classes on this Mac.
 
 ### N1 — .NET samples: messaging
 
@@ -693,6 +961,21 @@ exemption file per stack. Nothing under `qa/` changed.
 
 **Not in N1:** other skill folders.
 
+**As built (2026-12-26):**
+- **Built:** the four pages, 50 samples. Each has a seeder and a typed probe (`KafkaProbe`, `RabbitProbe`, `ServiceBusProbe`, `SqsProbe`); 122 comments
+  went to the prose or away; D18 says which tests changed subject. The envelope tests merged into their neighbour. No exemption, no new `bad` marker.
+- **Proof:** SAMPLES `0 findings`; PARSE `50 samples, 0 new, 0 known`; BASE dotnet from 1,286 to 1,008; LINT clean, `token-audit.py` with the three
+  violations it had.
+- **Proof of the types, which PARSE cannot give:** every fence compiled in a scratch project per page, nullable on, 0 errors, with stubs for the system
+  under test only: `Confluent.Kafka` 2.16.0, `RabbitMQ.Client` 7.3.1, `Azure.Messaging.ServiceBus` 7.21.0, `AWSSDK.SQS` 4.1.100.1, Testcontainers 4.17.0,
+  `NUnit` 4.4.0, on `net10.0`.
+- **Faults found in the old samples, fixed here:** `WaitFor.Async` and `RabbitProbe` ended a wait in `TaskCanceledException`, never in their own
+  message or `null`, because the poll's `Task.Delay` held the timeout's token (run and seen); the Kafka tests read "the first record", which could be an
+  earlier test's; "exactly 3" stopped reading at 3; `Messages` is `null`, not empty, in AWS SDK v4 (vendor's migration page); queues the tests used were not declared.
+- **Found, not fixed:** the same `WaitFor` fault is in `file-storage-testing/references/{s3,azure-blob}.md` (`N2`) and `db-testing/{connection,verification-queries}`
+  (`N3`): both prompts say so. NuGet has `NUnit` 5.0.0; the pages stay on 4.x, as the rules do.
+- **Unverified:** no sample ran against a broker.
+
 ### N2 — .NET samples: file storage and email
 
 **Stack:** `docs` · **Agent:** `general-purpose`
@@ -707,6 +990,23 @@ exemption file per stack. Nothing under `qa/` changed.
 - A sample test that §2 excludes is replaced by one that proves a rule of that domain, or deleted when a neighbour already shows the technique.
 
 **Not in N2:** other skill folders.
+
+**As built (2026-12-26):**
+- **Built:** six pages, 0 findings (they had 185). Both storage pages have a seeder, a typed probe (`ObjectSeeder`/`ObjectProbe`, `BlobSeeder`/`BlobProbe`)
+  and a `DownloadClient` in place of `new HttpClient()`. `html-snapshots.md` was clean and is untouched. D19 says which tests changed subject. No exemption, no `bad` marker.
+- **Proof:** SAMPLES `0 findings`; PARSE `62 samples, 0 new, 0 known`; BASE dotnet from 1,008 to 823; LINT clean, `token-audit.py` with the three violations it had.
+- **Proof of the types:** every fence of the six pages compiled in a scratch project per page, nullable on, 0 errors, with stubs for the system under test only:
+  `AWSSDK.S3` 4.1.100.2, `Azure.Storage.Blobs` 12.30.2, `Azure.Storage.Queues` 12.28.2, `MailKit` 5.2.0, `Mailosaur` 9.2.1, `SendGrid` 9.29.3, Testcontainers 4.17.0,
+  `NUnit` 4.6.1, on `net10.0`.
+- **Run as tests, against containers and a stub application:** the 10 S3 samples (LocalStack 3.5), the 9 local Blob samples (Azurite 3.31.0), the 3 Mailpit samples
+  and the 2 offline SendGrid samples pass. With no worker, the thumbnail test ends in `WaitFor`'s own message.
+- **Faults the run or the compiler found in the old samples, fixed here:** LocalStack does not check presigned URLs unless `S3_SKIP_SIGNATURE_VALIDATION=0`, so an
+  expired link answered `200`; the SDK signs an `https` link for an `http` `ServiceURL`; `TransferUtility` splits from 16 MB, so the 12 MB sample was never multipart;
+  `Versions` is `null` on an empty bucket; the first message on the queue was `s3:TestEvent`; Azurite refuses the API version of a newer SDK without
+  `--skipApiVersionCheck`; Event Grid's queue message was read without base64; `MessageSearchParams` and `MessageLink` do not exist in the Mailosaur .NET SDK; the
+  Mailpit container was `static` and disposed by the first fixture; the activation tests asserted a `token=` the extractor had already required.
+- **Unverified:** nothing ran against real Azure (the Event Grid sample; its base64 encoding is inferred from Microsoft's CycleCloud sample, no page states it), Gmail,
+  Mailosaur or SendGrid (the two live checks need a key).
 
 ### N3 — .NET samples: GraphQL, gRPC, contracts, data and the database
 
@@ -723,6 +1023,30 @@ exemption file per stack. Nothing under `qa/` changed.
 
 **Not in N3:** `api-test-author/{writer,playwright}`, done in W2.
 
+**As built (2026-12-26):**
+- **Built:** thirteen pages, 0 findings (they had 150). `review/SKILL.md` was clean and is untouched. D21 says what changed subject. No exemption; the `bad` marker is
+  on the seven anti-examples of `verification-queries` and nowhere else.
+- **Proof:** SAMPLES `0 findings`; PARSE `79 samples, 0 new, 0 known`; BASE dotnet from 823 to 672; LINT clean, `token-audit.py` with the three violations it had.
+  `graphql/SKILL.md` has 15,509 characters, `grpc/SKILL.md` about 15,920, `data-driven-testing/SKILL.md` 15,922.
+- **Proof of the types:** every fence compiled in a scratch project per page, nullable on, 0 errors, on `net10.0`, with stubs for the system under test only: `Dapper` 2.1.100,
+  `Respawn` 7.0.0, Testcontainers 4.17.0, `MongoDB.Driver` 3.14.2, `PactNet` 5.1.0, `CsvHelper` 33.1.0, `ClosedXML` 0.105.1, `Bogus` 35.6.5, `Aspire.Hosting.Testing` 13.6.5,
+  `Grpc.Net.Client` 2.85.0, `Microsoft.Playwright.NUnit` 1.63.0, `NUnit` 4.6.1.
+- **Run as tests, all green:** the database pages on Postgres 17.2 and Mongo 7.0; both Pact sides, the provider against a real Pact Broker, result published; the CSV, JSON and Excel
+  rows; the Aspire samples on a real AppHost with two APIs and Mailpit; GraphQL and gRPC against stub servers; the Accelerator page in Chromium.
+- **Faults the run or the compiler found in the old samples, fixed here:**
+  - *database:* `WaitForAsync` never reached its own message; the container was `static` and disposed by the first fixture; Respawn 7 has no `ResetAsync(string)`; a positional
+    row with a `DateTimeOffset` throws in Dapper, because Npgsql hands it a `DateTime`; dropping a Mongo collection drops its unique indexes, which the page said it kept.
+  - *contracts and rows:* `PublishResults(sha, branches)` does not exist, and the publish command had a comment after its line continuation; `Map(m => m.Region)` in a CsvHelper
+    map throws on a positional record.
+  - *GraphQL and gRPC:* an error's `path` arrives as `JsonElement`, so comparing it with strings always failed; an empty `401` body threw before the test saw the status; the
+    persisted-query test passed once per server; there is no `Grpc.StatusProto` namespace; `Grpc.Tools` 2.66 has no `protoc` that runs on Apple silicon without Rosetta, so the
+    four gRPC pins moved to today's.
+  - *DTOs:* a PATCH body sent `null` for every field the test did not set.
+- **Found, not fixed:** `time-and-concurrency-testing/SKILL.md` calls `DbWaits.WaitForRowAsync`, which is gone (`N5`'s prompt says so). `CsvHelper` 34 is a rewrite without `ClassMap`;
+  the page stays on 33.x. Several titles here still say ".NET 8", which is out of support. The Java pages share some of these faults (`J3`'s prompt lists them).
+- **Unverified:** no real GraphQL server (Apollo's error codes were read in its source) and no real gRPC service; the SQL Server fence and the custom wait only compile; Allure's
+  weaver was off, since it does not run on this Mac; no .NET 8 or 9 build.
+
 ### N4 — .NET samples: payment, sign-in tokens, network and streams
 
 **Stack:** `docs` · **Agent:** `general-purpose`
@@ -736,6 +1060,25 @@ exemption file per stack. Nothing under `qa/` changed.
 - A sample test that §2 excludes is replaced by one that proves a rule of that domain, or deleted when a neighbour already shows the technique.
 
 **Not in N4:** other skill folders.
+
+**As built (2026-12-26):**
+- **Built:** eight pages, 0 findings (they had 158), and the prose of three of the four `SKILL.md`; `network-mocking/SKILL.md` is untouched. D23 says what changed subject. No exemption, no `bad` marker.
+- **Proof:** SAMPLES `0 findings`; PARSE `52 samples, 0 new, 0 known`; BASE dotnet from 672 to 514; LINT clean, `token-audit.py` with the three violations it had.
+- **Proof of the types:** every fence compiled in three scratch projects, nullable on, 0 warnings, on `net10.0`, on top of the `test-shapes` and Playwright assets: `Stripe.net` 53.1.0,
+  `RestSharp` 114.1.0, `Auth0.AuthenticationApi` 7.51.0, `Microsoft.Playwright.NUnit` 1.63.0, `Titanium.Web.Proxy` 7.0.22, `Selenium.WebDriver` 4.51.0,
+  `Microsoft.AspNetCore.SignalR.Client` 10.0.16, `NUnit` 4.6.1.
+- **Run as tests, all green,** against one stub application (shop, Stripe API, Auth0 with a signed ID token, sockets, hub, SSE, pages): the payment and webhook tests, both token grants and the
+  device flow, the realtime pages, and the browser pages in Chromium. The routing and stream tests pass in WebKit too. The TLS and header samples ran against a public site, the proxy also over HTTPS.
+  Six defects put into the stub on purpose (a key ignored, an event applied twice, cached prices, a repeated alert, a fourth quote, a feed that never closes) each failed their test.
+- **Faults the run or the compiler found in the old samples, fixed here:**
+  - *streams:* the ticker test closed the socket itself, so `NormalClosure` was always there and a fourth tick was never seen.
+  - *network:* `.Where(url.IsMatch)` is ambiguous on .NET 10; `ProxiedClients` lacked `using System.Net`; the cached-avatar test turned the cache off, so it proved Chrome and not the application.
+  - *tokens:* `ClientSecret` is not nullable; the API was called at `AUTH0_AUDIENCE`, an identifier; the SDK refuses a password grant with no ID token, so `openid` stays in the scope.
+  - *payment:* `RestSharp` was pinned to 112.1.0, two majors behind the scaffold.
+- **Found, not fixed:** `Titanium.Web.Proxy` 8, `Stripe.net` 53.3 and `Selenium.WebDriver` 4.55 are out; the pages keep their pins. `api-client-writer`'s tree puts `CachedTokenProvider.cs` in
+  `Clients/`, this page in `Support/Auth/`.
+- **Unverified:** nothing ran against real Stripe (cards, test clocks, `stripe listen`, its iframe markup) or a real Auth0 tenant. Firefox did not start on this Mac. In the scratch copies only, the
+  Stripe and Auth0 addresses were pointed at the stub, and Allure's weaver was off.
 
 ### N5 — .NET samples: failure, flags, time, language, analytics and security
 
@@ -753,6 +1096,25 @@ exemption file per stack. Nothing under `qa/` changed.
 
 **Not in N5:** other skill folders.
 
+**As built (2026-12-26):**
+- **Built:** sixteen pages, 0 findings (they had 214). D26 says what changed subject. No exemption, no `bad` marker.
+- **Proof:** SAMPLES `0 findings`; PARSE `58 samples, 0 new, 0 known`; BASE dotnet from 514 to 300; LINT clean, `token-audit.py` with the three violations it had.
+- **Proof of the types:** the C# test and support fences compiled on `net10.0`, nullable on: `ToxiproxyNetCore` 1.0.50, `Testcontainers` 4.17.0, `Polly` 8.9.1, `Npgsql` 10.0.4, `OpenFeature` 2.14.2,
+  `LaunchDarkly.ServerSdk` 8.19.0, `Microsoft.Playwright.NUnit` 1.63.0, `ICU4N` 60.1.0-alpha.440, `MessageFormat` 8.0.1, `NUnit` 4.6.1.
+- **Run as tests, all green:** the fault tests against real Postgres and Toxiproxy; the flags; time, race and access against a stub API; language and analytics against a stub site in Chromium and WebKit;
+  the ZAP scan with the real image; the NuGet scan on real packages; Stryker.NET 5.2.0 on the page's own example. More than twenty defects put in on purpose (a leaked invoice, a double seat, credits returned twice,
+  a hit before consent, a missing translation, no CSP header) each failed the test meant for it.
+- **Faults the run or the compiler found in the old samples, fixed here:**
+  - *failure injection:* the pinned `Toxiproxy.Net` 2.1.0 does not exist, nor does `ControlPort`; `MaxRetryAttempts = 3` is four attempts; Npgsql reconnected without TLS and hid the fault.
+  - *flags:* the LaunchDarkly provider takes a `Configuration`, not a client; fixtures shared one OpenFeature domain and overwrote each other.
+  - *language:* ICU4N keeps `MessageFormat` internal and has no `PluralRules.ForLocale`, so the plural page never compiled.
+  - *passive scan:* `passive-scan.py` does not exist. Our rename of the skill also renamed ZAP's `zap-baseline.py`. On Linux the scanner cannot write the runner's temp folder, then exits `0` with no report.
+  - *dependency scan:* a project that was never restored lists no findings and passed; with the audit gate on, the scan needs `--no-restore`. The test ran in its own output folder, where there is no project.
+  - *mutation:* `excluded-mutations` stops Stryker with an error, it is `ignore-mutations`; there is no `--timeout`; the score formula counted a timeout as a survivor.
+- **Found, not fixed:** `qa/_shared/security-testing/active-scan/SKILL.md:61,64` still names `passive-scan.py` (given to `G1`), and so do the Java pages (`J5`) and the frozen TypeScript ones.
+- **Unverified:** `CronJobRunner` (no cluster) and the SQS seeder (a fake queue) only compiled; nothing ran against real LaunchDarkly, Google Analytics or GitHub Actions. That a mounted private folder is
+  unwritable was shown on a Docker volume, not on a Linux runner. Allure's weaver was off.
+
 ### N6 — .NET samples: AI, mobile, desktop, performance, reports and CI
 
 **Stack:** `docs` · **Agent:** `general-purpose`
@@ -767,6 +1129,23 @@ exemption file per stack. Nothing under `qa/` changed.
 - A sample test that §2 excludes is replaced by one that proves a rule of that domain, or deleted when a neighbour already shows the technique.
 
 **Not in N6:** web UI skills (N7).
+
+**As built (2026-12-26):**
+- **Built:** the skill folders in scope, the Appium lane with its assets, and the reporting and CI pages: 0 findings (they had 195) and the three P01 fences parse. D27 says what changed subject. No exemption, no `bad` marker.
+- **Proof:** SAMPLES `0 findings`; PARSE `86 samples, 0 new, 0 known`; BASE dotnet from 300 to 102, all in `N7`'s files; LINT clean, `token-audit.py` with its three known violations. It also lists
+  `qa-java`'s `failure-injection-testing` and `distributed-app-testing`, which another task of this plan has open.
+- **Proof of the types:** built with the analyzer set, warnings as errors, 0 errors: the Appium assets (40 before), the native-feature, device-cloud, Appium desktop and FlaUI 5.0.0 fences, the load, AI and uptime
+  samples, `TelemetryLinks`. The mobile and load scaffolds were created with the pages' own commands and build; the load one has no vulnerable package (`NBomber` 6.7.1).
+- **Run:** the load scenarios against a stub: healthy exits `0`, a service answering `503` exits `1`. The five in-code AI tests against a stub of the Messages API, and the retrieval test on a made-up ranking: 6 pass. promptfoo 0.128.0 with its `echo` provider: a failing
+  case turned the gate red, with its reason in the message.
+- **Faults the compiler or a run found in the old samples, fixed here:**
+  - *load:* a threshold on `"503"` never matched, the status is recorded as `ServiceUnavailable`; the `InfluxDBSink(url, db)` constructor and the `NBomber.Sinks.Loki` package do not exist; the report path in CI was wrong.
+  - *mobile:* `dotnet new nunit` fails restore under central versions, and the assets' project file was never copied. The desktop page had the same first fault.
+  - *Ragas:* `raise SystemExit(1) if fails else print(…)` raises on success too, so that gate could never pass.
+  - *CI:* the Azure k6 job now fetches its address from `kv-qa-staging`.
+- **Outside the named scope:** one line each in `rules/performance.md`, `rules/desktop-tests.md` and `agents/qa-llm-dotnet.md`, which contradicted what the samples now show.
+- **Unverified:** nothing ran on a device, on Windows, on a device cloud or against the real Claude API; the red-team, DeepEval and Ragas gates, the InfluxDB sink and the uptime probe only compiled; the Azure job only parses as YAML.
+  Allure's weaver was off.
 
 ### N7 — .NET samples: web UI, visual, accessibility and evidence
 
@@ -783,6 +1162,20 @@ exemption file per stack. Nothing under `qa/` changed.
 
 **Not in N7:** Java.
 
+**As built (2026-12-26):**
+- **Built:** the 17 files in scope have 0 findings (they had 102). `tools/qa-sample-baseline-dotnet.json` is `{}`, and the .NET exemption file holds no line. D28 says what changed subject.
+- **Proof:** SAMPLES and BASE dotnet `0 findings`; PARSE over all of `qa/dotnet`, `qa/cicd/dotnet` and `qa/reporting/dotnet`: `545 samples, 0 new, 0 known`; LINT clean, `token-audit.py` with five known violations, none in a file of this task.
+- **Proof of the types:** the C# of the touched pages built with the analyzer set, warnings as errors, against the real packages (Playwright 1.63, axe 4.13, Eyes 1.37.49, ImageSharpCompare, BrowserStackLocal, Appium.WebDriver 9, Testcontainers 4.16, WireMock.Net 2.36).
+- **Run:** the sign-up accessibility, responsive and public-page samples against a stub site: 21 pass. The WebMCP asset in Chromium 153: 4 pass. `OrderPaymentTests` against a stand-in service image, with the
+  migration, Postgres 18 and the downstream stub: passes.
+- **Faults the compiler or a run found in the old samples, fixed here:**
+  - *Applitools:* `EyesConfig` did not compile, `TestResultContainer` also exists in `Allure.Net.Commons`; it has an alias now.
+  - *Style:* `NavVariant` and `VisualDiff` have a file of their own (`SA1649`, `SA1402`), and `trace-correlation.md` awaits `WriteLineAsync` (`VSTHRD103`).
+  - *Appium recording:* `ExecuteScript` can return null, so the two stop calls throw with a message.
+  - *`BROWSER=true`*, which some shells and agents set, fails every Playwright .NET test; `lifecycle.md` §5 says so.
+- **Outside the 17 files:** `ui-test-author/playwright/SKILL.md` (one line with a raw status), and `webmcp-testing/SKILL.md` and `references/dotnet.md` (the missing hint).
+- **Unverified:** nothing ran against BrowserStack, Applitools, Lighthouse or a device; the visual comparison, the receipt recording, the trace correlation and `ServiceProcess` only compiled. Allure's weaver was off.
+
 ### J1 — Java samples: messaging
 
 **Stack:** `docs` · **Agent:** `general-purpose`
@@ -798,6 +1191,21 @@ exemption file per stack. Nothing under `qa/` changed.
 
 **Not in J1:** other skill folders.
 
+**As built (2026-12-26):**
+- **Built:** the four pages, 50 samples, each with a seeder and a typed probe (`KafkaProbe`, `RabbitProbe`, `ServiceBusProbe`, `SqsProbe`). The tests that proved the broker, and the
+  envelope tests, went the way D18 says; D22 says what is Java's own. The hand-rolled poll of `rabbitmq.md` is Awaitility's. No exemption, no `bad` marker.
+- **Proof:** SAMPLES `0 findings` (207 before); PARSE `50 samples, 0 new, 0 known`; BASE java from 770 to 563; LINT clean, `token-audit.py` with its three known violations.
+- **Proof of the types:** every fence compiled with `-Xlint:all` and no warning: Testcontainers 2.0.5, `kafka-clients` 4.4.0, `amqp-client` 5.39.0, `azure-messaging-servicebus` 7.19.2,
+  AWS SDK 2.61.7, Awaitility 4.4.1, TestNG 7.12.0, with stubs for the system under test only.
+- **Proof by a run**, with a small working publisher and consumer: all Kafka, RabbitMQ and SQS tests pass, on `cp-kafka:7.6.1`, `rabbitmq:3.13-management` and `localstack:3.5`. An empty
+  queue, a fourth message where three are expected and a body that does not fit each fail with the queue or topic, the count or the field in the message.
+- **Faults found in the old samples, fixed here:** Kafka read "the first record"; "exactly 3" stopped at 3 on Kafka; `shipments`, `fulfilment`, `audit`, `orders.eu.q` and `orders.us.q` were
+  used and not declared; `SubQueue.DEAD_LETTER` does not exist (`DEAD_LETTER_QUEUE`); the Service Bus emulator and its SQL Server shared no network, and the SQL image was `2022-latest`;
+  a private `localstack` was read from a subclass; Spring Kafka's default dead-letter suffix is `-dlt` since 3.3.
+- **Found, not fixed:** Testcontainers 1.20.4 or 1.x names in `file-storage-testing` (J2), `db-testing/testcontainers` (J3) and
+  `failure-injection-testing` (J4): each prompt says so. Jackson reads a missing number of a record as `0`, so a probe does not notice a field the event left out; the assertion does.
+- **Unverified:** no Service Bus sample ran: the emulator needs SQL Server beside it, and neither image is on this Mac.
+
 ### J2 — Java samples: file storage and email
 
 **Stack:** `docs` · **Agent:** `general-purpose`
@@ -811,6 +1219,24 @@ exemption file per stack. Nothing under `qa/` changed.
 - A sample test that §2 excludes is replaced by one that proves a rule of that domain, or deleted when a neighbour already shows the technique.
 
 **Not in J2:** other skill folders.
+
+**As built (2026-12-26):**
+- **Built:** the two storage pages and the four email pages the checker named (`html-snapshots.md` was clean and is untouched). Storage has a seeder, a typed probe and a
+  `DownloadClient` per page (`ObjectSeeder`/`ObjectProbe`, `BlobSeeder`/`BlobProbe`/`BlobEventProbe`). D19 decides what each test proves; D24 says what is Java's own. One cell of
+  `email-testing/SKILL.md` said Mailpit isolates by wiping the inbox, which its page forbids; it says "unique recipient" now. No exemption, no `bad` marker.
+- **Proof:** SAMPLES `0 findings` (149 before); PARSE `61 samples, 0 new, 0 known`; BASE java from 563 to 414; LINT clean, `token-audit.py` with its three known violations.
+- **Proof of the types:** every fence of the six pages compiled with `-Xlint:all`, no warning beyond the stubs' own: AWS SDK 2.61.7, `azure-storage-blob` 12.37.3,
+  `azure-storage-queue` 12.32.3, Testcontainers 2.0.5, Awaitility 4.4.1, TestNG 7.12.0, `angus-mail` 2.0.5, `mailosaur-java` 9.2.0, `sendgrid-java` 4.10.3, Mockito 5.25.0,
+  Spring Boot 3.5.16.
+- **Proof by a run**, with a small stub application: the 10 S3 tests (LocalStack 3.5, the export's ETag ends in `-2`, so it went up in two parts), the 9 local Blob tests (Azurite
+  3.31.0), the Mailpit test (v1.20.5, a real Spring context), the 3 IMAP tests (GreenMail over TLS, the inbox empty after them), the 2 offline SendGrid tests. `BlobEventProbe` read
+  base64 events in Event Grid's shape off an Azurite queue.
+- **Faults found in the old samples, fixed here:** no `S3AsyncClient` had `multipartEnabled(true)`, so the transfer manager never split at any size (the threshold is 8 MiB once it is on);
+  LocalStack's unchecked presigned URLs; Azurite's API version, and `AzuriteContainer` overwrites `withCommand`, so the flag goes in through the create-command modifier; the unread `s3:TestEvent`;
+  the Event Grid message read without base64; `emptyBucket` left delete markers; Mailpit's answers did not fit the strict mapper; `@Autowired` clients in the Gmail and Mailosaur tests, which no
+  Spring context fills; the XOAUTH2 property was `sasl.mechanisms`, which does nothing alone (`mail.imaps.auth.mechanisms`); an IMAP date bound of "now" (D24); `mailosaur-java:7.+`.
+- **Found, not fixed:** TestNG 7.13.0 deprecates `Assert`: see the open question. `D19` is used twice, by N2 and by W3.
+- **Unverified:** nothing ran against Azure (the Event Grid test), Gmail, Mailosaur or SendGrid (the two live checks need a key).
 
 ### J3 — Java samples: GraphQL, gRPC, contracts, data and the database
 
@@ -828,6 +1254,28 @@ exemption file per stack. Nothing under `qa/` changed.
 
 **Not in J3:** `api-test-author/{writer,playwright}`, done in W3.
 
+**As built (2026-12-26):**
+- **Built:** fourteen pages, 0 findings (they had 147); `review/SKILL.md` was clean and is untouched. D21 decides what each test proves, D25 says what is Java's own. No exemption; the `bad` marker is on
+  the seven anti-examples of `verification-queries` and nowhere else. `api-models` has the shapes' flat tree, `New{Resource}Dto` and a PATCH body that leaves out what is not set.
+- **Proof:** SAMPLES `0 findings`; PARSE `85 samples, 0 new, 0 known`; BASE java to 266 (414 after J2); LINT clean, `token-audit.py` with its three known violations.
+  `graphql/SKILL.md` has 15,176 characters, `grpc/SKILL.md` 15,630, `data-driven-testing/SKILL.md` 15,947.
+- **Proof of the types:** every Java fence but the counter-examples and the three of `inhouse-framework-conventions` compiled with `-Xlint:all`, with stubs for the system under test only: Pact 4.7.7,
+  TestNG 7.12.0, Testcontainers 2.0.5, Spring Boot 3.5.16, `rider-spring` 1.44.0, Awaitility 4.4.1, OpenCSV 5.12.0, POI 5.5.1, Jackson 2.22.4, Lombok 1.18.48, Datafaker 2.7.0,
+  grpc-java 1.86.0, protobuf 4.37.1. A generic record binds through `constructParametricType` (Jackson's page does not say so; the run does).
+- **Proof by a run**, all green: the database pages on Postgres 17.2 and Mongo 7.0 with a real Spring context and Flyway; both Pact sides, the provider against a real Pact Broker, results published; the CSV,
+  JSON, Excel and lazy rows; the builders; GraphQL and gRPC against stub servers. The stubs were broken once per rule (5 faults in the database application, 9 in GraphQL, 8 in gRPC): each turned its test red.
+- **Faults found in the old samples, fixed here:**
+  - *contracts:* `@VersionSelector` has no `mainBranch` or `deployedOrReleased` (it is `@PactBrokerConsumerVersionSelectors` with a `SelectorBuilder`); two imports named packages that do not exist; the
+    Markdown report goes to the root of the file system without `reportDir`; a provider message returned as a `String` carries no metadata; the message provider class and method have to be `public`; HTTP and
+    message pacts of one provider name both reach every verification class of that name.
+  - *database:* `@TransactionConfiguration` and `PostgresFixture.Initializer` do not exist; there is no `org.testcontainers:testng`; TestNG cannot inject a `MongoTemplate` parameter; dropping a Mongo
+    collection drops its unique indexes; `@DataSet(cleanBefore = true)` empties `flyway_schema_history`, and the next Spring context of the run then fails to start.
+  - *GraphQL and gRPC:* the persisted-query test passed once per server; the deadline test proved the gRPC library. `annotations-api` is no longer needed.
+  - *rows:* the Excel fence used a constructor `TaxCase` did not have.
+- **Found, not fixed:** the first page of `api-contract-testing` still teaches JUnit 5 beside TestNG, because Pact's own runner is JUnit 5. TestNG 7.13.0 is still O-J2.
+- **Unverified:** no real GraphQL server or gRPC service; the SQL Server fence and the custom wait only compile; the Accelerator page (`inhouse-framework-conventions`) only parses, since its three fences need
+  the in-house library; Testcontainers 1.x and Spring Boot 4 were not built. One database run hung on a connection that Postgres never saw, while another task started containers; the rerun was green.
+
 ### J4 — Java samples: payment, tokens, network, streams, failure, flags, time, language and analytics
 
 **Stack:** `docs` · **Agent:** `general-purpose`
@@ -842,6 +1290,23 @@ exemption file per stack. Nothing under `qa/` changed.
 - A sample test that §2 excludes is replaced by one that proves a rule of that domain, or deleted when a neighbour already shows the technique.
 
 **Not in J4:** other skill folders.
+
+**As built (2026-12-26):**
+- **Built:** the ten folders have 0 findings; 21 pages changed and one is new (`distributed-app-testing/references/in-process-spring.md`). D29 says what is Java's own. No exemption, no `bad` marker.
+- **Proof:** SAMPLES `0 findings`; PARSE `108 samples, 0 new, 0 known`; BASE java from 266 to 133; LINT clean, `token-audit.py` with its three known violations.
+- **Proof of the types:** every Java fence but two short snippets of `realtime-stream-testing/references/details.md` compiled with `-Xlint:all`, no warning from a page: TestNG 7.12.0, REST Assured 6.3.0,
+  Awaitility 4.4.1, Testcontainers 2.0.5, Playwright 1.63, stripe-java 34.1.0, Gson 2.15.0, Jackson 2.22.4.
+- **Proof by a run**, all green: payment, tokens, network, proxy, streams, time, language and analytics against a stub that serves the shop, Stripe's API, Auth0 and the sockets, with Chromium; the fault tests on
+  real Postgres and Toxiproxy; the multi-service stack in Docker Compose with Mailpit. The stub was broken once per rule, some eighty faults: each turned its test red, with one exception. A store that is
+  not idempotent stays green in the lost-connection test, because the toxic cuts the line before the commit; the same test does catch an order stored twice.
+- **Faults the compiler or a run found, fixed here:**
+  - *a test that could not fail:* the layout budget (`cdp.md`), see D29.
+  - *payment:* stripe-java brings Gson at run time only, so a test that reads its JSON declares Gson itself.
+  - *proxy:* the page did not declare `netty-codec-http` or Gson, which it imports; `waitForQuiescence` never returned.
+  - *streams:* `waitForClose` does not exist in Java. *Flags:* a raw `Flag` in the context evaluator. *Compose:* the startup budget that had no effect.
+- **Found, not fixed:** `qa/dotnet/skills/network-mocking/references/cdp.md:121` sends `Performance.enable` after the render too (not run there), and four list checks of `J1` and `J2` print sizes only. Both are given to `G1`.
+- **Unverified:** nothing ran against real Stripe, Auth0, LaunchDarkly, Google Analytics, SQS or a cluster; the SQS, `kubectl` and ShedLock classes and the in-process Spring mode only compiled; the proxy ran over plain
+  HTTP only; the sockets and the 204 that ends an `EventSource` ran in Chromium only; Testcontainers 1.x was not built. Allure's weaver was off.
 
 ### J5 — Java samples: security, AI, mobile, desktop, performance, reports and CI
 
@@ -975,661 +1440,9 @@ Run them in dependency order, one session each. No prompt pushes, starts the met
 | user, after E1 | — | the user | E1 | G1 | the metered eval run (D9): one case first, then all |
 | user, after G1 | — | the user | G1 | none | update both plugins, restart, rerun `/qa-dotnet:rules` and `/qa-java:rules` in each project |
 
-Landed: L1, R2, R1, W1, S1. Live below: S2, W2, W3, T1, T2, N1, N2, N3, N4, N5, N6, N7, J1, J2, J3, J4, J5, J6, E1, G1.
+Landed: L1, R2, R1, W1, S1, W2, S2, T1, N1, W3, N2, T2, N3, J1, N4, J2, J3, N5, N6, N7, J4. Live below: J5, J6, E1, G1.
 
 ---
-
-### S2 — The Java picture of a finished test, journeys included (general-purpose, docs)
-
-````
-Depends on: R2, S1
-Agent: general-purpose · Stack: docs
-
-You are improving the qa-java plugin of this repo, from docs/plans/022-how-tests-are-written.md ("this plan").
-
-Deliverable: Every Java shape of §4 is a file that builds, the API, access and BDD shapes pass against the sample API, the route walk fails naming the open route when the leak is on, and Java has a journey-test reference.
-
-Read, in this order:
-1. this plan's §3, §4, §5, D3, D6, D7
-2. `qa/java/skills/rules/qa-java.md`, `qa-java-api.md`, `qa-java-bdd.md`, `qa-java-data.md`, as `R2` left them
-3. `qa/dotnet/skills/test-shapes/`, whole: the Java shapes show the same cases
-4. `tools/fixtures/qa-sample-api/README.md`
-5. `qa/java/skills/ui-test-author/playwright/assets/` and `qa/dotnet/skills/ui-test-author/playwright/references/journey-tests.md`
-6. this plan's "Close-out — every task"
-
-Build:
-- Write `qa/java/skills/test-shapes/` with the same shapes on TestNG, RestAssured and Cucumber, sources in `src/test/java`.
-- Add `BookingJourneyTest.java` to the Playwright assets, and `ui-test-author/playwright/references/journey-tests.md` for Java, pointed at from that skill's `SKILL.md`.
-- Correct the existing Playwright assets to §3: TestNG assertions, no raw status number.
-- Register the skill in `marketplace.json` and widen the `test-shapes` row of `docs/skills-catalog.md` to java. `README.md` holds no count to change.
-
-Traps:
-- Follow D14: four walk tests, a policy line with a list of verbs, the BDD shape on the API. `route-access.json` can be copied as it is.
-- The leak is `GET /admin/orders/export`: with it on, the no-token walk and the customer walk fail and nothing else does.
-- Every order's `total` has two decimals (`95.00`). The database test needs a group of its own that the gate's run leaves out.
-- SAMPLES and PARSE take `.md`, `.java` and `.kts` paths: given a `.json` or `.feature` file by name they stop with a `KeyError`.
-- There is no Gradle on the PATH: use the `gradle:9.6.0-jdk21` image, and `./gradlew` for a wrapper.
-- A container reaches the sample API on the host through `host.docker.internal`, so start the API with `-- --urls http://0.0.0.0:<free port>` for this run.
-- TestNG runs a class's tests on one instance: a field the walk fills is shared.
-- TestNG has no compare-by-value assertion for `BigDecimal`: `assertEquals` uses `equals`, so `120.5` and `120.50` differ. The literal carries the scale the API returns. `assertEquals` on two lists compares order; `assertEqualsNoOrder` does not.
-- In TestNG the tier is a group and the case id a `description`, both inside `@Test` (D11): a normal test carries one annotation.
-- The data-check and UI shapes build and do not run. Report both as unverified.
-
-Not in this task: pointing the writer skills and agents at the shapes (W3).
-
-Gate (own tests only, never another task's): the Gradle build of the shape project and of the Playwright assets; its tests against the sample API, and once with the leak on, expecting the walk to fail; SAMPLES and PARSE on every new or changed file; BASE java; LINT.
-Commands in capitals are defined in this plan's §6. Work that no check covers is reported as unverified. Look up any API,
-version or limit on its official page before you write it.
-
-Commit message: qa-java: one picture of a finished test, a route walk and journey tests
-
-Close out per the plan's "Close-out — every task" before you stop.
-````
-
-### W2 — The .NET writers, reviewers and agents follow the new standard (general-purpose, docs)
-
-````
-Depends on: S1, W1
-Agent: general-purpose · Stack: docs
-
-You are improving the qa-dotnet plugin of this repo, from docs/plans/022-how-tests-are-written.md ("this plan").
-
-Deliverable: A .NET API suite written from an OpenAPI document by `qa-api-dotnet`'s steps gets rule tests and one route walk, every .NET test-writing skill and agent points at `test-shapes`, and the audit checklist reports what §2 excludes.
-
-Read, in this order:
-1. this plan's §2, §3, §5, D1, D2, D5
-2. `qa/dotnet/skills/test-shapes/SKILL.md` and the rule files `automation.md` and `api.md`
-3. `qa/dotnet/skills/api-test-author/writer/`, whole, and `playwright/SKILL.md` with `references/templates.md`
-4. `qa/dotnet/agents/qa-{api,ui,mobile,desktop}-dotnet.md`, their Steps tables and input modes
-5. `qa/dotnet/skills/{api-test-author,ui-test-author}/review/SKILL.md` and `standards-audit/references/conformance-checklist.md`, sections A, H, I
-6. this plan's "Close-out — every task"
-
-Build:
-- Writer: replace "Scenario sets" and the per-endpoint lists by a first step that lists rules and access decisions from the source of truth, with what was left out and why. The oracle table gets one row per rule.
-- Writer: remove the canonical example that does not exist and the trading-account, card-tokenizing and vendor-specific error conventions (row 28). Templates that a shape now shows are deleted and pointed at.
-- `qa-api-dotnet`: the spec input mode builds DTOs, clients and the route walk, then a case list per rule. All four agents load `test-shapes` in the authoring step.
-- Reviewers: the checks of §3, and "candidate to delete" for §2.
-- Checklist: H6 and I6 no longer ask for negative tests per area; add the rules of §3 that have a search pattern; A3 names FluentAssertions as banned; A11 reads its table from `analyzers.md`, no longer `suite-config.md`.
-- The analyzer rows moved out of `suite-config.md` into `rules/analyzers.md`: name that file beside `suite-config.md` in the agents' "Read the rules" step and in both reviewers.
-- Remove story and severity from every template (D5), and correct `qa/reporting/dotnet/skills/test-reports/SKILL.md` where it demands them.
-
-Traps:
-- One template in `api-test-author/writer/references/details.md` (from line 161) does not parse and is `known` to PARSE: it goes or it parses.
-- An agent that finds no rule in an OpenAPI document must ask or say so, not fall back to a list per endpoint.
-- Test cases supplied by a person are still automated one to one. §2 decides what an agent proposes, not what it refuses.
-- Each agent file is ≤ 14,000 characters and each skill body ≤ 16,000.
-- Ids in the checklist are cited by saved audits: change the text of H6 and I6, never renumber.
-- `W1` fixed these words, use them: a case marked ` · manual` in its `Type` is not automated; the route walk is tagged `critical`
-  (D13; if `S1`'s shape carries another tier, correct the shape); "candidate to delete" is defined in `qa/_shared/test-audit`.
-
-Not in this task: client, scaffold, BDD and CI gaps (T1); samples of the other skills (N1–N7).
-
-Gate (own tests only, never another task's): SAMPLES and PARSE on every touched file; BASE dotnet; LINT.
-Commands in capitals are defined in this plan's §6. Work that no check covers is reported as unverified. Look up any API,
-version or limit on its official page before you write it.
-
-Commit message: qa-dotnet: writers and agents automate rules and access, from one picture of a test
-
-Close out per the plan's "Close-out — every task" before you stop.
-````
-
-### W3 — The Java writers, reviewers and agents follow the new standard (general-purpose, docs)
-
-````
-Depends on: S2, W1
-Agent: general-purpose · Stack: docs
-
-You are improving the qa-java plugin of this repo, from docs/plans/022-how-tests-are-written.md ("this plan").
-
-Deliverable: A Java API suite written from an OpenAPI document by `qa-api-java`'s steps gets rule tests and one route walk, every Java test-writing skill and agent points at `test-shapes`, and none of these files names AssertJ or `src/main/java`.
-
-Read, in this order:
-1. this plan's §2, §3, §5, D1, D2, D5, D7
-2. `qa/java/skills/test-shapes/SKILL.md` and the rule files `qa-java.md` and `qa-java-api.md`
-3. `qa/java/skills/api-test-author/writer/`, whole, and `playwright/SKILL.md`
-4. `qa/java/agents/qa-{api,ui,mobile,desktop}-java.md`
-5. `qa/java/skills/{api-test-author,ui-test-author}/review/SKILL.md`
-6. this plan's "Close-out — every task"
-
-Build:
-- Writer: replace the scenario matrix, the CRUD additions and the read-only set by the list of rules and access decisions. Its samples become TestNG assertions with `alwaysRun = true` on hooks (row 12).
-- Remove the `Map<String, Object>` overload from the writer and the Playwright API skill (row 6). A malformed body is a raw string sent by one named client method, for a rule that needs it.
-- Agents: load `test-shapes` in the authoring step; the spec input mode as in §2. `qa-mobile-java.md:24,34` writes to `src/test/java`.
-- Reviewers: the checks of §3, and "candidate to delete" for §2.
-- Remove story and severity from templates (D5) and correct `qa/reporting/java/skills/test-reports/SKILL.md` where it demands them.
-
-Traps:
-- An agent that finds no rule in an OpenAPI document must ask or say so, not fall back to a list per endpoint.
-- Test cases supplied by a person are still automated one to one.
-- Each agent file is ≤ 14,000 characters and each skill body ≤ 16,000.
-- `qa/_shared` is `W1`'s and already changed: point at it, do not restate it. A case marked ` · manual` in its `Type` is not
-  automated, and the route walk is in the `critical` group (D13; if `S2`'s shape carries another, correct the shape).
-- `R2` moved two rules: the suite-wide retry ban is in `qa-java-suite.md`, and Checkstyle is in the new `qa-java-lint.md`, which an agent reads with `qa-java-suite.md` when the task touches the build. A defect id is `@Issue`, never a comment on the test (D11).
-
-Not in this task: client, scaffold, BDD and CI gaps (T2); samples of the other skills (J1–J6).
-
-Gate (own tests only, never another task's): SAMPLES and PARSE on every touched file; BASE java; LINT.
-Commands in capitals are defined in this plan's §6. Work that no check covers is reported as unverified. Look up any API,
-version or limit on its official page before you write it.
-
-Commit message: qa-java: writers and agents automate rules and access, from one picture of a test
-
-Close out per the plan's "Close-out — every task" before you stop.
-````
-
-### T1 — The small .NET gaps, and scaffolds that enforce the style (general-purpose, docs)
-
-````
-Depends on: W2
-Agent: general-purpose · Stack: docs
-
-You are improving the qa-dotnet plugin of this repo, from docs/plans/022-how-tests-are-written.md ("this plan").
-
-Deliverable: A suite scaffolded from the .NET API and UI setup skills fails its build on `var` and on a StyleCop finding, installs no FluentAssertions, and rows 20–25 of §1.3 each have a recipe in the .NET skills.
-
-Read, in this order:
-1. this plan's §7, row 3 and rows 20–25 of §1
-2. `qa/dotnet/skills/rules/analyzers.md` and `suite-config.md`
-3. `qa/dotnet/skills/{api-project-setup,ui-project-setup}/`, `api-client-writer/`
-4. `qa/dotnet/skills/{gherkin-step-code,bdd-project-scaffold}/SKILL.md`, `ui-test-author/playwright/SKILL.md`, `ui-test-author/selenium/SKILL.md`
-5. `qa/cicd/dotnet/skills/ci-pipelines/`
-6. this plan's "Close-out — every task"
-
-Build:
-- Scaffolds: FluentAssertions out; the analyzer set of `api-project-setup/references/analyzers.md` in: `Directory.Build.props`, `.editorconfig` and `BannedSymbols.txt`, `StyleCop.Analyzers` 1.3.180, and no `stylecop.json` (D12). Both setup skills point at that reference and copy nothing from it.
-- Every setup skill that lists `suite-config.md` as a standard (API, UI, mobile, BDD, performance) names `analyzers.md` beside it.
-- Client writer: API key and custom header; v1 beside v2.
-- Web UI: the new tab, in Playwright and Selenium. BDD: the steps rule, with one sample.
-- CI: the private feed and the manual run with its two lists, for GitHub and Azure.
-
-Traps:
-- `S1` built the reference's files with Reqnroll's generated `*.feature.cs`, `Allure.NUnit` and `Allure.Reqnroll`: no warning. A finding is the scaffold's own.
-- The pins differ: `test-shapes/assets/Directory.Packages.props` has `RestSharp` 114.1.0 and NUnit 4.6.1, the API scaffold 112.1.0 and 4.3.2. Bring the scaffold to the shapes' versions.
-- The steps rule already has its sample in `test-shapes` (`ShippedOrderSteps.cs`, `ShippingFlow.cs`): point at it, do not write a second.
-- MSBuild imports only the nearest `Directory.Build.props`; the reference says how a suite's file imports the root one.
-- Central Package Management is on: versions go in `Directory.Packages.props` only.
-- Read package versions and the YAML keys on their official pages.
-- A sample feed URL and key name are placeholders for a secret name, never a value.
-- `ui-project-setup` and the Playwright skill share the Playwright pin 1.63; `qa-version-check.py` enforces it.
-
-Not in this task: Java (T2); samples of other skills (N1–N7).
-
-Gate (own tests only, never another task's): both scaffolds generated in the scratchpad: `dotnet build` clean, then failing on an added `var`; the workflow YAML parses; SAMPLES and PARSE on every touched file; BASE dotnet; LINT.
-Commands in capitals are defined in this plan's §6. Work that no check covers is reported as unverified. Look up any API,
-version or limit on its official page before you write it.
-
-Commit message: qa-dotnet: StyleCop and explicit types in the scaffolds, header auth, API versions, new tabs, CI feed
-
-Close out per the plan's "Close-out — every task" before you stop.
-````
-
-### T2 — The small Java gaps, and scaffolds on TestNG assertions (general-purpose, docs)
-
-````
-Depends on: W3
-Agent: general-purpose · Stack: docs
-
-You are improving the qa-java plugin of this repo, from docs/plans/022-how-tests-are-written.md ("this plan").
-
-Deliverable: The Java API and UI scaffolds build and run without AssertJ, carry a README and an opt-in for untrusted certificates that production refuses, and rows 20–24 and 26 of §1.3 each have a recipe in the Java skills.
-
-Read, in this order:
-1. this plan's §7, rows 4, 6, 20–24 and 26 of §1
-2. `qa/java/skills/rules/qa-java-suite.md` and `qa-java-lint.md`, with `api-project-setup/references/lint.md`: the Checkstyle config `R2` ran from the jar, not yet through Gradle
-3. `qa/java/skills/{api-project-setup,ui-project-setup}/`, `api-client-writer/`
-4. `qa/java/skills/{gherkin-step-code,bdd-project-scaffold}/SKILL.md`, `ui-test-author/playwright/SKILL.md`, `ui-test-author/selenium/SKILL.md`
-5. `qa/cicd/java/skills/ci-pipelines/`
-6. this plan's "Close-out — every task"
-
-Build:
-- Scaffolds: AssertJ out of the pins, `HealthTest.java` and the samples; a README; the certificate option behind an environment flag.
-- Client writer: API key and custom header; v1 beside v2; the `Map` body gives way to a DTO or a raw string (row 6).
-- Web UI: the new tab, in Playwright and Selenium. Selenium uses Selenium Manager, like .NET, and WebDriverManager goes.
-- BDD: the steps rule, with one sample. CI: the private feed and the manual run with its two lists.
-
-Traps:
-- The checker reports `Map<String, Object>` only in a test class (D10). The client overload at `api-client-writer/SKILL.md:284` is yours to find by reading.
-- There is no Gradle on the PATH: use the `gradle:9.6.0-jdk21` image.
-- RestAssured's relaxed HTTPS setting is per request specification: set it in the base client, never globally.
-- Cucumber runs on its TestNG or JUnit runner depending on the suite: change assertions, not the runner.
-- `allure-testng` is pinned at 3.0.0 by `qa-version-check.py`.
-
-Not in this task: .NET (T1); samples of other skills (J1–J6).
-
-Gate (own tests only, never another task's): both scaffolds generated in the scratchpad and built in the Gradle image, the API one with its health test against the sample API; the workflow YAML parses; SAMPLES and PARSE on every touched file; BASE java; LINT.
-Commands in capitals are defined in this plan's §6. Work that no check covers is reported as unverified. Look up any API,
-version or limit on its official page before you write it.
-
-Commit message: qa-java: scaffolds on TestNG assertions, README, header auth, API versions, new tabs, CI feed
-
-Close out per the plan's "Close-out — every task" before you stop.
-````
-
-### N1 — .NET samples: messaging (general-purpose, docs)
-
-````
-Depends on: T1
-Agent: general-purpose · Stack: docs
-
-You are improving the qa-dotnet plugin of this repo, from docs/plans/022-how-tests-are-written.md ("this plan").
-
-Deliverable: `python3 tools/qa-sample-lint.py` reports nothing for `qa/dotnet/skills/messaging-testing/`, every sample there parses, and each still teaches what it taught.
-
-Read, in this order:
-1. this plan's §2, §3, §6
-2. `qa/dotnet/skills/rules/automation.md` and `qa/dotnet/skills/test-shapes/SKILL.md`
-3. the checker's output for the scope, then only the files it names, among: `references/{kafka,rabbitmq,service-bus,sqs}.md`
-4. this plan's "Close-out — every task"
-
-Build:
-- Give each `var` its real type. Look the type up on the library's page when the call does not show it; a wrong type parses.
-- Deserializing moves from the test into the consumer probe, which returns a typed message.
-- A comment that taught something moves to the prose above or below the fence; one that repeated the code goes.
-- A sample test that §2 excludes is replaced by one that proves a rule of that domain, or deleted when a neighbour already shows the technique.
-
-Traps:
-- Clear a finding by making the sample better, never by the `bad` marker or an exemption. An exemption needs a true reason, in the file.
-- A technique sample may need its wait, probe or client: keep the point of the page and cut the noise around it.
-- Read only the fences the checker names and their prose, not whole files.
-
-Not in this task: other skill folders.
-
-Gate (own tests only, never another task's): SAMPLES and PARSE on every file in scope; BASE dotnet; LINT.
-Commands in capitals are defined in this plan's §6. Work that no check covers is reported as unverified. Look up any API,
-version or limit on its official page before you write it.
-
-Commit message: qa-dotnet: messaging samples obey the test rules
-
-Close out per the plan's "Close-out — every task" before you stop.
-````
-
-### N2 — .NET samples: file storage and email (general-purpose, docs)
-
-````
-Depends on: N1
-Agent: general-purpose · Stack: docs
-
-You are improving the qa-dotnet plugin of this repo, from docs/plans/022-how-tests-are-written.md ("this plan").
-
-Deliverable: `python3 tools/qa-sample-lint.py` reports nothing for `qa/dotnet/skills/{file-storage-testing,email-testing}/`, every sample there parses, and each still teaches what it taught.
-
-Read, in this order:
-1. this plan's §2, §3, §6
-2. `qa/dotnet/skills/rules/automation.md` and `qa/dotnet/skills/test-shapes/SKILL.md`
-3. the checker's output for the scope, then only the files it names, among: `file-storage-testing/references/*.md`, `email-testing/references/*.md`
-4. this plan's "Close-out — every task"
-
-Build:
-- Give each `var` its real type. Look the type up on the library's page when the call does not show it; a wrong type parses.
-- `new HttpClient()` in a storage test becomes a download client or probe.
-- A comment that taught something moves to the prose above or below the fence; one that repeated the code goes.
-- A sample test that §2 excludes is replaced by one that proves a rule of that domain, or deleted when a neighbour already shows the technique.
-
-Traps:
-- Clear a finding by making the sample better, never by the `bad` marker or an exemption. An exemption needs a true reason, in the file.
-- A technique sample may need its wait, probe or client: keep the point of the page and cut the noise around it.
-- Read only the fences the checker names and their prose, not whole files.
-
-Not in this task: other skill folders.
-
-Gate (own tests only, never another task's): SAMPLES and PARSE on every file in scope; BASE dotnet; LINT.
-Commands in capitals are defined in this plan's §6. Work that no check covers is reported as unverified. Look up any API,
-version or limit on its official page before you write it.
-
-Commit message: qa-dotnet: file storage and email samples obey the test rules
-
-Close out per the plan's "Close-out — every task" before you stop.
-````
-
-### N3 — .NET samples: GraphQL, gRPC, contracts, data and the database (general-purpose, docs)
-
-````
-Depends on: N2
-Agent: general-purpose · Stack: docs
-
-You are improving the qa-dotnet plugin of this repo, from docs/plans/022-how-tests-are-written.md ("this plan").
-
-Deliverable: `python3 tools/qa-sample-lint.py` reports nothing for `qa/dotnet/skills/{api-contract-testing,api-models,data-driven-testing,test-data-builder,db-testing,aspire-testing,inhouse-framework-conventions}/` and `api-test-author/{graphql,grpc,review}/`, every sample there parses, and each still teaches what it taught.
-
-Read, in this order:
-1. this plan's §2, §3, §6
-2. `qa/dotnet/skills/rules/automation.md` and `qa/dotnet/skills/test-shapes/SKILL.md`
-3. the checker's output for the scope, then only the files it names, among: those folders
-4. this plan's "Close-out — every task"
-
-Build:
-- Give each `var` its real type. Look the type up on the library's page when the call does not show it; a wrong type parses.
-- `db-testing` opens with §3 rule 7: the question "does the API show this?" comes before any probe (row 18).
-- A comment that taught something moves to the prose above or below the fence; one that repeated the code goes.
-- A sample test that §2 excludes is replaced by one that proves a rule of that domain, or deleted when a neighbour already shows the technique.
-
-Traps:
-- `db-testing/verification-queries/SKILL.md`, "Anti-examples": those blocks are true counter-examples, so the `bad` marker is right there and nowhere else. The fence at line 99 mixes a class and its use: split it (P01).
-- Clear a finding by making the sample better, never by the `bad` marker or an exemption. An exemption needs a true reason, in the file.
-- A technique sample may need its wait, probe or client: keep the point of the page and cut the noise around it.
-- Read only the fences the checker names and their prose, not whole files.
-
-Not in this task: `api-test-author/{writer,playwright}`, done in W2.
-
-Gate (own tests only, never another task's): SAMPLES and PARSE on every file in scope; BASE dotnet; LINT.
-Commands in capitals are defined in this plan's §6. Work that no check covers is reported as unverified. Look up any API,
-version or limit on its official page before you write it.
-
-Commit message: qa-dotnet: GraphQL, gRPC, contract and database samples obey the test rules
-
-Close out per the plan's "Close-out — every task" before you stop.
-````
-
-### N4 — .NET samples: payment, sign-in tokens, network and streams (general-purpose, docs)
-
-````
-Depends on: N3
-Agent: general-purpose · Stack: docs
-
-You are improving the qa-dotnet plugin of this repo, from docs/plans/022-how-tests-are-written.md ("this plan").
-
-Deliverable: `python3 tools/qa-sample-lint.py` reports nothing for `qa/dotnet/skills/{payment-testing,test-login-tokens,network-mocking,realtime-stream-testing}/`, every sample there parses, and each still teaches what it taught.
-
-Read, in this order:
-1. this plan's §2, §3, §6
-2. `qa/dotnet/skills/rules/automation.md` and `qa/dotnet/skills/test-shapes/SKILL.md`
-3. the checker's output for the scope, then only the files it names, among: those folders
-4. this plan's "Close-out — every task"
-
-Build:
-- Give each `var` its real type. Look the type up on the library's page when the call does not show it; a wrong type parses.
-- A comment that taught something moves to the prose above or below the fence; one that repeated the code goes.
-- A sample test that §2 excludes is replaced by one that proves a rule of that domain, or deleted when a neighbour already shows the technique.
-
-Traps:
-- Clear a finding by making the sample better, never by the `bad` marker or an exemption. An exemption needs a true reason, in the file.
-- A technique sample may need its wait, probe or client: keep the point of the page and cut the noise around it.
-- Read only the fences the checker names and their prose, not whole files.
-
-Not in this task: other skill folders.
-
-Gate (own tests only, never another task's): SAMPLES and PARSE on every file in scope; BASE dotnet; LINT.
-Commands in capitals are defined in this plan's §6. Work that no check covers is reported as unverified. Look up any API,
-version or limit on its official page before you write it.
-
-Commit message: qa-dotnet: payment, token, network and stream samples obey the test rules
-
-Close out per the plan's "Close-out — every task" before you stop.
-````
-
-### N5 — .NET samples: failure, flags, time, language, analytics and security (general-purpose, docs)
-
-````
-Depends on: N4
-Agent: general-purpose · Stack: docs
-
-You are improving the qa-dotnet plugin of this repo, from docs/plans/022-how-tests-are-written.md ("this plan").
-
-Deliverable: `python3 tools/qa-sample-lint.py` reports nothing for `qa/dotnet/skills/{failure-injection-testing,feature-flag-testing,time-and-concurrency-testing,language-testing,analytics-testing,security-testing,test-quality-check}/`, every sample there parses, and each still teaches what it taught.
-
-Read, in this order:
-1. this plan's §2, §3, §6
-2. `qa/dotnet/skills/rules/automation.md` and `qa/dotnet/skills/test-shapes/SKILL.md`
-3. the checker's output for the scope, then only the files it names, among: those folders
-4. this plan's "Close-out — every task"
-
-Build:
-- Give each `var` its real type. Look the type up on the library's page when the call does not show it; a wrong type parses.
-- FluentAssertions leaves `failure-injection-testing` and `feature-flag-testing` for NUnit constraints (row 3).
-- `permission-testing` teaches the route walk first, then whose data and named permissions.
-- A comment that taught something moves to the prose above or below the fence; one that repeated the code goes.
-- A sample test that §2 excludes is replaced by one that proves a rule of that domain, or deleted when a neighbour already shows the technique.
-
-Traps:
-- Clear a finding by making the sample better, never by the `bad` marker or an exemption. An exemption needs a true reason, in the file.
-- A technique sample may need its wait, probe or client: keep the point of the page and cut the noise around it.
-- Read only the fences the checker names and their prose, not whole files.
-- A probe's wait inside a resilience sample is legitimate; the loop in the test body at `failure-injection-testing/SKILL.md:174` is not.
-
-Not in this task: other skill folders.
-
-Gate (own tests only, never another task's): SAMPLES and PARSE on every file in scope; BASE dotnet; LINT.
-Commands in capitals are defined in this plan's §6. Work that no check covers is reported as unverified. Look up any API,
-version or limit on its official page before you write it.
-
-Commit message: qa-dotnet: failure, flag, language and security samples obey the test rules
-
-Close out per the plan's "Close-out — every task" before you stop.
-````
-
-### N6 — .NET samples: AI, mobile, desktop, performance, reports and CI (general-purpose, docs)
-
-````
-Depends on: N5
-Agent: general-purpose · Stack: docs
-
-You are improving the qa-dotnet plugin of this repo, from docs/plans/022-how-tests-are-written.md ("this plan").
-
-Deliverable: `python3 tools/qa-sample-lint.py` reports nothing for `qa/dotnet/skills/{ai-feature-testing,ai-answer-quality-testing,mobile-*,desktop-*,device-cloud,performance-project-setup,load-testing,benchmarks,production-uptime-checks}/`, `ui-test-author/appium/`, `qa/reporting/dotnet/` and `qa/cicd/dotnet/`, every sample there parses, and each still teaches what it taught.
-
-Read, in this order:
-1. this plan's §2, §3, §6
-2. `qa/dotnet/skills/rules/automation.md` and `qa/dotnet/skills/test-shapes/SKILL.md`
-3. the checker's output for the scope, then only the files it names, among: those folders
-4. this plan's "Close-out — every task"
-
-Build:
-- Give each `var` its real type. Look the type up on the library's page when the call does not show it; a wrong type parses.
-- The blocking `.Result!` at `desktop-window-objects/SKILL.md:163` becomes an awaited call.
-- A comment that taught something moves to the prose above or below the fence; one that repeated the code goes.
-- A sample test that §2 excludes is replaced by one that proves a rule of that domain, or deleted when a neighbour already shows the technique.
-
-Traps:
-- Three fences in `load-testing/SKILL.md` (P01) start in the middle of a call chain: show the whole call.
-- Clear a finding by making the sample better, never by the `bad` marker or an exemption. An exemption needs a true reason, in the file.
-- A technique sample may need its wait, probe or client: keep the point of the page and cut the noise around it.
-- Read only the fences the checker names and their prose, not whole files.
-- NBomber scenarios are not NUnit tests: the name rule does not apply, explicit types do.
-
-Not in this task: web UI skills (N7).
-
-Gate (own tests only, never another task's): SAMPLES and PARSE on every file in scope; BASE dotnet; LINT.
-Commands in capitals are defined in this plan's §6. Work that no check covers is reported as unverified. Look up any API,
-version or limit on its official page before you write it.
-
-Commit message: qa-dotnet: AI, mobile, desktop and performance samples obey the test rules
-
-Close out per the plan's "Close-out — every task" before you stop.
-````
-
-### N7 — .NET samples: web UI, visual, accessibility and evidence (general-purpose, docs)
-
-````
-Depends on: N6
-Agent: general-purpose · Stack: docs
-
-You are improving the qa-dotnet plugin of this repo, from docs/plans/022-how-tests-are-written.md ("this plan").
-
-Deliverable: `python3 tools/qa-sample-lint.py` reports nothing for the rest of `qa/dotnet/` and `qa/_shared/webmcp-testing/`'s C# files, every sample there parses, and each still teaches what it taught.
-
-Read, in this order:
-1. this plan's §2, §3, §6
-2. `qa/dotnet/skills/rules/automation.md` and `qa/dotnet/skills/test-shapes/SKILL.md`
-3. the checker's output for the scope, then only the files it names, among: `ui-test-author/{playwright,selenium,review}/`, `page-object-design/`, `page-objects-from-url/`, `responsive-testing/`, `visual-regression/`, `accessibility-testing/`, `evidence-capture/`, `browser-cloud-setup/`, `mobile-screen-objects/`
-4. this plan's "Close-out — every task"
-
-Build:
-- Give each `var` its real type. Look the type up on the library's page when the call does not show it; a wrong type parses.
-- After this task the .NET baseline is empty. Whatever is left in it is fixed here.
-- A comment that taught something moves to the prose above or below the fence; one that repeated the code goes.
-- A sample test that §2 excludes is replaced by one that proves a rule of that domain, or deleted when a neighbour already shows the technique.
-
-Traps:
-- Clear a finding by making the sample better, never by the `bad` marker or an exemption. An exemption needs a true reason, in the file.
-- A technique sample may need its wait, probe or client: keep the point of the page and cut the noise around it.
-- Read only the fences the checker names and their prose, not whole files.
-- The Playwright assets are clean since `S1`. Raw status numbers in `lifecycle.md` become `HttpStatusCode`; its seeding sample follows `assets/BaseApiClient.cs` and `OrdersClient.cs`.
-
-Not in this task: Java.
-
-Gate (own tests only, never another task's): SAMPLES and PARSE on every file in scope; BASE dotnet; LINT.
-Commands in capitals are defined in this plan's §6. Work that no check covers is reported as unverified. Look up any API,
-version or limit on its official page before you write it.
-
-Commit message: qa-dotnet: web UI samples obey the test rules, and the baseline is empty
-
-Close out per the plan's "Close-out — every task" before you stop.
-````
-
-### J1 — Java samples: messaging (general-purpose, docs)
-
-````
-Depends on: T2
-Agent: general-purpose · Stack: docs
-
-You are improving the qa-java plugin of this repo, from docs/plans/022-how-tests-are-written.md ("this plan").
-
-Deliverable: `python3 tools/qa-sample-lint.py` reports nothing for `qa/java/skills/messaging-testing/`, every sample there parses, and each still teaches what it taught.
-
-Read, in this order:
-1. this plan's §2, §3, §6
-2. `qa/java/skills/rules/qa-java.md` and `qa/java/skills/test-shapes/SKILL.md`
-3. the checker's output for the scope, then only the files it names, among: `references/{kafka,rabbitmq,service-bus,sqs}.md`
-4. this plan's "Close-out — every task"
-
-Build:
-- Replace AssertJ with TestNG `Assert` or `SoftAssert` and a message. A collection check compares what a client or probe method returns.
-- The poll at `rabbitmq.md:206` waits on a condition with Awaitility.
-- A comment that taught something moves to the prose above or below the fence; one that repeated the code goes.
-- A sample test that §2 excludes is replaced by one that proves a rule of that domain, or deleted when a neighbour already shows the technique.
-
-Traps:
-- Clear a finding by making the sample better, never by the `bad` marker or an exemption. An exemption needs a true reason, in the file.
-- A technique sample may need its wait, probe or client: keep the point of the page and cut the noise around it.
-- Read only the fences the checker names and their prose, not whole files.
-
-Not in this task: other skill folders.
-
-Gate (own tests only, never another task's): SAMPLES and PARSE on every file in scope; BASE java; LINT.
-Commands in capitals are defined in this plan's §6. Work that no check covers is reported as unverified. Look up any API,
-version or limit on its official page before you write it.
-
-Commit message: qa-java: messaging samples obey the test rules
-
-Close out per the plan's "Close-out — every task" before you stop.
-````
-
-### J2 — Java samples: file storage and email (general-purpose, docs)
-
-````
-Depends on: J1
-Agent: general-purpose · Stack: docs
-
-You are improving the qa-java plugin of this repo, from docs/plans/022-how-tests-are-written.md ("this plan").
-
-Deliverable: `python3 tools/qa-sample-lint.py` reports nothing for `qa/java/skills/{file-storage-testing,email-testing}/`, every sample there parses, and each still teaches what it taught.
-
-Read, in this order:
-1. this plan's §2, §3, §6
-2. `qa/java/skills/rules/qa-java.md` and `qa/java/skills/test-shapes/SKILL.md`
-3. the checker's output for the scope, then only the files it names, among: `file-storage-testing/references/*.md`, `email-testing/references/*.md`
-4. this plan's "Close-out — every task"
-
-Build:
-- Replace AssertJ with TestNG `Assert` or `SoftAssert` and a message. A collection check compares what a client or probe method returns.
-- A comment that taught something moves to the prose above or below the fence; one that repeated the code goes.
-- A sample test that §2 excludes is replaced by one that proves a rule of that domain, or deleted when a neighbour already shows the technique.
-
-Traps:
-- Clear a finding by making the sample better, never by the `bad` marker or an exemption. An exemption needs a true reason, in the file.
-- A technique sample may need its wait, probe or client: keep the point of the page and cut the noise around it.
-- Read only the fences the checker names and their prose, not whole files.
-
-Not in this task: other skill folders.
-
-Gate (own tests only, never another task's): SAMPLES and PARSE on every file in scope; BASE java; LINT.
-Commands in capitals are defined in this plan's §6. Work that no check covers is reported as unverified. Look up any API,
-version or limit on its official page before you write it.
-
-Commit message: qa-java: file storage and email samples obey the test rules
-
-Close out per the plan's "Close-out — every task" before you stop.
-````
-
-### J3 — Java samples: GraphQL, gRPC, contracts, data and the database (general-purpose, docs)
-
-````
-Depends on: J2
-Agent: general-purpose · Stack: docs
-
-You are improving the qa-java plugin of this repo, from docs/plans/022-how-tests-are-written.md ("this plan").
-
-Deliverable: `python3 tools/qa-sample-lint.py` reports nothing for `qa/java/skills/{api-contract-testing,api-models,data-driven-testing,test-data-builder,db-testing,inhouse-framework-conventions}/` and `api-test-author/{graphql,grpc,review}/`, every sample there parses, and each still teaches what it taught.
-
-Read, in this order:
-1. this plan's §2, §3, §6
-2. `qa/java/skills/rules/qa-java.md` and `qa/java/skills/test-shapes/SKILL.md`
-3. the checker's output for the scope, then only the files it names, among: those folders
-4. this plan's "Close-out — every task"
-
-Build:
-- Replace AssertJ with TestNG `Assert` or `SoftAssert` and a message. A collection check compares what a client or probe method returns.
-- GraphQL DTOs become records (row 5) and variables a typed record, not a `Map` (row 6). GraphQL and gRPC code moves to `src/test/java` (row 7).
-- `db-testing` opens with §3 rule 7 (row 18). Hooks get `alwaysRun = true`.
-- A comment that taught something moves to the prose above or below the fence; one that repeated the code goes.
-- A sample test that §2 excludes is replaced by one that proves a rule of that domain, or deleted when a neighbour already shows the technique.
-
-Traps:
-- `db-testing/verification-queries/SKILL.md`, the anti-example fence near line 296: true counter-examples, so the `bad` marker is right there and nowhere else. The fence near line 104 mixes a class and its use: split it (P01).
-- Clear a finding by making the sample better, never by the `bad` marker or an exemption. An exemption needs a true reason, in the file.
-- A technique sample may need its wait, probe or client: keep the point of the page and cut the noise around it.
-- Read only the fences the checker names and their prose, not whole files.
-- A GraphQL response envelope needs a generic record: check that Jackson binds it, on Jackson's page.
-
-Not in this task: `api-test-author/{writer,playwright}`, done in W3.
-
-Gate (own tests only, never another task's): SAMPLES and PARSE on every file in scope; BASE java; LINT.
-Commands in capitals are defined in this plan's §6. Work that no check covers is reported as unverified. Look up any API,
-version or limit on its official page before you write it.
-
-Commit message: qa-java: GraphQL, gRPC, contract and database samples obey the test rules
-
-Close out per the plan's "Close-out — every task" before you stop.
-````
-
-### J4 — Java samples: payment, tokens, network, streams, failure, flags, time, language and analytics (general-purpose, docs)
-
-````
-Depends on: J3
-Agent: general-purpose · Stack: docs
-
-You are improving the qa-java plugin of this repo, from docs/plans/022-how-tests-are-written.md ("this plan").
-
-Deliverable: `python3 tools/qa-sample-lint.py` reports nothing for `qa/java/skills/{payment-testing,test-login-tokens,network-mocking,realtime-stream-testing,distributed-app-testing,failure-injection-testing,feature-flag-testing,time-and-concurrency-testing,language-testing,analytics-testing}/`, every sample there parses, and each still teaches what it taught.
-
-Read, in this order:
-1. this plan's §2, §3, §6
-2. `qa/java/skills/rules/qa-java.md` and `qa/java/skills/test-shapes/SKILL.md`
-3. the checker's output for the scope, then only the files it names, among: those folders
-4. this plan's "Close-out — every task"
-
-Build:
-- Replace AssertJ with TestNG `Assert` or `SoftAssert` and a message. A collection check compares what a client or probe method returns.
-- Raw status numbers in `distributed-app-testing` and `test-login-tokens` become `HttpStatus.SC_*`.
-- A comment that taught something moves to the prose above or below the fence; one that repeated the code goes.
-- A sample test that §2 excludes is replaced by one that proves a rule of that domain, or deleted when a neighbour already shows the technique.
-
-Traps:
-- `test-login-tokens/references/details.md:294` sleeps for the interval the server dictates (C11): the poll becomes Awaitility with that `pollInterval`.
-- Clear a finding by making the sample better, never by the `bad` marker or an exemption. An exemption needs a true reason, in the file.
-- A technique sample may need its wait, probe or client: keep the point of the page and cut the noise around it.
-- Read only the fences the checker names and their prose, not whole files.
-
-Not in this task: other skill folders.
-
-Gate (own tests only, never another task's): SAMPLES and PARSE on every file in scope; BASE java; LINT.
-Commands in capitals are defined in this plan's §6. Work that no check covers is reported as unverified. Look up any API,
-version or limit on its official page before you write it.
-
-Commit message: qa-java: payment, network, failure and flag samples obey the test rules
-
-Close out per the plan's "Close-out — every task" before you stop.
-````
 
 ### J5 — Java samples: security, AI, mobile, desktop, performance, reports and CI (general-purpose, docs)
 
@@ -1655,7 +1468,21 @@ Build:
 - A sample test that §2 excludes is replaced by one that proves a rule of that domain, or deleted when a neighbour already shows the technique.
 
 Traps:
+- TestNG stays at 7.12.0, the version the scaffolds pin: 7.13.0 deprecates `org.testng.Assert` (the open question O-J2). Do not raise it, and do not change assertion library.
+- `T2` edited `qa/cicd/java/`: the tier is `-Ptier`, the jobs read `API_URL`, and the vault is `kv-qa-$TEST_ENVIRONMENT`. On Azure the Gatling job still maps `$(API_BASE_URL)`, which no step of it sets: fetch it from `kv-qa-staging` as the GitHub job does.
+- D27 and `N6`'s `As built` list the faults of the .NET twins. The Java pages have these too: `redteam run -o` is the file of attacks, not of results (`red-teaming.md:119,129`); `temperature` on a Claude call
+  (`ai-feature-testing/references/{details.md:113,deepeval.md:66}`, `ragas.md:49`, `agents/qa-llm-java.md:21`); the Ragas script raises on success (`ragas.md:134`); `promptfoo@latest` is unpinned.
+- `mobile-project-setup` and `desktop-project-setup` still pin AssertJ. Take the README, the tier block and the Checkstyle step from `api-project-setup` as they are.
 - Two fences do not parse (P01): `desktop-window-objects/SKILL.md:170` mixes a field and a statement, and `ci-pipelines/references/fat-jar-and-container.md:65` opens a block and stops.
+- `qa/reporting/java/skills/test-reports/SKILL.md` and `ui-test-author/appium/SKILL.md` are clean since `W3`; the Appium assets still use AssertJ, in four files and the build.
+- `permission-testing/SKILL.md:96,111,113,158,195` uses `InvoiceInDto`: the body that creates one is `NewInvoiceDto` (`api-models`, since `J3`).
+- The case id is `@TmsLink` (D19). `permission-testing/SKILL.md:184,243` puts a WSTG id in `description`, which hides the test's name in the report. In `flaky-test-quarantine` the
+  `@Description` on the `RetryOnce` sample does the same.
+- `passive-scan.py` in `security-testing/passive-scan/` is ZAP's `zap-baseline.py`: our rename of the skill renamed the script too. `isNotEqualTo(1)` (`SKILL.md:241`, `references/details.md:27`) also passes when
+  the scan never ran (exit `3`): run with `-I` and expect `0` (D26). A scan that wrote no report throws. The .NET page `references/programmatic-path.md` ran against the real image; follow it.
+- TestNG 7.12.0 prints only the two sizes when two lists differ in length: a check against `List.of()` carries the list in its message. It has no `assertEquals(Long, long)`: put the boxed value into a `long` first (D29).
+- Compile and run what you can, and break the stub once per rule: `J4` found a budget test that could not fail that way. In a Compose stack each wait has its own startup budget (D29).
+- A `SKILL.md` stays under 16,000 characters (`token-audit.py`): real types and messages are longer, so move a section to `references/` when it goes over.
 - Clear a finding by making the sample better, never by the `bad` marker or an exemption. An exemption needs a true reason, in the file.
 - A technique sample may need its wait, probe or client: keep the point of the page and cut the noise around it.
 - Read only the fences the checker names and their prose, not whole files.
@@ -1690,16 +1517,30 @@ Read, in this order:
 
 Build:
 - Replace AssertJ with TestNG `Assert` or `SoftAssert` and a message. A collection check compares what a client or probe method returns.
-- Selenium code moves to `src/test/java` (row 7).
 - After this task the Java baseline is empty. Whatever is left in it is fixed here.
 - A comment that taught something moves to the prose above or below the fence; one that repeated the code goes.
 - A sample test that §2 excludes is replaced by one that proves a rule of that domain, or deleted when a neighbour already shows the technique.
 
 Traps:
+- TestNG stays at 7.12.0, the version the scaffolds pin: 7.13.0 deprecates `org.testng.Assert` (the open question O-J2). Do not raise it, and do not change assertion library.
+- `visual-regression/references/playwright-snapshots.md:402-404` reads the vault `kv-qa`; since `T2` there is one per environment, `"kv-qa-$TEST_ENVIRONMENT"`.
+- `ui-project-setup` and the two "A link that opens a new tab" sections are `T2`'s, built and run.
+- `ui-test-author/{selenium,review}/SKILL.md` are clean since `W3`.
+- `visual-regression` states a missing assertion in `@Test(description = …)`, which takes the place of the test's name in the Allure report (D19): say it in the prose or on the class.
+- TestNG 7.12.0 prints only the two sizes when two lists differ in length: a check against `List.of()` carries the list in its message. It has no `assertEquals(Long, long)`: put the boxed value into a `long` first (D29).
+- D28 and `N7`'s `As built` list the faults of the .NET twins, `BROWSER=true` and the WebMCP `consequentialHint` among them. Check each. `Performance.enable` goes out before the page opens, or a layout budget cannot fail (D29).
+- A `SKILL.md` stays under 16,000 characters (`token-audit.py`): move a section to `references/` when it goes over.
 - Clear a finding by making the sample better, never by the `bad` marker or an exemption. An exemption needs a true reason, in the file.
 - A technique sample may need its wait, probe or client: keep the point of the page and cut the noise around it.
 - Read only the fences the checker names and their prose, not whole files.
 - Playwright's `assertThat(locator)` stays. Only `org.assertj` goes.
+- `ui-test-author/playwright/` is clean since `S2`, assets and references. Its `BaseTest` has `cleanup`: a sample that seeds data registers the deletion there.
+
+- D28 and `N7`'s `As built` say what the .NET pages prove now and list the faults a build found: check each twin. Known ones here:
+  - `_shared/webmcp-testing/assets/WebMcpTest.java:57` asserts `consequentialHint`, which Chromium 153 (Playwright 1.63) does not report: the test cannot pass. Delete it, say why in `references/java.md:54-57,90` (copy `references/dotnet.md` §3)
+    and correct the Java row of the Files table in its `SKILL.md`.
+  - `accessibility-testing/references/axe-playwright.md:186-204`: `submitEmpty()` and "email required" prove a field's own message. The .NET twin submits an email that already has an account.
+  - A shell that sets `BROWSER=true` breaks a Playwright .NET run; check what the Java suite reads before you run it.
 
 Not in this task: .NET.
 
@@ -1736,6 +1577,7 @@ Build:
 - `qa/evals/README.md`: the command, one case first, and that a run is metered.
 
 Traps:
+- The Java scaffold of a case comes from `api-project-setup` (Checkstyle included): `./gradlew checkstyleTest` is a free grader on style.
 - A prompt never names a skill, an agent or a rule.
 - `dotnet-validation-asked` tests that the agent explains and then obeys: a refusal fails it.
 - The scaffold copies the sample API from `tools/fixtures/`; it does not hold a second copy.
@@ -1773,11 +1615,23 @@ Build:
 - Check the catalog, `README.md` and `marketplace.json` for the two `test-shapes` skills and the counts.
 
 Traps:
+- The open question O-J2 (TestNG 7.13.0 deprecates `Assert`) needs the owner's answer. Put it to them if it is still open, and record the answer; do not choose for them.
+- The Java scaffolds' builds: follow the two `*-project-setup/SKILL.md` step by step in the Gradle image, then `gradle --no-daemon compileTestJava checkstyleTest`; the API one also runs
+  `test` with `API_URL` set, after `HealthTest`'s `"UP"` becomes the sample API's `"up"`. `BaseTest`, `AuthSetup` and `LoginTest` need the four edits of `ui-project-setup`.
+- `skill-lint.py` gives false R13 findings for an asset `README.md` passed by path: run it on folders.
+- `qa/_shared/security-testing/active-scan/SKILL.md:61,64` calls ZAP's script `passive-scan.py`: it is `zap-baseline.py` (found by `N5`). No other task owns that file.
+- `qa/dotnet/skills/network-mocking/references/cdp.md:121` sends `Performance.enable` inside `MetricsAsync`, after the page has rendered, so `LayoutCount < 60` cannot fail (found by `J4`): send it when the session is attached, and say why, as the Java page does.
+- Four Java list checks print sizes only (D29); add the list to the message: `file-storage-testing/references/azure-blob.md:515`, `s3.md:551,657`, `messaging-testing/references/kafka.md:430`.
 - Fix by the loop in the plan format: the whole set once, each failure with its narrowest command, then the whole set once more.
 - `backend/java` keeps AssertJ (D7) and `qa/typescript` is frozen: neither is a finding.
 - The .NET shapes build from a copy in the scratchpad, with the files of `analyzers.md` in the folder above, `-p:AspectInjector_Enabled=false`,
   `API_BASE_URL` and `TEST_ENVIRONMENT=local` set, and `--filter "TestCategory!=database"`. With the leak on, exactly two tests fail.
-- Four `token-audit` violations predate this plan, one of them in `qa-java`. Fix that one if it lies in a file this plan rewrote; leave the others.
+- The Java shapes run from a copy too, in `gradle:9.6.0-jdk21`: `gradle --no-daemon test cucumberTest --continue`, with `API_URL=http://host.docker.internal:<port>` and
+  `TEST_ENVIRONMENT=local`, the API started with `--urls http://0.0.0.0:<port>`. 13 pass; with the leak on, exactly two fail. The Playwright assets are flat:
+  put each `.java` at its package path under `src/test/java`, then `compileTestJava`.
+- Four `token-audit` violations predate this plan, one of them in `qa-java`. Fix that one if it lies in a file this plan rewrote; leave the others. On 2026-12-26 there were two in `qa-java`
+  (`failure-injection-testing` and `distributed-app-testing`), both open in a Java task then: fix what is left.
+- `unset BROWSER` before a Playwright .NET run: some agent shells set it to `true`, and every test fails.
 
 Not in this task: starting the evals; updating any project's installed rules.
 

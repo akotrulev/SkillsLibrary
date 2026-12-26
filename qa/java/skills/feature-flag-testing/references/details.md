@@ -5,59 +5,49 @@ Sections moved out of SKILL.md for on-demand loading. Read what the task needs.
 ## Path A — OpenFeature `InMemoryProvider` (the vendor-neutral spine, idea #1)
 
 The provider is the seam. Production code asks an OpenFeature `Client` for flag values; the test swaps in an
-`InMemoryProvider` holding exactly the flags the scenario pins. **Use a domain-scoped provider + client**
-(`setProviderAndWait("checkout", ...)` / `getClient("checkout")`) — `OpenFeatureAPI` is a global singleton, and a
-domain keeps parallel test classes from clobbering each other's provider (no static mutable state leaking across
-tests).
+`InMemoryProvider` holding exactly the flags the scenario pins. `OpenFeatureAPI` is a global singleton, so **every
+fixture binds its provider to a domain of its own**: tests that pin the same flag to different states can then run in
+parallel. `setProviderAndWait` returns once the provider is ready, so the first evaluation never races it. In Java the
+context evaluator returns the variant's **value**, not its key (the .NET one returns the key).
 
 ```java
 package support.flags;
 
 import dev.openfeature.sdk.Client;
 import dev.openfeature.sdk.OpenFeatureAPI;
+import dev.openfeature.sdk.providers.memory.ContextEvaluator;
 import dev.openfeature.sdk.providers.memory.Flag;
 import dev.openfeature.sdk.providers.memory.InMemoryProvider;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 
-/** Pins flag state for one test: a fresh InMemoryProvider per fixture, bound to a domain-scoped client. */
 public final class FlagFixture {
-    private final String domain;
+    private final String domain = "test-" + UUID.randomUUID();
     private final Map<String, Flag<?>> flags = new HashMap<>();
 
-    public FlagFixture(String domain) { this.domain = domain; }
-
-    /** Pin a boolean flag to a fixed state — the simplest "pin, don't fetch". */
     public FlagFixture withBooleanFlag(String key, boolean enabled) {
-        flags.put(key, Flag.builder()
-                .variant("on", true).variant("off", false)
-                .defaultVariant(enabled ? "on" : "off")
-                .build());
+        return withVariant(key, Map.of("on", true, "off", false), enabled ? "on" : "off");
+    }
+
+    public <T> FlagFixture withVariant(String key, Map<String, T> variants, String selected) {
+        Flag.FlagBuilder<T> flag = Flag.builder();
+        variants.forEach(flag::variant);
+        flags.put(key, flag.defaultVariant(selected).build());
         return this;
     }
 
-    /** Pin a multivariate flag to one named variant (test EVERY variant via the matrix, idea #2). */
-    public FlagFixture withVariant(String key, Map<String, Object> variants, String selected) {
-        Flag.FlagBuilder<Object> builder = Flag.builder();
-        variants.forEach(builder::variant);
-        flags.put(key, builder.defaultVariant(selected).build());
+    public <T> FlagFixture withRule(String key, Map<String, T> variants, String defaultVariant, ContextEvaluator<T> valueForContext) {
+        Flag.FlagBuilder<T> flag = Flag.builder();
+        variants.forEach(flag::variant);
+        flags.put(key, flag.defaultVariant(defaultVariant).contextEvaluator(valueForContext).build());
         return this;
     }
 
-    /** Pin a context-aware rule: the evaluator routes by EvaluationContext attributes (idea #3). */
-    public FlagFixture withRule(String key, dev.openfeature.sdk.providers.memory.ContextEvaluator<Object> rule,
-                                Map<String, Object> variants, String defaultVariant) {
-        Flag.FlagBuilder<Object> builder = Flag.builder();
-        variants.forEach(builder::variant);
-        flags.put(key, builder.defaultVariant(defaultVariant).contextEvaluator(rule).build());
-        return this;
-    }
-
-    /** Wire the pinned flags in and return the client the code under test should use. */
     public Client client() {
         OpenFeatureAPI api = OpenFeatureAPI.getInstance();
-        api.setProviderAndWait(domain, new InMemoryProvider(flags));   // blocks until READY — no race on first read
+        api.setProviderAndWait(domain, new InMemoryProvider(flags));
         return api.getClient(domain);
     }
 }
@@ -65,42 +55,37 @@ public final class FlagFixture {
 
 ### Both sides of the branch — the on/off matrix (idea #2)
 
-One parameterized test per flag-touching behavior; one row per flag state. The rows pin the flag; the assertions
-verify **each branch's own contract** — the off-row asserts the *legacy* behavior, not merely "no error".
+One parameterized test per flag-touching behavior; one row per flag state. The rows pin the flag; the assertion
+verifies **each branch's own contract** — the off-row asserts the *legacy* behavior, not merely "no error". The code
+under test takes the client in its constructor.
 
 ```java
 package flags;
 
-import dev.openfeature.sdk.Client;
+import io.qameta.allure.Feature;
+import org.testng.Assert;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 import support.flags.FlagFixture;
 
-import static org.assertj.core.api.Assertions.assertThat;
-
+@Feature("Checkout")
 public class CheckoutFlagTest {
 
-    @DataProvider(name = "newCheckoutFlagStates")
-    public Object[][] newCheckoutFlagStates() {
+    @DataProvider
+    public Object[][] flagStates() {
         return new Object[][] {
-            // label | flagState | expectedFlow      — BOTH sides, every run (idea #2)
-            { "on",    true,        "express-checkout" },
-            { "off",   false,       "classic-checkout" },
+            {true, "express-checkout"},
+            {false, "classic-checkout"},
         };
     }
 
-    @Test(dataProvider = "newCheckoutFlagStates")
-    public void shouldRouteToTheFlowContractedForEachFlagState(String state, boolean enabled, String expectedFlow) {
-        Client flags = new FlagFixture("checkout")
-                .withBooleanFlag("new-checkout", enabled)        // PINNED — not fetched (idea #1)
-                .client();
+    @Test(dataProvider = "flagStates", groups = {"checkout", "critical"})
+    public void Should_UseTheContractedFlow_When_TheFlagIsInEachState(boolean enabled, String expectedFlow) {
+        CheckoutService checkoutService = new CheckoutService(new FlagFixture().withBooleanFlag("new-checkout", enabled).client());
 
-        CheckoutService checkout = new CheckoutService(flags);   // constructor injection — the client is a dependency
+        Checkout checkout = checkoutService.start("sku-1", Customers.FREE);
 
-        assertThat(checkout.startCheckout("sku-1").flow())
-                .as("flag %s routes to its contracted flow", state)
-
-                .isEqualTo(expectedFlow);
+        Assert.assertEquals(checkout.flow(), expectedFlow, "flow with new-checkout=" + enabled);
     }
 }
 ```
@@ -111,35 +96,44 @@ public class CheckoutFlagTest {
 
 ### Targeting via the evaluation context (idea #3)
 
-The rule lives in the fixture; the test varies the **context** and asserts three cases — matching, non-matching,
-and **the fallthrough/default** (the case targeting bugs hide in).
+The fixture holds the rule, a copy of the one in the flag service. What the test proves is the application's half: it
+must put the attribute the rule reads (`tier`) into the `EvaluationContext`. So the test calls the application as a
+customer of each kind and never evaluates the flag itself. Three rows: matching, non-matching, and **the
+fallthrough/default** (the case targeting bugs hide in).
 
 ```java
-@Test
-public void shouldServeTheNewCheckoutOnlyToBetaTierUsers() {
-    Client flags = new FlagFixture("checkout")
-            .withRule("new-checkout",
-                    (flag, ctx) -> "beta".equals(ctx.getValue("tier").asString())
-                            ? flag.getVariants().get("on")
-                            : flag.getVariants().get("off"),
-                    java.util.Map.of("on", true, "off", false), "off")
-            .client();
+@DataProvider
+public Object[][] customersByTier() {
+    return new Object[][] {
+        {Customers.BETA, "express-checkout"},
+        {Customers.FREE, "classic-checkout"},
+        {Customers.WITHOUT_TIER, "classic-checkout"},
+    };
+}
 
-    var betaUser    = new dev.openfeature.sdk.MutableContext("user-1").add("tier", "beta");
-    var freeUser    = new dev.openfeature.sdk.MutableContext("user-2").add("tier", "free");
-    var anonNoTier  = new dev.openfeature.sdk.MutableContext("user-3");          // the forgotten third case
+@Test(dataProvider = "customersByTier", groups = {"checkout", "critical"})
+public void Should_OfferTheNewCheckout_When_TheCustomerIsInTheBeta(Customer customer, String expectedFlow) {
+    Client flags = new FlagFixture()
+        .withRule("new-checkout", Map.of("on", true, "off", false), "off", CheckoutFlagTest::betaTierOnly)
+        .client();
+    CheckoutService checkoutService = new CheckoutService(flags);
 
-    assertThat(flags.getBooleanValue("new-checkout", false, betaUser)).as("matching context").isTrue();
-    assertThat(flags.getBooleanValue("new-checkout", false, freeUser)).as("non-matching context").isFalse();
-    assertThat(flags.getBooleanValue("new-checkout", false, anonNoTier)).as("fallthrough/default").isFalse();
+    Checkout checkout = checkoutService.start("sku-1", customer);
+
+    Assert.assertEquals(checkout.flow(), expectedFlow, "flow for " + customer);
+}
+
+private static boolean betaTierOnly(Flag<?> flag, EvaluationContext context) {
+    Value tier = context.getValue("tier");
+    return tier != null && "beta".equals(tier.asString());
 }
 ```
 
 ## Path B — LaunchDarkly `TestData` (the named real-provider path)
 
 `TestData.dataSource()` replaces LaunchDarkly's streaming connection with a programmable in-process source — the
-**real LD evaluation engine** runs your targeting rules against it. Wire it into `LDConfig` with
-`Components.noEvents()` (no analytics leave the test) — the SDK key is a placeholder, never the production key.
+**real LD evaluation engine** runs your targeting rules against it. `Components.noEvents()` keeps analytics inside the
+test run, and the SDK key is a placeholder, never the production key.
 
 ```java
 package support.flags;
@@ -149,64 +143,87 @@ import com.launchdarkly.sdk.server.LDClient;
 import com.launchdarkly.sdk.server.LDConfig;
 import com.launchdarkly.sdk.server.integrations.TestData;
 
-/** A deterministic LDClient: TestData replaces the stream; no events; placeholder key. */
-public final class LaunchDarklyFixture {
-    private final TestData td = TestData.dataSource();
-    private final LDClient client;
+import java.io.IOException;
 
-    public LaunchDarklyFixture() {
-        LDConfig config = new LDConfig.Builder()
-                .dataSource(td)                       // PINNED in-process — never the live service (idea #1)
-                .events(Components.noEvents())        // no analytics calls leave the test run
-                .build();
-        client = new LDClient("test-sdk-key-not-real", config);
+public final class LaunchDarklyFixture {
+    private static final String PLACEHOLDER_KEY = "test-sdk-key-not-real";
+
+    private final TestData data = TestData.dataSource();
+    private final LDConfig config = new LDConfig.Builder()
+            .dataSource(data)
+            .events(Components.noEvents())
+            .build();
+    private final LDClient client = new LDClient(PLACEHOLDER_KEY, config);
+
+    public TestData data() {
+        return data;
     }
 
-    public TestData data()     { return td; }         // mutate flags mid-test via td.update(...) (idea #4)
-    public LDClient client()   { return client; }
-    public void close() throws java.io.IOException { client.close(); }
+    public LDClient client() {
+        return client;
+    }
+
+    public void close() throws IOException {
+        client.close();
+    }
 }
 ```
 
 ### Targeting with the real rule engine — `ifMatch` / `variationForKey` / fallthrough
 
+One flag, three ways to reach it: a customer named by key, a rule on an attribute, and the explicit fallthrough for
+everyone else. A fresh fixture per test keeps one test's rules out of the next.
+
 ```java
 package flags;
 
 import com.launchdarkly.sdk.ContextKind;
-import com.launchdarkly.sdk.LDContext;
 import com.launchdarkly.sdk.LDValue;
+import io.qameta.allure.Feature;
+import org.testng.Assert;
 import org.testng.annotations.AfterMethod;
 import org.testng.annotations.BeforeMethod;
+import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 import support.flags.LaunchDarklyFixture;
 
-import static org.assertj.core.api.Assertions.assertThat;
+import java.io.IOException;
 
+@Feature("Checkout")
 public class BetaTargetingTest {
-    private LaunchDarklyFixture ld;
+    private LaunchDarklyFixture launchDarkly;
 
     @BeforeMethod(alwaysRun = true)
-    public void freshFlagState() { ld = new LaunchDarklyFixture(); }     // no leakage between tests (idea #4)
+    public void startWithFreshFlags() {
+        launchDarkly = new LaunchDarklyFixture();
+    }
 
     @AfterMethod(alwaysRun = true)
-    public void closeClient() throws Exception { ld.close(); }
+    public void closeClient() throws IOException {
+        launchDarkly.close();
+    }
 
-    @Test
-    public void shouldTargetBetaTierAndOneNamedUserAndFallThroughForEveryoneElse() {
-        ld.data().update(ld.data().flag("new-checkout")
+    @DataProvider
+    public Object[][] customers() {
+        return new Object[][] {
+            {"qa-canary", "free", "express-checkout"},
+            {"user-7", "beta", "express-checkout"},
+            {"user-9", "free", "classic-checkout"},
+        };
+    }
+
+    @Test(dataProvider = "customers", groups = {"checkout", "critical"})
+    public void Should_OfferTheNewCheckout_When_TheCustomerIsTargeted(String customerId, String tier, String expectedFlow) {
+        launchDarkly.data().update(launchDarkly.data().flag("new-checkout")
                 .booleanFlag()
-                .variationForKey(ContextKind.DEFAULT, "qa-canary", true)        // a per-key target
-                .ifMatch("tier", LDValue.of("beta")).thenReturn(true)           // a rule — evaluated by the REAL engine
-                .fallthroughVariation(false));                                  // the explicit default
+                .variationForKey(ContextKind.DEFAULT, "qa-canary", true)
+                .ifMatch("tier", LDValue.of("beta")).thenReturn(true)
+                .fallthroughVariation(false));
+        CheckoutService checkoutService = new CheckoutService(launchDarkly.client());
 
-        LDContext canary = LDContext.builder("qa-canary").build();
-        LDContext beta   = LDContext.builder("user-7").set("tier", "beta").build();
-        LDContext free   = LDContext.builder("user-9").set("tier", "free").build();
+        Checkout checkout = checkoutService.start("sku-1", new Customer(customerId, tier));
 
-        assertThat(ld.client().boolVariation("new-checkout", canary, false)).as("named key targeted").isTrue();
-        assertThat(ld.client().boolVariation("new-checkout", beta, false)).as("rule match").isTrue();
-        assertThat(ld.client().boolVariation("new-checkout", free, false)).as("fallthrough").isFalse();
+        Assert.assertEquals(checkout.flow(), expectedFlow, "flow for " + customerId + ", tier " + tier);
     }
 }
 ```
@@ -215,39 +232,40 @@ public class BetaTargetingTest {
 
 `td.update(...)` propagates to the live client **as if LaunchDarkly streamed the change** — so one test proves
 the off-path engages *without a restart*. This is the flag analogue of `qa-java:failure-injection-testing`'s
-steady → perturb → assert-degraded lifecycle (and the boundary: a *flag* flip is this skill; a *dependency fault*
-is chaos).
+inject → assert-degraded lifecycle (and the boundary: a *flag* flip is this skill; a *dependency fault*
+is chaos). The page is read once with the feature on: without that, a page that never shows recommendations passes.
 
 ```java
-@Test
-public void shouldEngageTheRecommendationsFallbackWhenTheKillSwitchFlipsMidFlight() {
-    ld.data().update(ld.data().flag("recommendations-enabled").booleanFlag().variationForAll(true));
-    ProductPageService page = new ProductPageService(ld.client());
+@Test(groups = {"catalogue", "critical"})
+public void Should_ShowTheFallback_When_TheKillSwitchIsFlipped() {
+    launchDarkly.data().update(launchDarkly.data().flag("recommendations-enabled").booleanFlag().variationForAll(true));
+    ProductPageService productPages = new ProductPageService(launchDarkly.client());
+    ProductPage before = productPages.render("sku-1");
+    Assert.assertFalse(before.recommendedSkus().isEmpty(), "no recommendations before the flip");
 
-    // 1. steady state — the feature is on and serving.
-    assertThat(page.render("sku-1").hasRecommendations()).isTrue();
+    launchDarkly.data().update(launchDarkly.data().flag("recommendations-enabled").booleanFlag().variationForAll(false));
 
-    // 2. flip the kill-switch — no restart, no redeploy; propagates like a streamed change.
-    ld.data().update(ld.data().flag("recommendations-enabled").booleanFlag().variationForAll(false));
-
-    // 3. assert the DEGRADED path: the page still renders, recommendations replaced by the contracted fallback.
-    var degraded = page.render("sku-1");
-    assertThat(degraded.isRendered()).as("page survives the kill").isTrue();
-    assertThat(degraded.hasRecommendations()).as("feature is off").isFalse();
-    assertThat(degraded.fallbackMessage()).isEqualTo("Recommendations are temporarily unavailable");
+    ProductPage after = productPages.render("sku-1");
+    SoftAssert softly = new SoftAssert();
+    softly.assertEquals(after.recommendedSkus(), List.of(), "recommendations after the flip: " + after);
+    softly.assertEquals(after.notice(), "Recommendations are temporarily unavailable", "notice after the flip");
+    softly.assertAll();
 }
 ```
 
 ### Bridging both — prod code on OpenFeature, `TestData` behind the LD provider
 
-When production talks OpenFeature but the org runs LaunchDarkly, compose the two: the test builds the
-`TestData`-backed `LDClient`, wraps it in the LD OpenFeature provider, and the code under test stays
-vendor-neutral.
+When production talks OpenFeature but the org runs LaunchDarkly, compose the two: the LD OpenFeature provider is built from the
+same `TestData`-backed `LDConfig` (it makes its own client), and the code under test sees pure OpenFeature. This is a method of
+`LaunchDarklyFixture`:
 
 ```java
-import com.launchdarkly.openfeature.serverprovider.Provider;
-
-OpenFeatureAPI api = OpenFeatureAPI.getInstance();
-api.setProviderAndWait("checkout", new Provider(ld.client()));   // LD provider over the TestData-backed client
-Client flags = api.getClient("checkout");                        // prod-shaped: pure OpenFeature
+public Client openFeatureClient() {
+    String domain = "test-" + UUID.randomUUID();
+    OpenFeatureAPI api = OpenFeatureAPI.getInstance();
+    api.setProviderAndWait(domain, new Provider(PLACEHOLDER_KEY, config));
+    return api.getClient(domain);
+}
 ```
+
+`Provider` is `com.launchdarkly.openfeature.serverprovider.Provider`.

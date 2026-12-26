@@ -104,19 +104,19 @@ public sealed class CheckoutJourneyProbe(TelemetryClient telemetry, ProbeEvidenc
 
     public async Task RunAsync(string runLocation, CancellationToken cancellationToken)
     {
-        var availability = new AvailabilityTelemetry { Name = CheckName, RunLocation = runLocation, Timestamp = DateTimeOffset.UtcNow };
-        var stopwatch = Stopwatch.StartNew();
+        AvailabilityTelemetry availability = new() { Name = CheckName, RunLocation = runLocation, Timestamp = DateTimeOffset.UtcNow };
+        Stopwatch stopwatch = Stopwatch.StartNew();
         try
         {
-            using var playwright = await Playwright.CreateAsync();
-            await using var browser = await playwright.Chromium.LaunchAsync();
-            var context = await browser.NewContextAsync(new() { BaseURL = settings.BaseUrl, RecordVideoDir = evidence.RawVideoDirectory });
+            using IPlaywright playwright = await Playwright.CreateAsync();
+            await using IBrowser browser = await playwright.Chromium.LaunchAsync();
+            IBrowserContext context = await browser.NewContextAsync(new() { BaseURL = settings.BaseUrl, RecordVideoDir = evidence.RawVideoDirectory });
             context.SetDefaultTimeout((float)Budget.TotalMilliseconds);
             await context.Tracing.StartAsync(new() { Title = CheckName, Screenshots = true, Snapshots = true });
-            var page = await context.NewPageAsync();
+            IPage page = await context.NewPageAsync();
 
-            var failure = await RunJourneyAsync(page);
-            var kept = await evidence.KeepAsync(CheckName, context, page, failed: failure is not null, cancellationToken);
+            string? failure = await RunJourneyAsync(page);
+            IReadOnlyList<string> kept = await evidence.KeepAsync(CheckName, context, page, failed: failure is not null, cancellationToken);
 
             availability.Success = failure is null && stopwatch.Elapsed <= Budget;
             availability.Message = failure ?? (availability.Success ? null : $"Journey exceeded the {Budget.TotalSeconds:0}s budget: {stopwatch.Elapsed}");
@@ -135,7 +135,7 @@ public sealed class CheckoutJourneyProbe(TelemetryClient telemetry, ProbeEvidenc
         try
         {
             await new LoginPage(page).SignInAsync(new LoginPage.Credentials(settings.User, settings.Password));
-            var cart = new CartPage(page);
+            CartPage cart = new(page);
             await cart.AddFirstFeaturedItemAsync();
             await Expect(cart.ItemCount, "cart badge after adding one item").ToHaveTextAsync("1");
             return null;

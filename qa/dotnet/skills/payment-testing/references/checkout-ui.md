@@ -99,27 +99,19 @@ Element for some locales: fill them in `StripePaymentElement.FillCardAsync` when
 
 ## 3. The PaymentIntent behind the page
 
+The client derives from the UI suite's `BaseApiClient` (`ui-test-author/playwright/assets/BaseApiClient.cs`), which checks the status
+and deserializes strictly.
+
 ```csharp
-using System.Text.Json;
 using Microsoft.Playwright;
 
-namespace Example.UiTests.Support;
+namespace Example.UiTests.Clients;
 
-public sealed record OrderView(string Id, string Status, string PaymentIntentId);
+public sealed record CheckoutOrder(string Id, string Status, string PaymentIntentId);
 
-public sealed class OrdersApi(IPage page)
+public sealed class CheckoutClient(IAPIRequestContext request) : BaseApiClient(request)
 {
-    public async Task<OrderView> OrderAsync(string orderId)
-    {
-        var response = await page.APIRequest.GetAsync($"/api/checkout/orders/{orderId}");
-        var body = await response.TextAsync();
-        if (!response.Ok)
-        {
-            throw new InvalidOperationException($"GET order {orderId} returned {response.Status}: {body}");
-        }
-        return JsonSerializer.Deserialize<OrderView>(body, JsonSerializerOptions.Web)
-            ?? throw new InvalidOperationException($"Order {orderId} did not deserialize: {body}");
-    }
+    public Task<CheckoutOrder> GetOrderAsync(string orderId) => ReadAsync<CheckoutOrder>($"/api/checkout/orders/{orderId}");
 }
 ```
 
@@ -128,79 +120,83 @@ public sealed class OrdersApi(IPage page)
 ## 4. Tests
 
 ```csharp
+using Allure.NUnit.Attributes;
+using Example.UiTests.Clients;
 using Example.UiTests.Pages;
 using Example.UiTests.Support;
 using NUnit.Framework;
+using Stripe;
 
 namespace Example.UiTests.Tests;
 
+[AllureFeature("Checkout")]
 public class CardCheckoutTests : BaseTest
 {
-    private CheckoutPage _checkout = null!;
-    private OrdersApi _orders = null!;
+    private CheckoutPage _checkoutPage = null!;
+    private CheckoutClient _checkoutClient = null!;
     private StripeSandbox _stripe = null!;
+    private CheckoutOrder _order = null!;
 
     [SetUp]
-    public void CreatePagesAndSandbox()
+    public async Task OpenCheckoutWithTwoMugs()
     {
         _stripe = StripeSandbox.FromEnvironment();
-        _checkout = new CheckoutPage(Page);
-        _orders = new OrdersApi(Page);
+        _checkoutClient = new CheckoutClient(Page.APIRequest);
+        _checkoutPage = new CheckoutPage(Page);
+        await _checkoutPage.OpenWithTwoMugsAsync();
+        _order = await _checkoutClient.GetOrderAsync(await _checkoutPage.OrderIdAsync());
+        _stripe.Track(_order.PaymentIntentId);
     }
 
     [TearDown]
     public Task ReleaseSandboxObjects() => _stripe.CleanUpAsync();
 
     [Test]
-    public async Task Should_ConfirmOrderAndCapturePayment_When_ShopperCompletesAuthentication()
+    [Category("critical")]
+    public async Task Should_CaptureThePayment_When_TheShopperPassesTheChallenge()
     {
-        await _checkout.OpenWithTwoMugsAsync();
-        var order = await _orders.OrderAsync(await _checkout.OrderIdAsync());
-        _stripe.Track(order.PaymentIntentId);
-        await _checkout.PayWithCardAsync(TestCardNumbers.AuthenticationAlways);
+        await _checkoutPage.PayWithCardAsync(TestCardNumbers.AuthenticationAlways);
 
-        await _checkout.Challenge.CompleteAsync();
+        await _checkoutPage.Challenge.CompleteAsync();
 
-        await Expect(_checkout.Confirmation).ToBeVisibleAsync();
-        var intent = await _stripe.PaymentIntentAsync(order.PaymentIntentId);
-        Assert.That(intent.Status, Is.EqualTo("succeeded"));
+        await Expect(_checkoutPage.Confirmation, "order confirmation").ToBeVisibleAsync();
+        PaymentIntent intent = await _stripe.PaymentIntentAsync(_order.PaymentIntentId);
+        Assert.That(intent.Status, Is.EqualTo("succeeded"), "PaymentIntent status");
     }
 
     [Test]
-    public async Task Should_ShowAuthenticationErrorAndLeaveIntentUnpaid_When_ShopperFailsAuthentication()
+    [Category("critical")]
+    public async Task Should_LeaveTheOrderUnpaid_When_TheShopperFailsTheChallenge()
     {
-        await _checkout.OpenWithTwoMugsAsync();
-        var order = await _orders.OrderAsync(await _checkout.OrderIdAsync());
-        _stripe.Track(order.PaymentIntentId);
-        await _checkout.PayWithCardAsync(TestCardNumbers.AuthenticationAlways);
+        await _checkoutPage.PayWithCardAsync(TestCardNumbers.AuthenticationAlways);
 
-        await _checkout.Challenge.FailAsync();
+        await _checkoutPage.Challenge.FailAsync();
 
-        await Expect(_checkout.PaymentError).ToHaveTextAsync(CheckoutCopy.AuthenticationFailed);
-        var intent = await _stripe.PaymentIntentAsync(order.PaymentIntentId);
+        await Expect(_checkoutPage.PaymentError, "payment error").ToHaveTextAsync("Your bank did not confirm the payment. Try another card.");
+        CheckoutOrder unpaidOrder = await _checkoutClient.GetOrderAsync(_order.Id);
+        PaymentIntent intent = await _stripe.PaymentIntentAsync(_order.PaymentIntentId);
         Assert.Multiple(() =>
         {
-            Assert.That(intent.Status, Is.EqualTo("requires_payment_method"));
-            Assert.That(intent.LastPaymentError.Code, Is.EqualTo("payment_intent_authentication_failure"));
+            Assert.That(unpaidOrder.Status, Is.EqualTo("AwaitingPayment"), "order status");
+            Assert.That(intent.Status, Is.EqualTo("requires_payment_method"), "PaymentIntent status");
+            Assert.That(intent.LastPaymentError.Code, Is.EqualTo("payment_intent_authentication_failure"), "error at Stripe");
         });
     }
 
     [TestCase(TestCardNumbers.GenericDecline, "generic_decline")]
     [TestCase(TestCardNumbers.InsufficientFunds, "insufficient_funds")]
-    public async Task Should_ShowDeclineAndKeepOrderUnpaid_When_CardIsDeclined(string cardNumber, string declineCode)
+    [Category("critical")]
+    public async Task Should_LeaveTheOrderUnpaid_When_TheCardIsDeclined(string cardNumber, string expectedDeclineCode)
     {
-        await _checkout.OpenWithTwoMugsAsync();
-        var order = await _orders.OrderAsync(await _checkout.OrderIdAsync());
-        _stripe.Track(order.PaymentIntentId);
+        await _checkoutPage.PayWithCardAsync(cardNumber);
 
-        await _checkout.PayWithCardAsync(cardNumber);
-
-        await Expect(_checkout.PaymentError).ToBeVisibleAsync();
-        var intent = await _stripe.PaymentIntentAsync(order.PaymentIntentId);
-        Assert.Multiple(async () =>
+        await Expect(_checkoutPage.PaymentError, "payment error").ToBeVisibleAsync();
+        CheckoutOrder unpaidOrder = await _checkoutClient.GetOrderAsync(_order.Id);
+        PaymentIntent intent = await _stripe.PaymentIntentAsync(_order.PaymentIntentId);
+        Assert.Multiple(() =>
         {
-            Assert.That(intent.LastPaymentError.DeclineCode, Is.EqualTo(declineCode));
-            Assert.That((await _orders.OrderAsync(order.Id)).Status, Is.EqualTo("AwaitingPayment"));
+            Assert.That(unpaidOrder.Status, Is.EqualTo("AwaitingPayment"), "order status");
+            Assert.That(intent.LastPaymentError.DeclineCode, Is.EqualTo(expectedDeclineCode), "decline code at Stripe");
         });
     }
 }
@@ -211,8 +207,7 @@ public class CardCheckoutTests : BaseTest
   `return_url` after a redirect).
 - `Expect(...)` is the wait: it retries until the confirmation or error renders. Never wait on the modal closing
   with a delay.
-- `CheckoutCopy` holds the app's own error strings from the copy deck. Do not assert Stripe's wording.
-- `Assert.Multiple(async () => …)` is NUnit 4's async form.
+- The error text asserted is the app's own, from its copy deck. Do not assert Stripe's wording.
 
 ## Anti-patterns
 

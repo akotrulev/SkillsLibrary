@@ -58,8 +58,8 @@ Every assertion states one value. Assert `hasText("Saved")`, never
 `hasText(Pattern.compile("Saved|Success"))`; `hasCount(3)`, never "at least 3"; never `assertTrue(a || b)`,
 a Hamcrest `anyOf(...)` / `either(...).or(...)`, or an assertion on an `or()` locator. A regex alternation is
 the commonest disguise. If two outcomes are reachable, split them into one `@Test` each or drive them from a
-`@DataProvider`. The only exception is an explicit instruction to accept more than one value, recorded on the
-assertion with a comment naming who asked and where.
+`@DataProvider`. The only exception is an explicit instruction to accept more than one value, recorded on a
+constant or on the class, naming who asked and where.
 
 Prefer the positive matcher: `isHidden()` over `not().isVisible()`, `isDisabled()` over `not().isEnabled()`.
 
@@ -100,7 +100,7 @@ the confirmation into a search box).
   page.waitForCondition(() -> !errors.isEmpty(), new Page.WaitForConditionOptions().setTimeout(5_000));
   ```
 
-  Then assert the value with AssertJ. Never use it, or a hand-rolled `while` loop with `Thread.sleep`, for
+  Then assert the value with TestNG's `Assert`. Never use it, or a hand-rolled `while` loop with `Thread.sleep`, for
   something a web-first matcher covers — raise that matcher's timeout instead.
 - `page.waitForFunction(...)` and `locator.waitForFunction(...)` [1.62] are for page state no matcher can
   see.
@@ -115,16 +115,16 @@ element. Every assertion names its subject.
 | Assertion | How the subject is named |
 |---|---|
 | `PlaywrightAssertions.assertThat(locator)` | **There is no message parameter in Java.** `describe("Success banner")` on the locator, so the failure, the trace and the report print the description |
-| AssertJ on a value | `.as(...)` with the evidence: `assertThat(response.status()).as(response.text()).isEqualTo(201)` |
-| TestNG `Assert` on a value | The message argument: `assertEquals(rows.size(), 3, "order rows for " + customerId)` |
+| TestNG `Assert` on a value | The message argument: `Assert.assertEquals(session.seatsTaken(), 5, "seats taken of " + title)` |
+| TestNG `Assert` on two sets | The message argument **with the actual values in it**: `assertEquals(Set, Set, message)` fails with the message alone |
 
-AssertJ (3.27.7) is the house choice for non-locator values: the API status, a parsed field, a count read
-from an event list. TypeScript passes the message to `expect`; .NET has `Expect(locator, "message")` [1.60].
+TestNG's `Assert` is the house choice for non-locator values: the API status, a parsed field, a count read
+from an event list. AssertJ is banned (`qa-java.md`). TypeScript passes the message to `expect`; .NET has `Expect(locator, "message")` [1.60].
 
 ## 7. HTTP responses inside UI tests
 
 - **Assert the exact status with the body as evidence:**
-  `assertThat(created.status()).as(created.text()).isEqualTo(201)`. Never `assertThat(response).isOK()` —
+  `Assert.assertEquals(created.status(), HttpURLConnection.HTTP_CREATED, created.text())`. Never `assertThat(response).isOK()` —
   it accepts any 2xx and prints nothing useful — and never `assertTrue(response.ok())`.
 - **`page.waitForResponse(predicate, action)` returns `Response`, not `APIResponse`.** Start the wait and
   perform the action in one call, so the response cannot arrive first; match on the URL and method, then
@@ -138,5 +138,5 @@ from an event list. TypeScript passes the message to `expect`; .NET has `Expect(
   }
   ```
 
-  The test then asserts `assertThat(saved.status()).as(saved.text()).isEqualTo(201)`.
+  The test then asserts `Assert.assertEquals(saved.status(), HttpURLConnection.HTTP_CREATED, saved.text())`.
 - `APIResponse` is what `page.request()` returns; seeding with it is in `lifecycle.md` §7.

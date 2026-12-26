@@ -38,19 +38,21 @@ the gRPC `StatusCode`**, never an HTTP status code.
 >    `qa-dotnet:realtime-stream-testing`'s drain-then-assert discipline. A **client-streaming** call writes a stream
 >    of requests → one response. **Bidi-streaming** interleaves both.
 
+What gets a test is the rule file `automation.md`'s; what a finished test looks like is [`test-shapes`](../../test-shapes/SKILL.md).
+
 ## Decision matrix — RPC type / scenario → test shape
 
 | RPC / scenario | What you're proving | Test shape |
 |----------------|---------------------|------------|
-| **Unary** (req→resp) | The right message comes back | `await client.GetUserAsync(req)` via the wrapper → `result.IsOk` → assert message fields |
-| **Unary — not found / invalid** | A failure surfaces with the right code | wrapper catches `RpcException` → `result.Code == StatusCode.NotFound` / `InvalidArgument` |
-| **Unary — rich error** | The structured "why" is correct | assert `StatusCode` **and** the `google.rpc.Status` / `ErrorInfo` via `GetRpcStatus()` (reason, domain, field violations) |
+| **Unary** (req→resp) | The right message comes back | `await client.GetUserAsync(req)` via the wrapper → `result.Read()` → assert message fields |
+| **Unary — gone or not yours** | A deleted or another caller's record stays hidden | wrapper catches `RpcException` → `result.Code` is `NotFound` / `PermissionDenied` |
+| **Unary — rich error** | The structured "why" is correct | assert `StatusCode` **and** the `ErrorInfo` of the `google.rpc.Status` (reason, domain) |
 | **Unary — write** | The change happened and persisted | call the mutating RPC → assert the payload → **round-trip a read RPC** → assert the new state |
-| **Server-streaming** (req→stream) | The right sequence of messages arrives | `await foreach (var m in call.ResponseStream.ReadAllAsync())` into a `List` (bounded by completion + deadline) → assert |
+| **Server-streaming** (req→stream) | The right sequence of messages arrives | `await foreach (User user in call.ResponseStream.ReadAllAsync())` into a `List` (bounded by completion + deadline) → assert |
 | **Client-streaming** (stream→resp) | The aggregate response is right | `RequestStream.WriteAsync` N times → `CompleteAsync()` → `await call.ResponseAsync` |
 | **Bidi-streaming** (stream↔stream) | Interleaved exchange works | write + drain `ResponseStream.ReadAllAsync()` concurrently; assert the received sequence → also `qa-dotnet:realtime-stream-testing` |
-| **Deadline** | A slow call fails deterministically | `GetUserAsync(req, deadline: DateTime.UtcNow.AddMilliseconds(d))` → `StatusCode.DeadlineExceeded` |
-| **Auth** | A call without credentials is rejected | client **without** the bearer metadata → `Unauthenticated`; with it → `OK` |
+| **Deadline** | The service gives up on a slow dependency | stage the delay → `StatusCode.DeadlineExceeded` + the service's own `ErrorInfo` reason |
+| **Auth** | No RPC answers a caller without credentials | one test over every RPC of the service, without the bearer → `Unauthenticated` |
 
 ## Stack
 
@@ -64,10 +66,10 @@ the gRPC `StatusCode`**, never an HTTP status code.
 ```xml
 <!-- in the test project .csproj -->
 <ItemGroup>
-  <PackageReference Include="Grpc.Net.Client" Version="2.66.0" />
-  <PackageReference Include="Grpc.Tools" Version="2.66.0" PrivateAssets="All" />
-  <PackageReference Include="Google.Protobuf" Version="3.27.3" />
-  <PackageReference Include="Grpc.StatusProto" Version="2.66.0" />
+  <PackageReference Include="Grpc.Net.Client" Version="2.85.0" />
+  <PackageReference Include="Grpc.Tools" Version="2.86.0" PrivateAssets="All" />
+  <PackageReference Include="Google.Protobuf" Version="3.37.1" />
+  <PackageReference Include="Grpc.StatusProto" Version="2.85.0" />
 </ItemGroup>
 <ItemGroup>
   <!-- GrpcServices="Client" => generate only the client + messages, not the server base class -->
@@ -78,10 +80,8 @@ the gRPC `StatusCode`**, never an HTTP status code.
 > **Why wrap the generated client instead of calling it directly?** The generated async client **throws
 > `RpcException` the moment the server returns a non-OK status**. If a test `await`s the client directly, the
 > *failure path* (idea #1) becomes `Assert.ThrowsAsync` plumbing and the *success* and *failure* assertions look
-> nothing alike. A black-box test needs to assert on **either** outcome uniformly. So the canonical wrapper awaits
-> the RPC, catches `RpcException`, and returns a `GrpcCallResult<T>` holding **the message OR the status +
-> trailers** — never letting the throw escape into the assertion path. This is the exact gRPC analogue of the
-> GraphQL skill's thin client that *never throws on `errors` and returns the raw envelope*.
+> nothing alike. So the canonical wrapper awaits the RPC, catches `RpcException`, and returns a
+> `GrpcCallResult<T>` holding **the message OR the status + trailers**.
 
 ## Deep-dive reference
 
@@ -90,30 +90,26 @@ These sections live in `references/details.md` — **read it when the task touch
 ## Rich error details — assert `ErrorInfo`, not just the code (idea #2)
 
 `StatusCode` is the gate, but a well-built server attaches a **`google.rpc.Status`** with typed details
-(`ErrorInfo`, `BadRequest`, `QuotaFailure`, …) in the **trailing metadata** — the structured "why". Read it from
-the `RpcException` with `GetRpcStatus()` (from `Grpc.StatusProto`). This is the gRPC analogue of asserting the
+(`ErrorInfo`, `BadRequest`, `QuotaFailure`, …) in the **trailing metadata** — the structured "why". `ReadErrorInfo()`
+of the call result reads it with `GetRpcStatus()` (package `Grpc.StatusProto`). This is the gRPC analogue of asserting the
 GraphQL `extensions.code` + `path`.
 
 ```csharp
-using Google.Rpc;                 // ErrorInfo, the google.rpc.Status proto
-using Grpc.Core;
-using Grpc.StatusProto;           // RpcException.GetRpcStatus(), Status.GetDetail<T>()
-
 [Test]
-public async Task CreateUser_WhenDuplicateEmail_ReturnsErrorInfoReason()
+public async Task Should_RefuseTheAccount_When_TheEmailIsTaken()
 {
-    var action = UserGrpcAction.Authenticated(Channel);
+    CreateUserRequest request = new UserBuilder().InTeam(_team).Build();
+    (await _userAction.CreateUserAsync(request)).Read();
 
-    GrpcCallResult<User> result = await action.CreateUserAsync(
-        "george.bluth@example.com", "George", "Bluth");          // already exists
+    GrpcCallResult<User> refusal = await _userAction.CreateUserAsync(request);
 
-    Assert.That(result.Code, Is.EqualTo(StatusCode.AlreadyExists));
-
-    // The structured detail rides in the trailers as a google.rpc.Status with an ErrorInfo.
-    Google.Rpc.Status? rich = result.Exception!.GetRpcStatus();
-    ErrorInfo info = rich!.GetDetail<ErrorInfo>()!;
-    Assert.That(info.Reason, Is.EqualTo("EMAIL_TAKEN"));
-    Assert.That(info.Domain, Is.EqualTo("user.example.com"));
+    ErrorInfo error = refusal.ReadErrorInfo();
+    Assert.Multiple(() =>
+    {
+        Assert.That(refusal.Code, Is.EqualTo(StatusCode.AlreadyExists), "status of the refusal");
+        Assert.That(error.Reason, Is.EqualTo("EMAIL_TAKEN"), "reason of the refusal");
+        Assert.That(error.Domain, Is.EqualTo("user.example.com"), "service that gave the reason");
+    });
 }
 ```
 
@@ -123,25 +119,22 @@ public async Task CreateUser_WhenDuplicateEmail_ReturnsErrorInfoReason()
 
 ## Unary write — assert the payload, then round-trip the read (idea #4)
 
-A mutating RPC returns a payload, but the payload alone doesn't prove the write **persisted**. Assert the returned
-message, then read it back with the read RPC. Clean up created data in `[TearDown]` (guarded so a cleanup failure
-can't mask a test failure).
+A mutating RPC returns a payload, but the payload alone doesn't prove the write **persisted**. Read the state back with the read RPC.
 
 ```csharp
 [Test]
-public async Task CreateUser_WhenValid_PersistsAndIsReadable()
+public async Task Should_HideTheUser_When_ItIsDeleted()
 {
-    var action = UserGrpcAction.Authenticated(Channel);
+    User user = (await _userAction.CreateUserAsync(new UserBuilder().InTeam(_team).Build())).Read();
 
-    GrpcCallResult<User> created = await action.CreateUserAsync("neo@example.com", "Thomas", "Anderson");
-    Assert.That(created.IsOk, Is.True);
-    Assert.That(created.Value!.Email, Is.EqualTo("neo@example.com"));
+    (await _userAction.DeleteUserAsync(user.Id)).Read();
 
-    // round-trip: prove it persisted, don't trust the RPC's own echo
-    GrpcCallResult<User> fetched = await action.GetUserAsync(created.Value.Id);
-    Assert.That(fetched.Value!.Email, Is.EqualTo("neo@example.com"));
+    GrpcCallResult<User> readBack = await _userAction.GetUserAsync(user.Id);
+    Assert.That(readBack.Code, Is.EqualTo(StatusCode.NotFound), "status of the deleted user");
 }
 ```
+
+What a test creates sits in a team of its own, and `Cleanup` deletes the team in `[TearDown]`. Nothing there catches: a cleanup that fails, fails loudly.
 
 ## Server-streaming — drain the stream, then assert (idea #4, bounded-await not sleep)
 
@@ -151,24 +144,34 @@ finishes** (or the deadline trips) — a *bounded async-await*, **never a `Task.
 assert size + order + values. Same drain-then-assert discipline as `qa-dotnet:realtime-stream-testing`.
 
 ```csharp
-using Grpc.Core;
-
-[Test]
-public async Task ListUsers_StreamsAllUsersInOrder()
+public async Task<IReadOnlyList<string>> ListEmailsAsync(string team)
 {
-    var action = UserGrpcAction.Authenticated(Channel);
+    using AsyncServerStreamingCall<User> call = _client.ListUsers(new ListUsersRequest { Team = team }, Options());
+    List<string> emails = [];
+    await foreach (User user in call.ResponseStream.ReadAllAsync())
+    {
+        emails.Add(user.Email);
+    }
 
-    List<User> received = await action.ListAllUsersAsync(pageSize: 50);   // drains until server completes — bounded, no sleep
-
-    Assert.That(received, Has.Count.EqualTo(12));
-    Assert.That(received.Select(u => u.Id),
-        Is.EqualTo(new[] { "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12" }));
+    return emails;
 }
 ```
 
-> The bound is the server's stream completion plus the call **deadline** — not a timer you guessed. If a
-> server-streaming RPC can run unbounded, pass `deadline:` so a hung stream fails as `DeadlineExceeded` instead of
-> hanging the suite.
+```csharp
+[Test]
+public async Task Should_StreamTheTeamsUsersOnly_When_ATeamIsListed()
+{
+    User ana = (await _userAction.CreateUserAsync(new UserBuilder().InTeam(_team).Build())).Read();
+    User boris = (await _userAction.CreateUserAsync(new UserBuilder().InTeam(_team).Build())).Read();
+
+    IReadOnlyList<string> emails = await _userAction.ListEmailsAsync(_team);
+
+    Assert.That(emails, Is.EquivalentTo(new[] { ana.Email, boris.Email }), $"users streamed for {_team}");
+}
+```
+
+> The bound is the server's stream completion plus the call **deadline** that `Options()` sets — not a timer you guessed.
+> A stream that never completes ends as `DeadlineExceeded` instead of hanging the suite.
 
 ## Client- and bidi-streaming — write the request stream, await the response
 
@@ -176,19 +179,28 @@ For **client-streaming**, write N requests to `RequestStream`, `CompleteAsync()`
 **bidi**, write and drain `ResponseStream.ReadAllAsync()` concurrently. No sleeps — the awaits are the bound.
 
 ```csharp
-[Test]
-public async Task ImportUsers_AggregatesAllSentRequests()
+public async Task<ImportSummary> ImportUsersAsync(IReadOnlyList<CreateUserRequest> users)
 {
-    var action = UserGrpcAction.Authenticated(Channel);
+    using AsyncClientStreamingCall<CreateUserRequest, ImportSummary> call = _client.ImportUsers(Options());
+    foreach (CreateUserRequest user in users)
+    {
+        await call.RequestStream.WriteAsync(user);
+    }
 
-    using AsyncClientStreamingCall<CreateUserRequest, ImportSummary> call = action.Client.ImportUsers();
-
-    await call.RequestStream.WriteAsync(new CreateUserRequest { Email = "a@example.com" });
-    await call.RequestStream.WriteAsync(new CreateUserRequest { Email = "b@example.com" });
     await call.RequestStream.CompleteAsync();
+    return await call.ResponseAsync;
+}
+```
 
-    ImportSummary summary = await call.ResponseAsync;             // bounded by the server completing the call
-    Assert.That(summary.Imported, Is.EqualTo(2));
+```csharp
+[Test]
+public async Task Should_ImportTheUserOnce_When_TheEmailIsRepeated()
+{
+    CreateUserRequest request = new UserBuilder().InTeam(_team).Build();
+
+    ImportSummary summary = await _userAction.ImportUsersAsync([request, request]);
+
+    Assert.That(summary.Imported, Is.EqualTo(1), "users imported from two lines with one email");
 }
 ```
 
@@ -197,29 +209,27 @@ public async Task ImportUsers_AggregatesAllSentRequests()
 > cross-link `qa-dotnet:realtime-stream-testing` — gRPC streaming and WebSocket/SSE share the
 > drain-then-assert-on-a-bounded-condition discipline.
 
-## Deadlines — the sanctioned bounded-wait, asserted as `DeadlineExceeded`
+## Deadlines — the sanctioned bounded-wait
 
 A **deadline** is gRPC's first-class timeout, and the *only* sanctioned way to bound a slow call — there is no
-`Task.Delay` anywhere in these tests. Set it per call via `CallOptions`/`deadline:`; a call that overruns fails
-deterministically as `DeadlineExceeded`.
+`Task.Delay` anywhere in these tests. `Options()` puts one on every call.
+
+A test that sets a short deadline and asserts `DeadlineExceeded` proves the gRPC library, since the client gives up by itself. The rule worth a
+test is the service's own: how long it waits for what it depends on. The delay is staged in the stub of the dependency
+(`qa-dotnet:failure-injection-testing`), and the `ErrorInfo` tells the service's answer from the client's own timeout, which has none:
 
 ```csharp
 [Test]
-public async Task SlowCall_ExceedingDeadline_ReturnsDeadlineExceeded()
+public async Task Should_GiveUpOnTheAccount_When_TheDirectoryIsSlow()
 {
-    var action = UserGrpcAction.Authenticated(Channel);
+    await _directoryStub.DelayAnswersAsync(TimeSpan.FromSeconds(30));
+    Cleanup.Register(_directoryStub.ResetAsync);
 
-    GrpcCallResult<User> result = await action.GetUserWithDeadlineAsync("slow-1", millis: 100);
+    GrpcCallResult<User> result = await _userAction.CreateUserAsync(new UserBuilder().InTeam(_team).Build());
 
-    Assert.That(result.Code, Is.EqualTo(StatusCode.DeadlineExceeded));
+    Assert.That(result.Code, Is.EqualTo(StatusCode.DeadlineExceeded), "status of the abandoned call");
+    Assert.That(result.ReadErrorInfo().Reason, Is.EqualTo("DIRECTORY_TIMEOUT"), "reason given by the service");
 }
-```
-```csharp
-// in UserGrpcAction:
-public Task<GrpcCallResult<User>> GetUserWithDeadlineAsync(string id, int millis) =>
-    CallAsync(async () => await _client.GetUserAsync(
-        new GetUserRequest { Id = id },
-        deadline: DateTime.UtcNow.AddMilliseconds(millis), headers: _headers));
 ```
 
 ## Standing the service up — Testcontainers + the channel lifecycle
@@ -230,50 +240,46 @@ opens one `GrpcChannel` for the fixture and disposes it after — no per-test ch
 ```csharp
 using Grpc.Net.Client;
 using NUnit.Framework;
+using Tests.Support;
 
 namespace Tests;
 
-public abstract class BaseGrpcTest
+public abstract class BaseGrpcTest : BaseApiTest
 {
-    protected GrpcChannel Channel = null!;
+    protected GrpcChannel Channel { get; private set; } = null!;
 
     [OneTimeSetUp]
-    public void OpenChannel() =>
-        // address from Testcontainers / env — never hardcoded. http:// only for a local test broker.
-        Channel = GrpcChannel.ForAddress(Env.GrpcTarget);
+    public void OpenChannel() => Channel = GrpcChannel.ForAddress(Env.GrpcTarget);
 
     [OneTimeTearDown]
-    public async Task CloseChannel()
-    {
-        if (Channel is not null) await Channel.ShutdownAsync();
-        Channel?.Dispose();
-    }
+    public void CloseChannel() => Channel.Dispose();
 }
 ```
 
+`BaseApiTest` and its `Cleanup` are those of [`test-shapes`](../../test-shapes/SKILL.md). `Env.GrpcTarget` comes from Testcontainers or the
+environment; an `http://` address is for a local service only.
+
 > **Reflection / `grpcurl` are for exploration, not the test path.** gRPC server reflection + `grpcurl` are great
 > for poking a service by hand, but a regression test goes through the **typed client** — it's the contract-bound,
-> refactor-safe path. Note reflection in a comment; assert through the client.
+> refactor-safe path. Assert through the client.
 
 ## Anti-patterns
 
 - **Looking for an HTTP status code.** gRPC has none in the application sense — the outcome is the gRPC
-  `StatusCode`. *Fix:* assert `result.Code` / `result.IsOk`, never a 200/404.
+  `StatusCode`. *Fix:* assert `result.Code`, never a 200/404.
 - **Calling the generated client directly and letting `RpcException` fly.** The failure path becomes
   `Assert.ThrowsAsync` plumbing and looks nothing like the success path. *Fix:* the wrapper catches it and returns
   a `GrpcCallResult<T>` the test asserts on uniformly (the GraphQL "never throw — return the envelope" analogue).
 - **Asserting only the `StatusCode` on a rich error.** "An `AlreadyExists` happened" is not the contract. *Fix:*
-  read the `google.rpc.Status` / `ErrorInfo` via `GetRpcStatus()` and assert `Reason` / `Domain` / field violations.
+  read the `ErrorInfo` with `ReadErrorInfo()` and assert `Reason` / `Domain`.
 - **`Task.Delay` / `Thread.Sleep` to wait for a stream.** Banned by CLAUDE.md and unnecessary. *Fix:*
   `await foreach` over `ResponseStream.ReadAllAsync()` (completes on server finish) or `await ResponseAsync`; bound
   unbounded streams with `deadline:`.
-- **`.Result` / `.Wait()` / `.GetAwaiter().GetResult()` anywhere.** Banned by CLAUDE.md. *Fix:* tests are
-  `async Task`, every RPC is `await`ed.
 - **Hand-parsing the response bytes / using a dynamic message.** *Fix:* assert on the typed generated message; the
   `.proto` is the contract. Model/generate messages via `qa-dotnet:api-models`.
 - **Trusting a write RPC's echoed payload as proof of persistence.** *Fix:* round-trip a read RPC and assert state.
 - **Re-creating the channel per test (or never disposing it).** *Fix:* one `GrpcChannel` per fixture in
-  `[OneTimeSetUp]`, `ShutdownAsync()` + `Dispose()` in `[OneTimeTearDown]`.
+  `[OneTimeSetUp]`, `Dispose()` in `[OneTimeTearDown]`.
 - **Hardcoding the target / committing the token.** *Fix:* env, read lazily, never logged; bearer via
   `qa-dotnet:test-login-tokens`. Reaching for this skill for **load** → `qa-dotnet:load-testing`; for a
   **Protobuf contract** → `qa-dotnet:api-contract-testing`.

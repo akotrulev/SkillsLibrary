@@ -90,7 +90,8 @@ These sections live in `references/details.md` — **read it when the task touch
 - Never log a token. Treat the `AccessToken` as a secret in flight.
 
 ### Stashing
-- API tests: inject the provider into the client; set `request.Headers.Authorization = new("Bearer", token)`.
+- API tests: the fixture takes the token from `Tokens.M2M` or `Tokens.TestUser` and gives it to the client's constructor. A client never mints one.
+- A test proves what the identity may do, never that the token works: a `200` with a valid token is no test.
 - UI tests: the **token body of `AuthSetup`** — the root-namespace `[SetUpFixture]` from `qa/dotnet/skills/ui-test-author/playwright` (`references/lifecycle.md` §7) — mints once, seeds the storage your SPA reads at **`BASE_URL`'s origin**, checks the app accepted it, and saves the state to the same `<WorkDirectory>/auth-user.json` (`AuthSetup.UserState`) the UI-login body writes. Fixtures point at it in `ContextOptions()`; nothing else changes.
 - **A storage state carries cookies and `localStorage`** — IndexedDB only with `IndexedDB = true` [1.51], **never `sessionStorage`**, and never a token the app keeps only in memory (the Auth0 SPA SDK's default `cacheLocation: 'memory'`). Such an app signs in through the UI body instead (table in `references/details.md`).
 
@@ -109,5 +110,5 @@ These sections live in `references/details.md` — **read it when the task touch
 1. Read the test project (`.csproj`, existing fixtures) for house style and NUnit conventions.
 2. Confirm `Auth0.AuthenticationApi` is referenced (`dotnet add package Auth0.AuthenticationApi`).
 3. Confirm the env vars are wired into the test environment (CI secret store / launch profile), **not** committed: `AUTH0_DOMAIN`, `AUTH0_AUDIENCE`, `AUTH0_M2M_CLIENT_ID/SECRET`, for ROPG `AUTH0_ROPG_CLIENT_ID`, `AUTH0_TEST_USERNAME/PASSWORD`, `AUTH0_REALM`, for device-code `AUTH0_DEVICE_CLIENT_ID`, and `BASE_URL` for UI seeding.
-4. Generate `Auth0Config.cs`, `CachedTokenProvider.cs`, `Tokens.cs`, plus the consumer wiring (API client header and/or the token body of `AuthSetup`).
-5. Run the cache unit tests anywhere (offline); run the live token tests with the secrets present.
+4. Generate `Auth0Config.cs`, `CachedTokenProvider.cs`, `Tokens.cs`, plus the consumer wiring (the fixture's sign-in and/or the token body of `AuthSetup`).
+5. Run one test per grant with the secrets present. The plumbing gets no tests of its own.

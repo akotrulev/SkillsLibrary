@@ -8,7 +8,7 @@
 - Core pattern 1 — upload-assert (the SUT uploaded blob X)
 - Core pattern 2 — process-assert (the SUT processed a blob → side-effect Y)
 - Large-blob upload (block staging) — BlockBlobClient
-- SAS tokens — mint one, prove a credential-less client can use it
+- SAS tokens — prove a credential-less client can use one
 - Snapshots — assert the older content survives an overwrite
 - Access tiers — set and assert (the data-plane tier control)
 - Event Grid → Storage Queue notifications (the bridge to service-bus) — and the Azurite limitation
@@ -46,13 +46,14 @@ File-storage tests assert one of two things about a blob flow:
 
 ## Stack
 
-- Java 21, TestNG — async work joined to a result; no busy-waiting beyond Awaitility
+- Java 21, TestNG (its own `Assert` and `SoftAssert`) — async work joined to a result; no busy-waiting beyond Awaitility
 - `com.azure:azure-storage-blob` — `BlobServiceClient` (account-level), `BlobContainerClient` (container-level),
   `BlobClient` (per-blob CRUD + properties + SAS + snapshots + tier), `BlockBlobClient` (block staging for large
   blobs). `com.azure:azure-storage-queue` only for the Event-Grid → Storage-Queue notification bridge
   (cross-link `service-bus`).
-- `org.testcontainers:azure` (`AzuriteContainer`) — boots **Azurite** (the local Azure Storage emulator) and
-  surfaces the **well-known `devstoreaccount1` connection string** the `BlobServiceClient` is built from
+- `org.testcontainers:testcontainers-azure` (`org.testcontainers.azure.AzuriteContainer`) — boots **Azurite** (the local
+  Azure Storage emulator) and surfaces the **well-known `devstoreaccount1` connection string** the `BlobServiceClient` is
+  built from. On Testcontainers 1.x the artifact is `org.testcontainers:azure`; the class is the same
 - `org.awaitility:awaitility` — the bounded condition-wait for processing side-effects
 - The SUT's storage gateway is **constructor-injected** with the `BlobServiceClient` (or a `BlobContainerClient`
   / typed wrapper) and the container name — never a static client or a connection string read inside a `@Test`
@@ -60,7 +61,12 @@ File-storage tests assert one of two things about a blob flow:
 ```
 src/test/java/integration/
 ├── fixtures/
-│   └── BlobFixture.java         ← boots Azurite, creates the container(s), exposes the container client
+│   └── BlobFixture.java         ← boots Azurite, creates the container, exposes the container client, seeder and probe
+├── storage/
+│   ├── BlobSeeder.java          ← puts the input blob of a worker test in place
+│   ├── BlobProbe.java           ← test-side reader: properties, content, snapshots
+│   ├── BlobEventProbe.java      ← reads Event Grid events off a Storage Queue
+│   └── DownloadClient.java      ← opens a SAS URL without credentials
 └── InvoiceUploadTest.java
 ```
 
@@ -86,8 +92,8 @@ src/test/java/integration/
   blob exists with the expected size/content.
 - **SAS tokens (the presigned-URL analogue)** — `BlobServiceSasSignatureValues` + `BlobClient.generateSas(...)`
   produce a time-limited, signed query string; append it to `getBlobUrl()` for a URL a client with **no Azure
-  credentials** can `GET`/`PUT` directly. The test generates one (permissions, `expiryTime`) and exercises it
-  with the JDK `HttpClient` to prove it works — and asserts an *expired* one is rejected (403). `generateSas`
+  credentials** can `GET`/`PUT` directly. The SUT mints one (permissions, `expiryTime`); the test opens it with a client
+  that holds no credentials to prove it works — and asserts an *expired* one is rejected (403). `generateSas`
   needs the client's shared key, which it has when built from the Azurite connection string.
 - **Access tiers (the tiering control)** — `BlobClient.setAccessTier(AccessTier.HOT/COOL/COLD/ARCHIVE)` moves a
   blob between storage tiers; assert via `getProperties().getAccessTier()`. This is the **data-plane**,
@@ -106,7 +112,7 @@ src/test/java/integration/
   Grid event; routed to a **Storage Queue**, an upload produces a downstream queue message the test asserts (the
   bridge — the Azure parallel to `s3`'s S3 → SQS, cross-link `qa-java:messaging-testing` `service-bus`).
   **The headline `azure-blob` divergence: Azurite does NOT emit Event Grid events** — so this test runs against a real
-  Azure test account, or locally asserts the **subscription wiring config** only. Flagged honestly below.
+  Azure test account, and locally the SUT's own effect is asserted instead. Flagged honestly below.
 
 ## Local store for tests — Azurite (well-known connection string)
 
@@ -115,19 +121,30 @@ There is no in-memory Azure Blob. For deterministic local + CI tests, run **Azur
 serves Blob (and Queue/Table) storage. Build the `BlobServiceClient` from the **well-known Azurite
 `devstoreaccount1` connection string** the Testcontainers module surfaces. Unlike S3 against LocalStack there is
 **no force-path-style gotcha** — the connection string already carries the path-style emulator endpoint. The
-`org.testcontainers:azure` module's `AzuriteContainer` boots the container, owns the readiness wait, and
+`testcontainers-azure` module's `AzuriteContainer` boots the container, owns the readiness wait, and
 surfaces the connection string. Reuse the standard Testcontainers fixture discipline (boot once per
 fixture; **never `Thread.sleep` for readiness**). **Create the container in fixture setup** through the SDK.
+
+Four things in the fixture carry a reason:
+
+- **The image tag is pinned, never `latest`**, and the module owns the readiness wait.
+- **`--skipApiVersionCheck`**: the SDK sends the newest API version it knows, and an Azurite released before it refuses
+  every call (`The API version … is not supported by Azurite`). With the flag, a package update does not break the suite.
+  `AzuriteContainer` writes its own command when it starts, so `withCommand` is lost; the create-command modifier runs
+  after that and gives the whole command, hosts included.
+- **The container name is unique per fixture**, so parallel suites never see each other's blobs.
+- **The connection string holds the dev account's key.** It is public, and it is still never logged: the habit is what
+  protects the real one.
 
 ```java
 package integration.fixtures;
 
 import com.azure.storage.blob.BlobContainerClient;
-import com.azure.storage.blob.BlobServiceClient;
 import com.azure.storage.blob.BlobServiceClientBuilder;
 import com.azure.storage.blob.models.BlobItem;
 import com.azure.storage.blob.models.DeleteSnapshotsOptionType;
-import com.azure.storage.blob.models.ListBlobsOptions;
+import integration.storage.BlobProbe;
+import integration.storage.BlobSeeder;
 import org.testcontainers.azure.AzuriteContainer;
 import org.testcontainers.utility.DockerImageName;
 import org.testng.annotations.AfterClass;
@@ -136,28 +153,25 @@ import org.testng.annotations.BeforeClass;
 import java.util.UUID;
 
 public abstract class BlobFixture {
+    private final AzuriteContainer azurite =
+            new AzuriteContainer(DockerImageName.parse("mcr.microsoft.com/azure-storage/azurite:3.31.0"))
+                    .withCreateContainerCmdModifier(command -> command.withCmd("azurite", "--skipApiVersionCheck",
+                            "--blobHost", "0.0.0.0", "--queueHost", "0.0.0.0", "--tableHost", "0.0.0.0"));
 
-    // Pin the image tag, never `latest`. The module declares its own readiness wait strategy.
-    private final AzuriteContainer azurite = new AzuriteContainer(
-            DockerImageName.parse("mcr.microsoft.com/azure-storage/azurite:3.31.0"));
-
-    protected BlobServiceClient service;
     protected BlobContainerClient container;
-    protected String containerName;
+    protected BlobSeeder seeder;
+    protected BlobProbe blobs;
 
     @BeforeClass(alwaysRun = true)
     public void startStore() {
         azurite.start();
-
-        // The module surfaces the well-known devstoreaccount1 connection string (dev key included — never logged).
-        service = new BlobServiceClientBuilder()
+        container = new BlobServiceClientBuilder()
                 .connectionString(azurite.getConnectionString())
-                .buildClient();
-
-        // Uniquely named container per fixture → independent, parallel-safe.
-        containerName = "orders-" + UUID.randomUUID().toString().replace("-", "");
-        container = service.getBlobContainerClient(containerName);
+                .buildClient()
+                .getBlobContainerClient("orders-" + UUID.randomUUID());
         container.createIfNotExists();
+        seeder = new BlobSeeder(container);
+        blobs = new BlobProbe(container);
     }
 
     @AfterClass(alwaysRun = true)
@@ -165,10 +179,8 @@ public abstract class BlobFixture {
         azurite.stop();
     }
 
-    // Independent tests: empty the container (blobs + snapshots) so each starts clean.
     protected void emptyContainer() {
-        ListBlobsOptions opts = new ListBlobsOptions().setPrefix("");
-        for (BlobItem item : container.listBlobs(opts, null)) {
+        for (BlobItem item : container.listBlobs()) {
             container.getBlobClient(item.getName())
                     .deleteIfExistsWithResponse(DeleteSnapshotsOptionType.INCLUDE, null, null, null);
         }
@@ -186,44 +198,117 @@ public abstract class BlobFixture {
 > connection-string client; with `DefaultAzureCredential` mint a **user-delegation SAS** via
 > `getUserDelegationKey` instead.)
 
+The seeder puts an input blob in place; the probe reads what the system under test wrote:
+
+```java
+package integration.storage;
+
+import com.azure.core.util.BinaryData;
+import com.azure.storage.blob.BlobContainerClient;
+import com.azure.storage.blob.models.BlobHttpHeaders;
+import com.azure.storage.blob.options.BlobParallelUploadOptions;
+
+public final class BlobSeeder {
+    private final BlobContainerClient container;
+
+    public BlobSeeder(BlobContainerClient container) {
+        this.container = container;
+    }
+
+    public void upload(String name, byte[] content, String contentType) {
+        BlobParallelUploadOptions options = new BlobParallelUploadOptions(BinaryData.fromBytes(content))
+                .setHeaders(new BlobHttpHeaders().setContentType(contentType));
+        container.getBlobClient(name).uploadWithResponse(options, null, null);
+    }
+}
+```
+
+```java
+package integration.storage;
+
+import com.azure.storage.blob.BlobContainerClient;
+import com.azure.storage.blob.models.BlobItem;
+import com.azure.storage.blob.models.BlobListDetails;
+import com.azure.storage.blob.models.BlobProperties;
+import com.azure.storage.blob.models.ListBlobsOptions;
+
+import java.util.List;
+import java.util.Objects;
+
+public final class BlobProbe {
+    private final BlobContainerClient container;
+
+    public BlobProbe(BlobContainerClient container) {
+        this.container = container;
+    }
+
+    public BlobProperties properties(String name) {
+        return container.getBlobClient(name).getProperties();
+    }
+
+    public boolean exists(String name) {
+        return container.getBlobClient(name).exists();
+    }
+
+    public byte[] readBytes(String name) {
+        return container.getBlobClient(name).downloadContent().toBytes();
+    }
+
+    public List<String> readSnapshots(String name) {
+        ListBlobsOptions withSnapshots = new ListBlobsOptions()
+                .setPrefix(name)
+                .setDetails(new BlobListDetails().setRetrieveSnapshots(true));
+        return container.listBlobs(withSnapshots, null).stream()
+                .map(BlobItem::getSnapshot)
+                .filter(Objects::nonNull)
+                .map(snapshot -> container.getBlobClient(name).getSnapshotClient(snapshot).downloadContent().toString())
+                .toList();
+    }
+}
+```
+
 ## Core pattern 1 — upload-assert (the SUT uploaded blob X)
 
 The SUT uploads; the test asserts the blob **exists** at the expected name with the right content-type and
-metadata (HEAD via `getProperties`), then reads the body to assert content. `getProperties` throws
+metadata (HEAD via `getProperties`, no body), then reads the body to assert content. `getProperties` throws
 `BlobStorageException` with `getStatusCode() == 404` when the blob is absent — so a clean "does it exist" check
-is `exists()` or a `getProperties` that doesn't throw.
+is `exists()` or a `getProperties` that doesn't throw. Azure does **not** infer the content-type from the `.pdf` suffix,
+which is why it is asserted.
+
+`InvoiceStore` is production code, constructor-injected with the container client, and the invoice comes from the builder
+of `qa-java:test-data-builder`:
 
 ```java
 public class InvoiceUploadTest extends BlobFixture {
-
-    private InvoiceStore sut;   // production code, constructor-injected with the container client
+    private InvoiceStore sut;
 
     @BeforeMethod(alwaysRun = true)
-    public void setUp() {
-        emptyContainer();                       // independent tests — start from empty
-        sut = new InvoiceStore(container);      // constructor injection — no static client
+    public void startFromEmpty() {
+        emptyContainer();
+        sut = new InvoiceStore(container);
     }
 
     @Test
-    public void Should_store_the_invoice_pdf_When_an_invoice_is_finalised() {
-        Invoice invoice = Invoices.finalised().withNumber("INV-1001").build();   // builder (qa/java/skills/test-data-builder)
+    public void Should_StoreTheInvoiceAsPdf_When_AnInvoiceIsFinalised() {
+        Invoice invoice = Invoices.finalised().withNumber("INV-1001").build();
 
-        sut.save(invoice);                                                       // SUT uploads the blob
+        sut.save(invoice);
 
-        // HEAD = the cheap existence + shape probe.
-        BlobProperties props = container.getBlobClient("invoices/INV-1001.pdf").getProperties();
-        assertThat(props.getContentType()).isEqualTo("application/pdf");         // Azure does NOT infer this
-        assertThat(props.getMetadata()).containsEntry("invoiceNumber", "INV-1001");
+        BlobProperties stored = blobs.properties("invoices/INV-1001.pdf");
+        SoftAssert softly = new SoftAssert();
+        softly.assertEquals(stored.getContentType(), "application/pdf", "content type");
+        softly.assertEquals(stored.getMetadata().get("invoiceNumber"), "INV-1001", "invoice number in the metadata");
+        softly.assertAll();
     }
 
     @Test
-    public void Should_write_the_exact_pdf_bytes_When_storing() {
+    public void Should_StoreTheRenderedPdf_When_AnInvoiceIsFinalised() {
         Invoice invoice = Invoices.finalised().withNumber("INV-1002").build();
 
         sut.save(invoice);
 
-        byte[] stored = container.getBlobClient("invoices/INV-1002.pdf").downloadContent().toBytes();
-        assertThat(stored).isEqualTo(invoice.renderedPdf());   // one logical assertion: the stored bytes
+        byte[] stored = blobs.readBytes("invoices/INV-1002.pdf");
+        Assert.assertEquals(stored, invoice.renderedPdf(), "stored bytes of INV-1002");
     }
 }
 ```
@@ -232,142 +317,202 @@ public class InvoiceUploadTest extends BlobFixture {
 
 Here the SUT is a **worker**: it watches a container (or is driven by a blob event), processes an uploaded blob,
 and produces an observable side-effect — a DB row, a *derived* blob (a thumbnail), or a notification. The
-side-effect is eventually consistent, so **seed the input blob, then wait on a condition with Awaitility**.
+side-effect is eventually consistent, so **seed the input blob, then wait on a condition with Awaitility**: the derived
+blob, for which `blobs.exists` answers `false` until it is there. The worker is already running when the test starts.
 This reuses `qa-java:db-connection`'s discipline.
 
 ```java
 @Test
-public void Should_produce_a_thumbnail_blob_When_an_image_is_uploaded() {
-    // 1. Seed the input blob the worker watches.
-    container.getBlobClient("uploads/cat.png").uploadWithResponse(
-            new BlobParallelUploadOptions(BinaryData.fromBytes(SampleImages.png1024()))
-                    .setHeaders(new BlobHttpHeaders().setContentType("image/png")),
-            null, null);
+public void Should_WriteAThumbnail_When_AnImageIsUploaded() {
+    seeder.upload("uploads/cat.png", SampleImages.png1024(), "image/png");
 
-    // 2. The SUT worker picks it up and writes a derived blob.
-
-    // 3. Wait on the SIDE-EFFECT, not on a clock. Awaitility polls until the derived blob exists (or times out).
-    await().atMost(Duration.ofSeconds(10)).pollInterval(Duration.ofMillis(200))
-           .until(() -> container.getBlobClient("thumbnails/cat.png").exists());
-
-    BlobProperties thumb = container.getBlobClient("thumbnails/cat.png").getProperties();
-    assertThat(thumb.getContentType()).isEqualTo("image/png");   // one logical assertion: the derived blob
+    await("thumbnail of cat.png").atMost(Duration.ofSeconds(10)).pollInterval(Duration.ofMillis(200))
+            .until(() -> blobs.exists("thumbnails/cat.png"));
+    BlobProperties thumbnail = blobs.properties("thumbnails/cat.png");
+    Assert.assertEquals(thumbnail.getContentType(), "image/png", "content type of the thumbnail");
 }
 ```
 
-> `Awaitility` polls *until the condition holds*, then returns; it **fails** if the condition never holds inside
-> the timeout. That is the difference from a bare `Thread.sleep(5000)`, which races the worker and is slow even
-> when the work finished early. **No `Thread.sleep` as an assertion wait — ever.**
+> `await()` is `org.awaitility.Awaitility.await`. It polls *until the condition holds*, then returns; it **fails** with
+> the alias if the condition never holds inside the timeout. That is the difference from a bare `Thread.sleep(5000)`,
+> which races the worker and is slow even when the work finished early. **No `Thread.sleep` as an assertion wait — ever.**
 
 ## Large-blob upload (block staging) — `BlockBlobClient`
 
 For large blobs, `BlobClient.upload(...)` already chunks automatically via `ParallelTransferOptions`. The
-explicit **block-staging** API (the multipart analogue) stages numbered blocks then commits them into one blob —
-useful when the SUT assembles a blob from parts. The assertion is unchanged: the assembled blob exists with the
-expected size.
+explicit **block-staging** API (the multipart analogue) stages numbered blocks then commits them into one blob, which a
+SUT needs when it assembles a blob from parts. Block ids are base64 and all of equal length. The gateway, shown for the
+calls it makes:
 
 ```java
-@Test
-public void Should_upload_a_large_blob_in_blocks_When_staging_and_committing() {
-    byte[] bytes = LargePayloads.ofSize(12 * 1024 * 1024);   // 12 MB → multiple blocks
-    BlockBlobClient blockBlob = container.getBlobClient("backups/db-2026-06.dump").getBlockBlobClient();
+import com.azure.storage.blob.BlobContainerClient;
+import com.azure.storage.blob.models.BlobHttpHeaders;
+import com.azure.storage.blob.options.BlockBlobCommitBlockListOptions;
+import com.azure.storage.blob.specialized.BlockBlobClient;
 
-    new BlockUploader(blockBlob).upload(bytes, 4 * 1024 * 1024, "application/octet-stream");   // 4 MB blocks
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.List;
+import java.util.UUID;
 
-    BlobProperties props = blockBlob.getProperties();
-    assertThat(props.getBlobSize()).isEqualTo((long) bytes.length);   // assembled blob is the full size
-    // NB: don't assert getContentMd5() == MD5(bytes) on a staged blob — it isn't auto-computed for block commits.
-}
-```
+public final class ExportStore {
+    private static final int BLOCK_SIZE = 4 * 1024 * 1024;
 
-`BlockUploader` holds the staging loop, so the test body stays linear:
+    private final BlobContainerClient container;
 
-```java
-public final class BlockUploader {
+    public ExportStore(BlobContainerClient container) {
+        this.container = container;
+    }
 
-    private final BlockBlobClient blob;
-
-    public BlockUploader(BlockBlobClient blob) { this.blob = blob; }
-
-    /** Stages `bytes` as numbered blocks of `blockSize`, then commits them into one blob. Block ids are
-     *  equal-length base64 strings, as the service requires. */
-    public void upload(byte[] bytes, int blockSize, String contentType) {
+    public void save(String name, byte[] content) {
+        BlockBlobClient blob = container.getBlobClient(name).getBlockBlobClient();
         List<String> blockIds = new ArrayList<>();
-        for (int offset = 0; offset < bytes.length; offset += blockSize) {
-            String id = Base64.getEncoder().encodeToString(UUID.randomUUID().toString().getBytes());
-            int length = Math.min(blockSize, bytes.length - offset);
-            blob.stageBlock(id, new ByteArrayInputStream(bytes, offset, length), length);
+        for (int offset = 0; offset < content.length; offset += BLOCK_SIZE) {
+            String id = Base64.getEncoder().encodeToString(UUID.randomUUID().toString().getBytes(StandardCharsets.UTF_8));
+            int length = Math.min(BLOCK_SIZE, content.length - offset);
+            blob.stageBlock(id, new ByteArrayInputStream(content, offset, length), length);
             blockIds.add(id);
         }
         blob.commitBlockListWithResponse(new BlockBlobCommitBlockListOptions(blockIds)
-                .setHeaders(new BlobHttpHeaders().setContentType(contentType)), null, null);
+                .setHeaders(new BlobHttpHeaders().setContentType("application/octet-stream")), null, null);
     }
 }
 ```
 
+The rule is that nothing is lost between the blocks. The payload is no multiple of the block size, so a store that drops
+the last, short block fails:
+
+```java
+@Test
+public void Should_StoreTheWholeExport_When_ItIsUploadedInBlocks() {
+    byte[] export = LargePayloads.ofSize(12_000_000);
+
+    new ExportStore(container).save("backups/db-2026-06.dump", export);
+
+    BlobProperties stored = blobs.properties("backups/db-2026-06.dump");
+    Assert.assertEquals(stored.getBlobSize(), 12_000_000L, "size of the stored export");
+}
+```
+
+Never assert `getContentMd5() == MD5(bytes)` here: it isn't auto-computed for block commits.
 
 > For the common "just upload a big stream" case, prefer `container.getBlobClient(name).upload(BinaryData, true)`
 > with `ParallelTransferOptions` — the SDK stages + commits for you. Hand-drive `stageBlock`/`commitBlockList`
 > only when the SUT itself does.
 
-## SAS tokens — mint one, prove a credential-less client can use it
+## SAS tokens — prove a credential-less client can use one
 
-`BlobServiceSasSignatureValues` + `generateSas` build a time-limited, signed query string. The test mints one,
-appends it to the blob URL, and exercises it with the JDK **`HttpClient`** (no Azure creds) to prove the
-round-trip — then asserts an **expired** one is rejected.
+`BlobServiceSasSignatureValues` + `generateSas` build a time-limited, signed query string, which goes behind the blob's
+URL. The SUT mints it, and its lifetime is configuration:
 
 ```java
-@Test
-public void Should_let_a_client_download_via_a_sas_url() throws Exception {
-    BlobClient blob = container.getBlobClient("reports/q2.csv");
-    blob.uploadWithResponse(new BlobParallelUploadOptions(BinaryData.fromString("id,total\n1,1999"))
-            .setHeaders(new BlobHttpHeaders().setContentType("text/csv")), null, null);
+import com.azure.storage.blob.BlobClient;
+import com.azure.storage.blob.BlobContainerClient;
+import com.azure.storage.blob.sas.BlobSasPermission;
+import com.azure.storage.blob.sas.BlobServiceSasSignatureValues;
 
-    String sas = blob.generateSas(new BlobServiceSasSignatureValues(
-            OffsetDateTime.now().plusMinutes(5), new BlobSasPermission().setReadPermission(true)));
+import java.net.URI;
+import java.time.Duration;
+import java.time.OffsetDateTime;
 
-    HttpResponse<String> resp = HttpClient.newHttpClient().send(
-            HttpRequest.newBuilder(URI.create(blob.getBlobUrl() + "?" + sas)).GET().build(),
-            HttpResponse.BodyHandlers.ofString());
-    assertThat(resp.body()).contains("1,1999");   // credential-less client used the signed URL
+public final class ReportLinks {
+    private final BlobContainerClient container;
+    private final Duration lifetime;
+
+    public ReportLinks(BlobContainerClient container, Duration lifetime) {
+        this.container = container;
+        this.lifetime = lifetime;
+    }
+
+    public URI create(String name) {
+        BlobClient blob = container.getBlobClient(name);
+        String sas = blob.generateSas(new BlobServiceSasSignatureValues(
+                OffsetDateTime.now().plus(lifetime), new BlobSasPermission().setReadPermission(true)));
+        return URI.create(blob.getBlobUrl() + "?" + sas);
+    }
 }
+```
 
-@Test
-public void Should_reject_an_expired_sas_url() throws Exception {
-    BlobClient blob = container.getBlobClient("reports/q2.csv");
-    blob.upload(BinaryData.fromString("x"), true);
+The test opens the link the way a customer does, with a client that holds **no Azure credentials**:
 
-    String sas = blob.generateSas(new BlobServiceSasSignatureValues(
-            OffsetDateTime.now().minusSeconds(1), new BlobSasPermission().setReadPermission(true)));   // expired
+```java
+package integration.storage;
 
-    // Awaitility waits past expiry on a CONDITION (a 403), not a fixed sleep.
-    await().atMost(Duration.ofSeconds(5)).pollInterval(Duration.ofMillis(200)).until(() ->
-            HttpClient.newHttpClient().send(
-                    HttpRequest.newBuilder(URI.create(blob.getBlobUrl() + "?" + sas)).GET().build(),
-                    HttpResponse.BodyHandlers.discarding()).statusCode() == 403);
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+
+public final class DownloadClient {
+    private final HttpClient http = HttpClient.newHttpClient();
+
+    public Download get(URI link) throws IOException, InterruptedException {
+        HttpResponse<String> response =
+                http.send(HttpRequest.newBuilder(link).GET().build(), HttpResponse.BodyHandlers.ofString());
+        return new Download(response.statusCode(), response.body());
+    }
+
+    public record Download(int status, String body) {
+    }
+}
+```
+
+Two rules rest on it: the link opens the report, and it stops working. The second is staged with a lifetime of one
+second, and the test waits until the link is refused. A link signed with an expiry in the past is no substitute:
+production never mints one.
+
+```java
+public class ReportLinkTest extends BlobFixture {
+    private final DownloadClient customer = new DownloadClient();
+
+    @BeforeMethod(alwaysRun = true)
+    public void stageReport() {
+        emptyContainer();
+        seeder.upload("reports/q2.csv", "id,total\n1,1999".getBytes(StandardCharsets.UTF_8), "text/csv");
+    }
+
+    @Test
+    public void Should_DownloadTheReport_When_TheLinkIsOpened() throws Exception {
+        URI link = new ReportLinks(container, Duration.ofMinutes(5)).create("reports/q2.csv");
+
+        DownloadClient.Download report = customer.get(link);
+
+        SoftAssert softly = new SoftAssert();
+        softly.assertEquals(report.status(), HttpURLConnection.HTTP_OK, "status of the download");
+        softly.assertEquals(report.body(), "id,total\n1,1999", "downloaded report");
+        softly.assertAll();
+    }
+
+    @Test
+    public void Should_RefuseTheDownload_When_TheLinkHasExpired() {
+        URI link = new ReportLinks(container, Duration.ofSeconds(1)).create("reports/q2.csv");
+
+        await().atMost(Duration.ofSeconds(10)).pollInterval(Duration.ofMillis(250)).untilAsserted(() ->
+                Assert.assertEquals(customer.get(link).status(), HttpURLConnection.HTTP_FORBIDDEN, "status of the expired link"));
+    }
 }
 ```
 
 ## Snapshots — assert the older content survives an overwrite
 
-Snapshot a blob, overwrite the base, and assert the snapshot still serves the older content (the data-plane
-analogue of S3 versioning that Azurite supports).
+A snapshot is a point-in-time copy that outlives an overwrite of its base blob (the data-plane analogue of S3 versioning
+that Azurite supports). The rule that rests on it: an amended contract does not wipe the one that was signed.
+`ContractStore` calls `createSnapshot` before it overwrites; the probe lists the snapshots of the blob with
+`BlobListDetails.setRetrieveSnapshots(true)` and reads each with `getSnapshotClient`.
 
 ```java
 @Test
-public void Should_keep_the_older_content_When_a_snapshotted_blob_is_overwritten() {
-    BlobClient blob = container.getBlobClient("config/app.json");
-    blob.upload(BinaryData.fromString("{\"v\":1}"), true);
+public void Should_KeepTheSignedContract_When_ItIsAmended() {
+    ContractStore contracts = new ContractStore(container);
+    contracts.save("C-1001", "signed terms");
 
-    String snapshot = blob.createSnapshot().getSnapshotId();   // point-in-time copy of v1
+    contracts.save("C-1001", "amended terms");
 
-    blob.upload(BinaryData.fromString("{\"v\":2}"), true);     // base now v2
-
-    // The base serves the new content; the snapshot still serves the old.
-    String current = blob.downloadContent().toString();
-    String oldCopy = blob.getSnapshotClient(snapshot).downloadContent().toString();
-    assertThat(current).isEqualTo("{\"v\":2}");
-    assertThat(oldCopy).isEqualTo("{\"v\":1}");   // snapshot retained the older version
+    List<String> kept = blobs.readSnapshots("contracts/C-1001.txt");
+    Assert.assertEquals(kept, List.of("signed terms"), "snapshots of C-1001");
 }
 ```
 
@@ -381,15 +526,13 @@ transition.
 
 ```java
 @Test
-public void Should_move_a_blob_to_the_cool_tier() {
-    BlobClient blob = container.getBlobClient("archive/2025-report.csv");
-    blob.upload(BinaryData.fromString("id,total\n1,1999"), true);
+public void Should_MoveTheReportToTheCoolTier_When_ItIsArchived() {
+    seeder.upload("reports/2025.csv", "id,total\n1,1999".getBytes(StandardCharsets.UTF_8), "text/csv");
 
-    blob.setAccessTier(AccessTier.COOL);
+    new ReportArchive(container).archive("reports/2025.csv");
 
-    assertThat(container.getBlobClient("archive/2025-report.csv").getProperties().getAccessTier())
-            .isEqualTo(AccessTier.COOL);   // tier round-trips
-    // Do NOT try to assert a lifecycle policy actually tiered/expired a blob — that runs daily; out of a test's reach.
+    BlobProperties archived = blobs.properties("reports/2025.csv");
+    Assert.assertEquals(archived.getAccessTier(), AccessTier.COOL, "tier of the archived report");
 }
 ```
 
@@ -402,29 +545,93 @@ asserts the downstream queue message — the Azure parallel to `s3`'s S3 → SQS
 > the emulator, so this end-to-end test **cannot run against Azurite**. Two honest options:
 > 1. **Run it against a real Azure test account** with a blob event subscription routing to a Storage Queue
 >    (the code below) — receive the queue message and assert it names the blob.
-> 2. **Locally, assert the wiring config only** (the event-subscription / queue binding exists and points at the
->    right queue) and assert the SUT's downstream effect directly via the process-assert pattern above.
+> 2. **Locally, assert the SUT's downstream effect directly** via the process-assert pattern above, and leave the
+>    event-subscription / queue binding to the infrastructure code's own checks.
 >
 > Cross-link the s3 sibling's S3 → SQS section as the conceptual parallel, and `qa-java:messaging-testing`
 > for the Azure-native messaging downstream.
 
+The queue probe deletes what it reads and returns typed events. **Event Grid puts its events on a Storage Queue
+base64-encoded**, and `QueueClient` decodes nothing by default, so the client that is handed to the probe sets
+`messageEncoding`. An event has more fields than the test reads, so the record ignores the rest:
+
 ```java
-// Against a REAL Azure test account (NOT Azurite): a BlobCreated event is routed to a Storage Queue.
-@Test(groups = "realAzureAccount")   // excluded from the Azurite-only CI run
-public void Should_fire_a_storage_queue_message_When_a_blob_is_created() {
-    // The blob event subscription → Storage Queue is provisioned out-of-band (IaC). Here we just receive.
-    QueueClient queue = new QueueClientBuilder()
-            .connectionString(realAccountConnectionString).queueName("blob-events").buildClient();
+package integration.storage;
 
-    container.getBlobClient("incoming/order.json").upload(BinaryData.fromString("{}"), true);
+import com.azure.storage.queue.QueueClient;
+import com.azure.storage.queue.models.QueueMessageItem;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
-    // Poll the queue on a CONDITION (the message arriving), not a sleep — Event Grid delivery is eventual.
-    await().atMost(Duration.ofSeconds(30)).pollInterval(Duration.ofSeconds(1)).untilAsserted(() -> {
-        QueueMessageItem msg = queue.receiveMessage();
-        assertThat(msg).isNotNull();
-        assertThat(msg.getBody().toString()).contains("incoming/order.json");   // the event names the blob
-        queue.deleteMessage(msg.getMessageId(), msg.getPopReceipt());
-    });
+import java.io.IOException;
+import java.time.Duration;
+import java.util.Optional;
+
+import static org.awaitility.Awaitility.await;
+
+public final class BlobEventProbe {
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private final QueueClient queue;
+
+    public BlobEventProbe(QueueClient queue) {
+        this.queue = queue;
+    }
+
+    public BlobEvent receive(String blobName, Duration timeout) {
+        return await("event for " + blobName).atMost(timeout).pollInterval(Duration.ofSeconds(1))
+                .until(this::next, event -> event.filter(e -> e.subject().endsWith("/blobs/" + blobName)).isPresent())
+                .orElseThrow();
+    }
+
+    private Optional<BlobEvent> next() throws IOException {
+        QueueMessageItem message = queue.receiveMessage();
+        if (message == null) {
+            return Optional.empty();
+        }
+        queue.deleteMessage(message.getMessageId(), message.getPopReceipt());
+        return Optional.of(MAPPER.readValue(message.getBody().toBytes(), BlobEvent.class));
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record BlobEvent(String eventType, String subject) {
+    }
+}
+```
+
+The fixture points at the real account, whose endpoints come from the environment (`TestAccount`), and the subscription is
+provisioned out-of-band (IaC). The group keeps the class out of the Azurite-only CI run. Event Grid delivery is eventual,
+so the wait is a condition on the queue, and it looks for **this** test's blob: other runs write to the same account.
+
+```java
+@Test(groups = "realAzureAccount")
+public class OrderFileTest {
+    private final String orderId = "ORD-" + UUID.randomUUID();
+    private BlobContainerClient container;
+    private BlobEventProbe events;
+
+    @BeforeClass(alwaysRun = true)
+    public void connectToTheTestAccount() {
+        DefaultAzureCredential credential = new DefaultAzureCredentialBuilder().build();
+        container = new BlobContainerClientBuilder()
+                .endpoint(TestAccount.ordersContainerUrl()).credential(credential).buildClient();
+        events = new BlobEventProbe(new QueueClientBuilder()
+                .endpoint(TestAccount.blobEventsQueueUrl()).credential(credential)
+                .messageEncoding(QueueMessageEncoding.BASE64).buildClient());
+    }
+
+    @AfterMethod(alwaysRun = true)
+    public void deleteOrderFile() {
+        container.getBlobClient("incoming/" + orderId + ".json").deleteIfExists();
+    }
+
+    @Test
+    public void Should_AnnounceTheOrderFile_When_ItIsAccepted() {
+        new OrderFileStore(container).save(orderId, "{}");
+
+        BlobEventProbe.BlobEvent announced = events.receive("incoming/" + orderId + ".json", Duration.ofSeconds(30));
+        Assert.assertEquals(announced.eventType(), "Microsoft.Storage.BlobCreated", "event for " + orderId);
+    }
 }
 ```
 
@@ -441,7 +648,7 @@ public void Should_fire_a_storage_queue_message_When_a_blob_is_created() {
   bytes; only a single-shot `upload` auto-sets content-MD5.
 - **Expecting Azurite to fire Event Grid events.** Azurite has **no Event Grid** — the blob-event → queue test
   won't trigger locally. *Fix:* run that test against a real test account (`groups = "realAzureAccount"`,
-  excluded from the Azurite CI run), or assert the wiring config + the SUT effect directly.
+  excluded from the Azurite CI run), or assert the SUT effect directly.
 - **Trying to assert lifecycle-policy *execution*.** Auto-tier/expire runs on a ~daily management-plane cadence;
   a test can't wait for it (and Azurite doesn't implement it). *Fix:* assert the **access tier** directly
   (`setAccessTier` → `getProperties`) for the data-plane control; round-trip the **policy config** against a
@@ -462,28 +669,25 @@ public void Should_fire_a_storage_queue_message_When_a_blob_is_created() {
 
 ## Examples
 
-**End-to-end: an upload → process → derived-blob flow.**
+**End-to-end: an upload that the worker refuses, with the whole life of the test in one class.** The worker of pattern 2
+moves a file that is not an image to `quarantine/`.
 
 ```java
 public class ImageProcessingTest extends BlobFixture {
-
     @BeforeMethod(alwaysRun = true)
-    public void setUp() { emptyContainer(); }   // independent tests — start from empty
+    public void startFromEmpty() {
+        emptyContainer();
+    }
 
     @Test
-    public void Should_write_a_thumbnail_When_an_image_is_uploaded() {
-        // The SUT worker is wired: BlobCreated → worker → writes thumbnails/<name>.
-        container.getBlobClient("uploads/photo.png").uploadWithResponse(
-                new BlobParallelUploadOptions(BinaryData.fromBytes(SampleImages.png1024()))
-                        .setHeaders(new BlobHttpHeaders().setContentType("image/png")),
-                null, null);
+    public void Should_QuarantineTheUpload_When_ItIsNotAnImage() {
+        byte[] notAnImage = "not an image".getBytes(StandardCharsets.UTF_8);
+        seeder.upload("uploads/photo.png", notAnImage, "image/png");
 
-        // Wait on the derived blob (the condition-wait) — the worker runs async.
-        await().atMost(Duration.ofSeconds(15)).pollInterval(Duration.ofMillis(250))
-               .until(() -> container.getBlobClient("thumbnails/photo.png").exists());
-
-        BlobProperties thumb = container.getBlobClient("thumbnails/photo.png").getProperties();
-        assertThat(thumb.getContentType()).isEqualTo("image/png");   // derived blob produced
+        await("quarantined photo.png").atMost(Duration.ofSeconds(15)).pollInterval(Duration.ofMillis(250))
+                .until(() -> blobs.exists("quarantine/photo.png"));
+        byte[] quarantined = blobs.readBytes("quarantine/photo.png");
+        Assert.assertEquals(quarantined, notAnImage, "content of the quarantined file");
     }
 }
 ```
@@ -492,18 +696,22 @@ Lifecycle for this test:
 1. `@BeforeClass` (in `BlobFixture`) boots Azurite once and creates a **uniquely named container**; the
    container client is surfaced.
 2. `@BeforeMethod` empties the container so the test starts clean — tests stay independent and order-free.
-3. The test seeds an input blob; the running SUT worker produces a derived blob; the test **polls the HEAD of
-   the derived blob with Awaitility** and asserts it exists with the right content-type.
+3. The test seeds an input blob; the running SUT worker moves it; the test **polls for the new blob with Awaitility** and
+   asserts its content.
 4. `@AfterClass` stops the container.
 
-**Test-data builder for blob payloads (4+ fields → builder, per the global rules).**
+**Test-data builder for blob payloads (4+ fields → builder, per the global rules).** `InvoiceBuilder` has `withNumber`,
+`withTotal`, `withCustomer`, `withRenderedPdf` and `build`; `qa-java:test-data-builder` shows how it is written.
 
 ```java
 public final class Invoices {
-    public static InvoiceBuilder finalised() { return new InvoiceBuilder().withStatus("Finalised"); }
+    private Invoices() {
+    }
+
+    public static InvoiceBuilder finalised() {
+        return new InvoiceBuilder().withStatus("Finalised");
+    }
 }
-// InvoiceBuilder.withNumber(...).withTotal(...).withCustomer(...).withRenderedPdf(...).build()
-// — see qa/java/skills/test-data-builder
 ```
 
 ## Rules (hard constraints)
@@ -523,10 +731,10 @@ public final class Invoices {
 - **Assert the access tier directly; assert lifecycle-policy *config* (not execution)** and only against a real
   account — Azurite doesn't implement lifecycle policies.
 - **Azurite emits no Event Grid events** — run the blob-event → queue test against a real account
-  (`groups = "realAzureAccount"`), or assert wiring + SUT effect locally.
+  (`groups = "realAzureAccount"`), or assert the SUT effect locally.
 - Prefer `exists()` / `getProperties()` over scanning `listBlobs` for single-blob existence.
 - Join async work to a result; `close()` what needs closing; no busy-waiting.
-- Test names `Should_X_When_Y`; one logical assertion per test; builders for 4+-field payloads; structured
+- Test names `Should_X_When_Y`, 70 characters at most; one logical assertion per test; builders for 4+-field payloads; structured
   logging; no secrets in code.
 
 ## Cross-references

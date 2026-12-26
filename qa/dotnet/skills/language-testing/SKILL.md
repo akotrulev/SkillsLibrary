@@ -37,12 +37,12 @@ hardcoded literal.**
 
 | Surface | What you're proving | Runner | Test shape |
 |---------|---------------------|--------|------------|
-| **Culture-pinned UI text** | The right translation renders for a culture | Playwright .NET | a fixture per culture (`[TestFixture("de-DE", "Europe/Berlin")]`) → `Expect(page.Heading).ToHaveTextAsync(T("home.title"))` |
+| **Culture-pinned UI text** | The right translation renders for a culture | Playwright .NET | a fixture per culture (`[TestFixture("de-DE", "Europe/Berlin")]`) → `Expect(page.Heading).ToHaveTextAsync(Catalog.T("home.title", Culture))` |
 | **Date / number / currency** | Culture-correct formatting | Playwright .NET | rendered `==` `value.ToString("C"/"D", culture)`; timezone pinned; clock frozen for relative times |
-| **Pseudo-localization** | No hardcoded strings; no truncation | Playwright .NET | `en-XA` fixture → every visible text carries the markers; no label overflows |
+| **Pseudo-localization** | No hardcoded strings; no truncation | Playwright .NET | `qps-ploc` fixture → every visible text carries the markers; no label overflows |
 | **RTL layout** | UI mirrors for RTL scripts | Playwright .NET | `ar-EG` fixture → `dir="rtl"` + the navigation on the right |
 | **Translation-key coverage** | Every resource set complete; no orphans | NUnit (static) | source keys vs each target: present, non-empty, no extras, same `{0}` set |
-| **ICU plural / select** | Plurals resolve per language | NUnit | ICU4N at the language's boundary counts |
+| **ICU plural / select** | The app's own message has every form its language needs | NUnit | the catalog's message at the language's boundary counts; ICU4N names its plural forms |
 | **Locale matrix** | All supported cultures pass one journey | Playwright .NET | `[TestFixtureSource]` over `SupportedLocales.All` |
 
 ## Stack
@@ -53,11 +53,12 @@ hardcoded literal.**
   **derives from that skill's `BaseTest`** — no `[OneTimeSetUp]` browser, no `Playwright.CreateAsync()`, no page
   shared by a fixture's tests. Tests reach the page through page objects.
 - **The culture is a fixture parameter.** `[TestFixture("de-DE", "Europe/Berlin")]` passes it to the
-  constructor; `ContextOptions()` amends `base.ContextOptions()` with `Locale` and `TimezoneId`.
-  `ContextTest` already defaults `Locale` to `en-US`, so the override sets it rather than building new
-  options. Several `[TestFixture]` rows on one class run as separate, parallel fixtures (`ParallelScope.Self`).
+  constructor and on to `LocalizedTest` (§1), whose `ContextOptions()` amends `base.ContextOptions()` with `Locale`
+  and `TimezoneId`. `ContextTest` already defaults `Locale` to `en-US`, so the override sets it rather than building
+  new options. Several `[TestFixture]` rows on one class run as separate, parallel fixtures (`ParallelScope.Self`).
 - The app's **own catalog** — `.resx` resources via `ResourceManager` (`Common.resx`, `Common.de.resx`,
-  `Common.ar.resx`); **`CultureInfo`** for formatting; **ICU4N** for plural categories the BCL doesn't model.
+  `Common.ar.resx`); **`CultureInfo`** for formatting; **ICU4N** for the plural categories the BCL
+  doesn't model.
 - The **supported-culture list** is one constant, `SupportedLocales.All`, reused by every matrix.
 
 ## The catalog + a test-side resolver
@@ -96,47 +97,52 @@ public static class SupportedLocales
 
 ## 1. Culture-pinned UI text — the locale fixture (idea #1)
 
+Every browser fixture of this skill derives from one small class that turns the fixture's arguments into a context:
+
 ```csharp
 using System.Globalization;
+using Microsoft.Playwright;
+
+namespace Example.UiTests.Support;
+
+public abstract class LocalizedTest(string locale, string timezoneId) : BaseTest
+{
+    protected CultureInfo Culture { get; } = CultureInfo.GetCultureInfo(locale);
+
+    protected TimeZoneInfo TimeZone { get; } = TimeZoneInfo.FindSystemTimeZoneById(timezoneId);
+
+    public override BrowserNewContextOptions ContextOptions()
+    {
+        BrowserNewContextOptions options = base.ContextOptions();
+        options.Locale = locale;
+        options.TimezoneId = timezoneId;
+        return options;
+    }
+}
+```
+
+The rule under test is "the shop speaks the visitor's language", proven on one page, not once per string: whether every string
+is translated is the static diff's job (§4b), and one screen's look is a manual case.
+
+```csharp
 using Example.UiTests.Pages;
 using Example.UiTests.Support;
-using Microsoft.Playwright;
 using NUnit.Framework;
 
 namespace Example.UiTests.Tests;
 
 [TestFixture("de-DE", "Europe/Berlin")]
 [TestFixture("ar-EG", "Africa/Cairo")]
-public class LandingI18nTests(string locale, string timezoneId) : BaseTest
+public sealed class LandingI18nTests(string locale, string timezoneId) : LocalizedTest(locale, timezoneId)
 {
-    private readonly CultureInfo _culture = CultureInfo.GetCultureInfo(locale);
-    private LandingPage _landing = null!;
-
-    public override BrowserNewContextOptions ContextOptions()
-    {
-        var options = base.ContextOptions();
-        options.Locale = locale;
-        options.TimezoneId = timezoneId;
-        return options;
-    }
-
-    [SetUp]
-    public void CreatePages() => _landing = new LandingPage(Page);
-
     [Test]
-    public async Task Should_RenderTheTranslatedHeading_When_TheCultureIsActive()
+    public async Task Should_SpeakTheVisitorsLanguage_When_TheBrowserAsksForIt()
     {
-        await _landing.OpenAsync();
+        LandingPage landing = new(Page);
 
-        await Expect(_landing.Heading).ToHaveTextAsync(Catalog.T("home.title", _culture));
-    }
+        await landing.OpenAsync();
 
-    [Test]
-    public async Task Should_InterpolateTheGreeting_When_TheUserIsKnown()
-    {
-        await _landing.OpenAsync();
-
-        await Expect(_landing.Greeting).ToHaveTextAsync(Catalog.T("home.greeting", _culture, "Trinity"));
+        await Expect(landing.Heading, "landing heading").ToHaveTextAsync(Catalog.T("home.title", Culture));
     }
 }
 ```
@@ -156,50 +162,39 @@ public class LandingI18nTests(string locale, string timezoneId) : BaseTest
 
 ```csharp
 [TestFixture("de-DE", "Europe/Berlin")]
-public class FormattingI18nTests(string locale, string timezoneId) : BaseTest
+public sealed class FormattingI18nTests(string locale, string timezoneId) : LocalizedTest(locale, timezoneId)
 {
-    private static readonly DateTimeOffset Now = new(2026, 3, 14, 9, 0, 0, TimeSpan.Zero);
-    private readonly CultureInfo _culture = CultureInfo.GetCultureInfo(locale);
-    private CartPage _cart = null!;
-    private OrderPage _order = null!;
-
-    public override BrowserNewContextOptions ContextOptions()
-    {
-        var options = base.ContextOptions();
-        options.Locale = locale;
-        options.TimezoneId = timezoneId;
-        return options;
-    }
+    private static readonly DateTimeOffset PlacedAt = new(2026, 3, 14, 23, 30, 0, TimeSpan.Zero);
 
     [SetUp]
-    public async Task FreezeTimeAndCreatePages()
+    public async Task FreezeTime() => await Page.Clock.SetFixedTimeAsync(PlacedAt.UtcDateTime);
+
+    [Test]
+    public async Task Should_NameTheMissingAmount_When_TheCartIsBelowFreeDelivery()
     {
-        await Page.Clock.SetFixedTimeAsync(Now.UtcDateTime);
-        _cart = new CartPage(Page);
-        _order = new OrderPage(Page);
+        CartPage cart = new(Page);
+        string missingAmount = 1234.5m.ToString("C", Culture);
+
+        await cart.OpenAsync();
+
+        await Expect(cart.DeliveryNote, "delivery note").ToHaveTextAsync(Catalog.T("cart.untilFreeDelivery", Culture, missingAmount));
     }
 
     [Test]
-    public async Task Should_FormatTheCartTotal_When_ShownInTheLocaleCurrency()
+    public async Task Should_ShowTheCustomersOwnDate_When_TheOrderIsPlacedNearMidnight()
     {
-        await _cart.OpenAsync();
+        OrderPage order = new(Page);
+        string placedOn = TimeZoneInfo.ConvertTime(PlacedAt, TimeZone).ToString("D", Culture);
 
-        await Expect(_cart.Total).ToHaveTextAsync(1234.5m.ToString("C", _culture));
-    }
+        await order.OpenAsync("ord-1");
 
-    [Test]
-    public async Task Should_FormatThePlacedOnDate_When_ShownInTheLocaleTimezone()
-    {
-        await _order.OpenAsync("ord-1");
-
-        var placedOn = TimeZoneInfo.ConvertTime(Now, TimeZoneInfo.FindSystemTimeZoneById(timezoneId));
-        await Expect(_order.PlacedOn).ToHaveTextAsync(placedOn.DateTime.ToString("D", _culture));
+        await Expect(order.PlacedOn, "placed-on date").ToHaveTextAsync(placedOn);
     }
 }
 ```
 
-- The seeded cart total (1234.5 EUR) and the order's placement instant (`Now`) come from the test's data seed;
-  the clock is frozen in `[SetUp]`, before the page object navigates, so "today" and relative times
+- The amount missing from the cart (1234.5 EUR) and the order's placement instant come from the test's data seed. 23:30 UTC
+  on the 14th is the 15th in Berlin, so a page that prints the server's date fails. The clock is frozen in `[SetUp]`, before the page object navigates, so "today" and relative times
   ("vor 2 Stunden") are stable (`ui-test-author/playwright/references/emulation-and-mobile-web.md` §6).
 - Many cultures put a **non-breaking** or narrow no-break space inside formatted numbers — a copy-pasted literal
   uses a normal space and fails. Deriving both sides from `CultureInfo` moves them together on a
@@ -209,35 +204,27 @@ public class FormattingI18nTests(string locale, string timezoneId) : BaseTest
 
 ```csharp
 [TestFixture("ar-EG", "Africa/Cairo")]
-public class RtlI18nTests(string locale, string timezoneId) : BaseTest
+public sealed class RtlI18nTests(string locale, string timezoneId) : LocalizedTest(locale, timezoneId)
 {
     private AppShellPage _shell = null!;
 
-    public override BrowserNewContextOptions ContextOptions()
-    {
-        var options = base.ContextOptions();
-        options.Locale = locale;
-        options.TimezoneId = timezoneId;
-        return options;
-    }
-
     [SetUp]
-    public void CreatePages() => _shell = new AppShellPage(Page);
+    public async Task OpenShell()
+    {
+        _shell = new AppShellPage(Page);
+        await _shell.OpenAsync();
+    }
 
     [Test]
-    public async Task Should_DeclareRightToLeft_When_TheCultureIsArabic()
-    {
-        await _shell.OpenAsync();
-
-        await Expect(_shell.Document).ToHaveAttributeAsync("dir", "rtl");
-    }
+    public async Task Should_DeclareRightToLeft_When_TheCultureIsArabic() =>
+        await Expect(_shell.Document, "document").ToHaveAttributeAsync("dir", "rtl");
 
     [Test]
     public async Task Should_PlaceTheNavigationOnTheRight_When_TheCultureIsArabic()
     {
-        await _shell.OpenAsync();
+        ScreenSide side = await _shell.NavigationSideAsync();
 
-        Assert.That(await _shell.NavigationSideAsync(), Is.EqualTo(ScreenSide.Right));
+        Assert.That(side, Is.EqualTo(ScreenSide.Right), "side of the main navigation");
     }
 }
 ```
@@ -248,7 +235,7 @@ not. `NavigationSideAsync()` waits for the navigation, then measures its centre 
 ## Deep-dive reference
 
 [`references/details.md`](references/details.md): **0. Page objects** · **3. Pseudo-localization** (the
-transform and the `en-XA` fixture) · **4b. Translation-key coverage** (the static diff) · **ICU plurals** ·
+transform and the `qps-ploc` fixture) · **4b. Translation-key coverage** (the static diff) · **ICU plurals** ·
 **Locale matrix** · **Examples**.
 
 ## Anti-patterns
@@ -259,8 +246,8 @@ transform and the `en-XA` fixture) · **4b. Translation-key coverage** (the stat
 - **A floating CI timezone or clock.** *Fix:* `TimezoneId` on the context, `TimeZoneInfo` on the expected side,
   `Page.Clock.SetFixedTimeAsync` before load.
 - **A base class that launches its own browser in `[OneTimeSetUp]`** and shares one page across the fixture's
-  tests. Order-dependent, ignores the runsettings. *Fix:* derive from `BaseTest`; the culture is a fixture
-  parameter applied in `ContextOptions()`.
+  tests. Order-dependent, ignores the runsettings. *Fix:* derive from `LocalizedTest`; the culture is a
+  fixture parameter.
 - **`ContextOptions()` returning `new() { Locale = … }`.** Drops `BaseURL` and the video folder. *Fix:* amend
   `base.ContextOptions()`.
 - **Faking RTL with a CSS toggle**, or asserting a vacuous style (`ToHaveCSSAsync(prop, ".+")`). *Fix:* a real
@@ -273,11 +260,11 @@ transform and the `en-XA` fixture) · **4b. Translation-key coverage** (the stat
 
 - **Never assert a hardcoded literal string.** Expected values come from the app's resources by key, or from
   `CultureInfo` — never copied in, never the resources compared to themselves.
-- **Formatting is asserted via `CultureInfo`** (or ICU4N `PluralRules`), timezone pinned on both sides, clock
+- **Formatting is asserted via `CultureInfo`**, timezone pinned on both sides, clock
   frozen for relative times.
 - **Pseudo-localization is a required CI gate**; **RTL uses a real RTL culture**; **key coverage is a static,
   build-gating test** (`tryParents: false`).
-- **Browser fixtures derive from `BaseTest`; the culture is a `[TestFixture]` / `[TestFixtureSource]`
-  parameter** applied by amending `base.ContextOptions()`. The supported list is `SupportedLocales.All`.
+- **Browser fixtures derive from `LocalizedTest`, and it from `BaseTest`; the culture is a `[TestFixture]` /
+  `[TestFixtureSource]` parameter** applied by amending `base.ContextOptions()`. The supported list is `SupportedLocales.All`.
 - Tests reach the page through page objects; one logical assertion per test; `Should_X_When_Y` names; async
   all the way; no `WaitForTimeoutAsync`.

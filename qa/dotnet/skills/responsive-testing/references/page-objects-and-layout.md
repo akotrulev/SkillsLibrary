@@ -30,8 +30,6 @@ public static class Breakpoints
 ## `AppShellPage` — the navigation variants
 
 ```csharp
-using Microsoft.Playwright;
-
 namespace Example.UiTests.Pages;
 
 public enum NavVariant
@@ -39,6 +37,12 @@ public enum NavVariant
     Desktop,
     Hamburger,
 }
+```
+
+```csharp
+using Microsoft.Playwright;
+
+namespace Example.UiTests.Pages;
 
 public sealed class AppShellPage
 {
@@ -116,8 +120,8 @@ public sealed class Layout(IPage page)
 
     public async Task<int> ColumnCountAsync(ILocator cards)
     {
-        var boxes = await BoxesAsync(cards);
-        var firstRowTop = boxes.Min(box => box.Y);
+        LocatorBoundingBoxResult[] boxes = await BoxesAsync(cards);
+        float firstRowTop = boxes.Min(box => box.Y);
         return boxes.Count(box => Math.Abs(box.Y - firstRowTop) <= TolerancePx);
     }
 
@@ -126,16 +130,16 @@ public sealed class Layout(IPage page)
 
     public async Task<float> LeftEdgeSpreadAsync(params ILocator[] elements)
     {
-        var boxes = await Task.WhenAll(elements.Select(BoxAsync));
+        LocatorBoundingBoxResult[] boxes = await Task.WhenAll(elements.Select(BoxAsync));
         return boxes.Max(box => box.X) - boxes.Min(box => box.X);
     }
 
     public async Task<float> OverlapDepthAsync(ILocator first, ILocator second)
     {
-        var a = await BoxAsync(first);
-        var b = await BoxAsync(second);
-        var width = Math.Min(a.X + a.Width, b.X + b.Width) - Math.Max(a.X, b.X);
-        var height = Math.Min(a.Y + a.Height, b.Y + b.Height) - Math.Max(a.Y, b.Y);
+        LocatorBoundingBoxResult a = await BoxAsync(first);
+        LocatorBoundingBoxResult b = await BoxAsync(second);
+        float width = Math.Min(a.X + a.Width, b.X + b.Width) - Math.Max(a.X, b.X);
+        float height = Math.Min(a.Y + a.Height, b.Y + b.Height) - Math.Max(a.Y, b.Y);
         return Math.Max(0f, Math.Min(width, height));
     }
 

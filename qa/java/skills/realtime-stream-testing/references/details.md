@@ -14,143 +14,278 @@ Sections moved out of SKILL.md for on-demand loading. Read what the task needs.
 ## Protocol-client 1 — raw WebSocket (OkHttp `WebSocket`)
 
 The test **is** a WebSocket client. OkHttp's `WebSocketListener` delivers `onOpen` / `onMessage` /
-`onClosing` / `onClosed` / `onFailure` callbacks — push each message into a `BlockingQueue` so the test can
+`onClosing` / `onFailure` callbacks — push each message into a `BlockingQueue` so the test can
 await on a condition. The listener is wired at `newWebSocket`, so it is registered before anything is sent, and
 OkHttp **reassembles fragments for you** — `onMessage(String)` gives a whole logical message (unlike .NET's raw
-`ReceiveAsync`). `onOpen` completes with the 101 check; `onClosing` records the close code and echoes the close
-handshake so both ends close cleanly. `configure` adds auth headers or the `Sec-WebSocket-Protocol` subprotocol.
+`ReceiveAsync`). `configure` adds auth headers or the `Sec-WebSocket-Protocol` subprotocol.
 
 ```java
-import okhttp3.*;
-import okio.ByteString;
+package com.example.apitests.support.realtime;
 
-import java.time.Duration;
-import java.util.concurrent.*;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.WebSocket;
+import okhttp3.WebSocketListener;
+
+import java.util.List;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 
 public final class WebSocketProbe implements AutoCloseable {
+    private static final int NORMAL_CLOSURE = 1000;
+    private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    private final OkHttpClient client = new OkHttpClient.Builder().pingInterval(Duration.ofSeconds(20)).build();
+    private final OkHttpClient client = new OkHttpClient();
     private final BlockingQueue<String> frames = new LinkedBlockingQueue<>();
-    private final CompletableFuture<Boolean> opened = new CompletableFuture<>();
-    private volatile int closeCode = -1;
+    private final CompletableFuture<Void> opened = new CompletableFuture<>();
+    private final CompletableFuture<Integer> closed = new CompletableFuture<>();
     private WebSocket socket;
 
-    public BlockingQueue<String> frames() { return frames; }
-    public int closeCode() { return closeCode; }
-
-    public void connect(String url, Consumer<Request.Builder> configure) {
-        Request.Builder builder = new Request.Builder().url(url);
-        configure.accept(builder);
-        socket = client.newWebSocket(builder.build(), new WebSocketListener() {
-            @Override public void onOpen(WebSocket ws, Response response) { opened.complete(response.code() == 101); }
-            @Override public void onMessage(WebSocket ws, String text) { frames.add(text); }
-            @Override public void onMessage(WebSocket ws, ByteString bytes) { frames.add(bytes.utf8()); }
-            @Override public void onClosing(WebSocket ws, int code, String reason) {
-                closeCode = code;
-                ws.close(1000, "ack");
-            }
-            @Override public void onFailure(WebSocket ws, Throwable t, Response r) { opened.completeExceptionally(t); }
-        });
+    public void connect(String url) throws InterruptedException, ExecutionException, TimeoutException {
+        connect(url, request -> { });
     }
 
-    public void awaitOpen(Duration timeout) throws Exception {
-        if (!opened.get(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
-            throw new AssertionError("WebSocket did not upgrade (101)");
-        }
+    public void connect(String url, Consumer<Request.Builder> configure)
+            throws InterruptedException, ExecutionException, TimeoutException {
+        Request.Builder request = new Request.Builder().url(url);
+        configure.accept(request);
+        socket = client.newWebSocket(request.build(), new Listener());
+        opened.get(AwaitFrame.TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
     }
 
-    public void send(String text) { socket.send(text); }
+    public void send(Object message) throws JsonProcessingException {
+        socket.send(MAPPER.writeValueAsString(message));
+    }
 
-    public void closeNormally() { socket.close(1000, "bye"); }
+    public <T> T next(Class<T> type) throws InterruptedException, JsonProcessingException {
+        return MAPPER.readValue(AwaitFrame.next(frames, closed), type);
+    }
 
-    @Override public void close() {
+    public List<String> readUntilServerCloses() throws InterruptedException, ExecutionException {
+        return AwaitFrame.untilTheEnd(frames, closed);
+    }
+
+    public int closeCode() {
+        return closed.join();
+    }
+
+    @Override
+    public void close() {
         if (socket != null) {
-            socket.close(1000, "bye");
+            socket.close(NORMAL_CLOSURE, "done");
         }
         client.dispatcher().executorService().shutdown();
     }
+
+    private final class Listener extends WebSocketListener {
+        @Override
+        public void onOpen(WebSocket webSocket, Response response) {
+            opened.complete(null);
+        }
+
+        @Override
+        public void onMessage(WebSocket webSocket, String text) {
+            frames.add(text);
+        }
+
+        @Override
+        public void onClosing(WebSocket webSocket, int code, String reason) {
+            closed.complete(code);
+            webSocket.close(NORMAL_CLOSURE, "ack");
+        }
+
+        @Override
+        public void onFailure(WebSocket webSocket, Throwable failure, Response response) {
+            opened.completeExceptionally(failure);
+            closed.completeExceptionally(failure);
+        }
+    }
 }
 ```
 
-The probe is created in `@BeforeMethod` and closed in `@AfterMethod(alwaysRun = true)` — never a
-try-with-resources inside the test.
+- **`connect` throwing is the failed-handshake assertion** — a non-101 answer reaches `onFailure` as "Expected HTTP 101 response".
+- **The probe reads until the server closes.** A test that takes three frames and then closes the socket itself always sees
+  code 1000, and never sees a fourth frame.
+- A connection that drops completes `closed` with its exception, so the read throws it instead of returning half a stream.
+- A binary frame arrives in the `onMessage(WebSocket, ByteString)` overload; add it when the contract has one.
+- The probes are created in `@BeforeMethod` and closed in `@AfterMethod(alwaysRun = true)` — never a try-with-resources inside
+  the test. `?member=` stands for the test sign-in of the hosted app; the ways to send a real token are under Disciplines.
 
 ```java
-import org.testng.annotations.*;
+package com.example.apitests.tests;
 
-import java.time.Duration;
+import com.example.apitests.support.AppFixture;
+import com.example.apitests.support.realtime.WebSocketProbe;
+import io.qameta.allure.Feature;
+import org.testng.Assert;
+import org.testng.annotations.AfterMethod;
+import org.testng.annotations.BeforeMethod;
+import org.testng.annotations.Test;
+import org.testng.asserts.SoftAssert;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.awaitility.Awaitility.await;
+import java.util.List;
 
+@Feature("Chat")
 public class ChatWebSocketTest extends AppFixture {
-    private static final Duration FRAME_TIMEOUT = Duration.ofSeconds(5);
-    private WebSocketProbe probe;
+    private WebSocketProbe ana;
+    private WebSocketProbe boris;
 
     @BeforeMethod(alwaysRun = true)
-    public void openProbe() {
-        probe = new WebSocketProbe();
+    public void createProbes() {
+        ana = new WebSocketProbe();
+        boris = new WebSocketProbe();
     }
 
     @AfterMethod(alwaysRun = true)
-    public void closeProbe() {
-        probe.close();
+    public void closeProbes() {
+        ana.close();
+        boris.close();
     }
 
-    @Test
-    public void Should_BroadcastMessage_When_ClientSays() throws Exception {
-        probe.connect(baseWsUri() + "/ws/chat", request -> { });
-        probe.awaitOpen(FRAME_TIMEOUT);
+    @Test(groups = {"chat", "critical"})
+    public void Should_ReachTheOtherMember_When_AMessageIsSaid() throws Exception {
+        ana.connect(baseWsUri() + "/ws/chat?member=ana");
+        boris.connect(baseWsUri() + "/ws/chat?member=boris");
 
-        probe.send("{ \"type\": \"say\", \"text\": \"hello\" }");
+        ana.send(new NewChatMessage("hello"));
 
-        assertThat(AwaitFrame.next(probe.frames(), FRAME_TIMEOUT)).contains("\"text\":\"hello\"");
+        ChatMessage received = boris.next(ChatMessage.class);
+        Assert.assertEquals(received, new ChatMessage("ana", "hello"), "message Boris received");
     }
 
-    @Test
-    public void Should_CloseWithCode1000_When_TickerHasEmittedThreeTicks() throws Exception {
-        probe.connect(baseWsUri() + "/ws/ticker?count=3", request -> { });
-        probe.awaitOpen(FRAME_TIMEOUT);
-        AwaitFrame.untilCount(probe.frames(), 3, FRAME_TIMEOUT);
+    @Test(groups = {"quotes", "critical"})
+    public void Should_EndTheTrialFeed_When_ItsThreeQuotesAreSent() throws Exception {
+        ana.connect(baseWsUri() + "/ws/quotes/trial");
 
-        probe.closeNormally();
+        List<String> quotes = ana.readUntilServerCloses();
 
-        await("close code").atMost(Duration.ofSeconds(2))
-                .untilAsserted(() -> assertThat(probe.closeCode()).isEqualTo(1000));
+        SoftAssert softly = new SoftAssert();
+        softly.assertEquals(quotes.size(), 3, "quotes before the close: " + quotes);
+        softly.assertEquals(ana.closeCode(), 1000, "close code from the server");
+        softly.assertAll();
     }
 }
 ```
 
-`AppFixture` is the `@SpringBootTest(webEnvironment = RANDOM_PORT)` base that exposes `baseWsUri()` on a real
-port. `untilAsserted` fails with the last value it saw, which a bare `until(() -> code == 1000)` would not print.
+`AppFixture` is the `@SpringBootTest(webEnvironment = RANDOM_PORT)` base that exposes `baseUri()` and `baseWsUri()` on a real
+port. The messages are `record NewChatMessage(String text)` and `record ChatMessage(String from, String text)`.
 
 ## Protocol-client 2 — STOMP-over-WebSocket (Spring `WebSocketStompClient`)
 
 When the endpoint speaks **STOMP** (Spring's messaging convention over WS), use `WebSocketStompClient` with a
-`StompSessionHandler` and a `BlockingQueue`-backed `StompFrameHandler` — the canonical Spring integration-test
+`BlockingQueue`-backed `StompFrameHandler` — the canonical Spring integration-test
 pattern, and the Java analogue of the .NET SignalR section. `connectAsync(...).get(timeout)` is the
-condition-wait for the connection; `subscribe` runs before the `send` that triggers the server push.
+condition-wait for the connection.
 
 ```java
-WebSocketStompClient stomp = new WebSocketStompClient(new StandardWebSocketClient());
-stomp.setMessageConverter(new MappingJackson2MessageConverter());
-BlockingQueue<ChatMessage> received = new LinkedBlockingQueue<>();
+package com.example.apitests.support.realtime;
 
-StompSession session = stomp.connectAsync(baseWsUri() + "/stomp", new StompSessionHandlerAdapter() { })
-        .get(5, TimeUnit.SECONDS);
-session.subscribe("/topic/general", new StompFrameHandler() {
-    @Override public Type getPayloadType(StompHeaders h) { return ChatMessage.class; }
-    @Override public void handleFrame(StompHeaders h, Object payload) { received.add((ChatMessage) payload); }
-});
-session.send("/app/say", new ChatMessage("alice", "hi"));
+import org.springframework.messaging.converter.MappingJackson2MessageConverter;
+import org.springframework.messaging.simp.stomp.StompCommand;
+import org.springframework.messaging.simp.stomp.StompFrameHandler;
+import org.springframework.messaging.simp.stomp.StompHeaders;
+import org.springframework.messaging.simp.stomp.StompSession;
+import org.springframework.messaging.simp.stomp.StompSessionHandlerAdapter;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
+import org.springframework.web.socket.client.standard.StandardWebSocketClient;
+import org.springframework.web.socket.messaging.WebSocketStompClient;
 
-assertThat(AwaitFrame.next(received, Duration.ofSeconds(5)).text()).isEqualTo("hi");
+import java.lang.reflect.Type;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+
+public final class ChatRoomProbe implements AutoCloseable {
+    private final BlockingQueue<ChatMessage> messages = new LinkedBlockingQueue<>();
+    private final CompletableFuture<Void> ended = new CompletableFuture<>();
+    private final ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
+    private final WebSocketStompClient client = new WebSocketStompClient(new StandardWebSocketClient());
+    private StompSession session;
+
+    public ChatRoomProbe() {
+        scheduler.initialize();
+        client.setTaskScheduler(scheduler);
+        client.setMessageConverter(new MappingJackson2MessageConverter());
+    }
+
+    public void join(String url, String room) throws Exception {
+        session = client.connectAsync(url, new ConnectionHandler()).get(AwaitFrame.TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+        session.setAutoReceipt(true);
+        CompletableFuture<Void> subscribed = new CompletableFuture<>();
+        session.subscribe("/topic/rooms/" + room, new MessageHandler()).addReceiptTask(() -> subscribed.complete(null));
+        subscribed.get(AwaitFrame.TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+    }
+
+    public void say(String room, String text) {
+        session.send("/app/rooms/" + room, new NewChatMessage(text));
+    }
+
+    public ChatMessage nextMessage() throws InterruptedException {
+        return AwaitFrame.next(messages, ended);
+    }
+
+    @Override
+    public void close() {
+        client.stop();
+        scheduler.shutdown();
+    }
+
+    private final class ConnectionHandler extends StompSessionHandlerAdapter {
+        @Override
+        public void handleTransportError(StompSession stompSession, Throwable failure) {
+            ended.completeExceptionally(failure);
+        }
+
+        @Override
+        public void handleException(StompSession stompSession, StompCommand command,
+                StompHeaders headers, byte[] payload, Throwable failure) {
+            ended.completeExceptionally(failure);
+        }
+    }
+
+    private final class MessageHandler implements StompFrameHandler {
+        @Override
+        public Type getPayloadType(StompHeaders headers) {
+            return ChatMessage.class;
+        }
+
+        @Override
+        public void handleFrame(StompHeaders headers, Object payload) {
+            messages.add((ChatMessage) payload);
+        }
+    }
+}
 ```
 
-Configure heartbeats via `stomp.setDefaultHeartbeat(...)` + a `TaskScheduler` and assert reconnect behaviour by
-closing the session and re-subscribing — the STOMP layer absorbs the protocol so you assert *behaviour*. The
-session is disconnected in `@AfterMethod(alwaysRun = true)`.
+```java
+@Test(groups = {"chat", "critical"})
+public void Should_ReachTheRoom_When_AMemberSpeaksInIt() throws Exception {
+    ana.join(baseWsUri() + "/stomp?member=ana", "general");
+    boris.join(baseWsUri() + "/stomp?member=boris", "general");
+
+    ana.say("general", "hi");
+
+    ChatMessage received = boris.nextMessage();
+    Assert.assertEquals(received, new ChatMessage("ana", "hi"), "message Boris received");
+}
+```
+
+- **Both members have joined before either speaks**, or the message is sent to an empty room. `subscribe` returns before the broker
+  has the subscription, so `join` waits for the broker's receipt; tracking receipts needs the client's `TaskScheduler`.
+- A relayed broker (RabbitMQ) sends that receipt. Spring's simple broker sends none: there the fixture's test configuration adds
+  an `ExecutorChannelInterceptor` on the client inbound channel that answers the `SUBSCRIBE`.
+- `handleException` reports a payload the converter could not read; the adapter's own method swallows it.
+- Heartbeats and reconnects are asserted as *behaviour*: close the session, join again, and assert the next message. The scheduler
+  also turns on the default heartbeats (`setDefaultHeartbeat`).
 
 ## Protocol-client 3 — SSE (OkHttp-SSE / `WebClient` `Flux`)
 
@@ -159,48 +294,103 @@ SSE is **plain HTTP** — a `GET` whose body streams `text/event-stream`. With *
 has no read timeout, because the stream is open-ended.
 
 ```java
-import okhttp3.sse.*;
+package com.example.apitests.support.realtime;
+
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.sse.EventSource;
+import okhttp3.sse.EventSourceListener;
+import okhttp3.sse.EventSources;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.LinkedBlockingQueue;
 
 public final class SseProbe implements AutoCloseable {
     private final OkHttpClient client = new OkHttpClient.Builder().readTimeout(Duration.ZERO).build();
-    private final BlockingQueue<Sse> events = new LinkedBlockingQueue<>();
+    private final BlockingQueue<SseEvent> events = new LinkedBlockingQueue<>();
+    private final CompletableFuture<Void> ended = new CompletableFuture<>();
     private EventSource source;
 
-    public record Sse(String type, String data, String id) {}
-    public BlockingQueue<Sse> events() { return events; }
-
-    public void subscribe(String url) {
-        Request request = new Request.Builder().url(url).header("Accept", "text/event-stream").build();
-        source = EventSources.createFactory(client).newEventSource(request, new EventSourceListener() {
-            @Override public void onEvent(EventSource es, String id, String type, String data) {
-                events.add(new Sse(type == null ? "message" : type, data, id));
-            }
-        });
+    public record SseEvent(String id, String type, String data) {
     }
 
-    @Override public void close() {
-        if (source != null) {
-            source.cancel();
+    public void subscribe(String url) {
+        open(new Request.Builder().url(url).build());
+    }
+
+    public void resume(String url, String lastEventId) {
+        open(new Request.Builder().url(url).header("Last-Event-ID", lastEventId).build());
+    }
+
+    public List<String> eventTypesUntilTheEnd() throws InterruptedException, ExecutionException {
+        return AwaitFrame.untilTheEnd(events, ended).stream().map(SseEvent::type).toList();
+    }
+
+    public String nextEventId() throws InterruptedException {
+        return AwaitFrame.next(events, ended).id();
+    }
+
+    @Override
+    public void close() {
+        source.cancel();
+        client.dispatcher().executorService().shutdown();
+    }
+
+    private void open(Request request) {
+        source = EventSources.createFactory(client).newEventSource(request, new Listener());
+    }
+
+    private final class Listener extends EventSourceListener {
+        @Override
+        public void onEvent(EventSource eventSource, String id, String type, String data) {
+            events.add(new SseEvent(id, Objects.requireNonNullElse(type, "message"), data));
+        }
+
+        @Override
+        public void onClosed(EventSource eventSource) {
+            ended.complete(null);
+        }
+
+        @Override
+        public void onFailure(EventSource eventSource, Throwable failure, Response response) {
+            ended.completeExceptionally(Objects.requireNonNullElseGet(failure,
+                    () -> new IllegalStateException("The stream was refused: " + response)));
         }
     }
 }
 ```
 
 ```java
-@Test
-public void Should_StreamThreeProgressEventsThenDone_When_JobRuns() {
-    sseProbe.subscribe(baseUri() + "/sse/progress?job=42");
+@Test(groups = {"exports", "critical"})
+public void Should_ReportDoneLast_When_AnExportFinishes() throws Exception {
+    progress.subscribe(baseUri() + "/sse/exports/42");
 
-    AwaitFrame.untilCount(sseProbe.events(), 4, Duration.ofSeconds(5));
+    List<String> eventTypes = progress.eventTypesUntilTheEnd();
 
-    assertThat(sseProbe.events().stream().map(SseProbe.Sse::type).toList())
-            .containsExactly("progress", "progress", "progress", "done");
+    Assert.assertEquals(eventTypes, List.of("progress", "progress", "progress", "done"), "events of export 42: " + eventTypes);
+}
+
+@Test(groups = {"exports", "critical"})
+public void Should_SendOnlyTheMissedEvents_When_TheClientResumes() throws Exception {
+    progress.resume(baseUri() + "/sse/exports/42", "2");
+
+    String firstEventId = progress.nextEventId();
+
+    Assert.assertEquals(firstEventId, "3", "first event after the resume");
 }
 ```
 
-`sseProbe` is built in `@BeforeMethod` and closed in `@AfterMethod(alwaysRun = true)`. **`Last-Event-ID` resume**
-is asserted against a real server: subscribe, take two events, drop the connection, resubscribe with the header
-set to the last id, and assert the next event follows it with nothing replayed.
+- `progress` is an `SseProbe` built in `@BeforeMethod` and closed in `@AfterMethod(alwaysRun = true)`.
+- OkHttp reports a wrong status with no exception, so the listener puts the response into one; a wrong content type arrives as an
+  exception. Either ends the read with its reason.
+- **Resume:** the id goes out as `Last-Event-ID`, and the first event is the next one — the protocol's replay contract, asserted
+  against a real server. Export 42 is a finished export of three steps in the hosted app's seed.
 
 > **Reactive SUT alternative:** a Spring `WebClient` returning `Flux<ServerSentEvent<String>>` is asserted
 > with **reactor-test** `StepVerifier` — `.expectNextCount(3).expectNextMatches(e -> e.event().equals("done")).thenCancel().verify(Duration.ofSeconds(5))`.
@@ -208,76 +398,92 @@ set to the last id, and assert the next event follows it with nothing replayed.
 
 ## Browser page objects and `MockStreams`
 
-Browser tests extend J1's `BaseTest` (`qa/java/skills/ui-test-author/playwright/assets/BaseTest.java`) and build
+Browser tests extend the suite's `BaseTest` (`qa/java/skills/ui-test-author/playwright/assets/BaseTest.java`) and build
 these in their own `@BeforeMethod`, after `BaseTest` has opened the page:
 
 ```java
 @BeforeMethod(alwaysRun = true)
-public void createPages() {
-    dashboardPage = new DashboardPage(page);
-    statusPage = new StatusPage(page);
+public void createStubsAndPages() {
     mockStreams = new MockStreams(page);
+    pricesClient = new PricesClient(page.request());
+    tradingPage = new TradingPage(page);
+    alertsPage = new AlertsPage(page);
 }
 ```
 
-A page object that opens a socket arms `waitForWebSocket` **before** it navigates and returns the socket.
+A page object that opens a socket arms `waitForWebSocket` **before** it navigates and returns the socket, once the page says the
+feed is live. `PricesClient` derives from the UI suite's `BaseApiClient`.
 
 ```java
-public final class DashboardPage {
-    private final Page page;
-    private final Locator acmePrice;
+public final class TradingPage {
+    private static final Pattern PRICES_SOCKET = Pattern.compile("/ws/prices$");
 
-    public DashboardPage(Page page) {
+    private final Page page;
+    private final Locator status;
+    private final Locator acmePrice;
+    private final Locator buyButton;
+    private final Locator signOutButton;
+
+    public TradingPage(Page page) {
         this.page = page;
-        this.acmePrice = page.getByTestId("Prices.Acme").describe("ACME price");
+        this.status = page.getByTestId("Ticker.Status").describe("Price feed status");
+        this.acmePrice = page.getByTestId("Ticker.AcmePrice").describe("ACME price");
+        this.buyButton = page.getByTestId("Trade.Buy").describe("Buy button");
+        this.signOutButton = page.getByTestId("Nav.SignOut").describe("Sign-out button");
     }
 
-    public WebSocket openWatchingPrices() {
-        return page.waitForWebSocket(
-                new Page.WaitForWebSocketOptions().setPredicate(ws -> ws.url().endsWith("/ws/prices")),
-                () -> page.navigate("/dashboard"));
+    public WebSocket open() {
+        WebSocket prices = page.waitForWebSocket(
+                new Page.WaitForWebSocketOptions().setPredicate(socket -> PRICES_SOCKET.matcher(socket.url()).find()),
+                () -> page.navigate("/trading"));
+        assertThat(status).hasText("Live");
+        return prices;
+    }
+
+    public void signOutAndWaitForClose(WebSocket prices) {
+        signOutButton.click();
+        page.waitForCondition(prices::isClosed);
     }
 
     public Locator acmePrice() {
         return acmePrice;
     }
+
+    public Locator buyButton() {
+        return buyButton;
+    }
 }
 ```
 
 ```java
-public final class StatusPage {
+public final class AlertsPage {
     private final Page page;
-    private final Locator alert;
-    private final Locator notifications;
+    private final Locator items;
 
-    public StatusPage(Page page) {
+    public AlertsPage(Page page) {
         this.page = page;
-        this.alert = page.getByRole(AriaRole.ALERT);
-        this.notifications = page.getByTestId("Notifications.Item");
+        this.items = page.getByTestId("Alerts.Item").describe("Alerts");
     }
 
     public void open() {
-        page.navigate("/status");
+        page.navigate("/alerts");
     }
 
-    public Locator alert() {
-        return alert;
-    }
-
-    public Locator notifications() {
-        return notifications;
+    public Locator items() {
+        return items;
     }
 }
 ```
 
-`MockStreams` owns every stream route. `serveNotifications` registers the `204` route first and the one-time
+`MockStreams` owns every stream route. `serveAlerts` registers the `204` route first and the one-time
 event body second: routes run in reverse registration order, so the first request gets the events
 (`setTimes(1)`) and every reconnect gets the `204` that stops `EventSource`.
 
 ```java
 public final class MockStreams {
-    private static final Pattern ALERT_SOCKET = Pattern.compile(".*/ws/alerts$");
-    private static final String NOTIFICATION_STREAM = "**/api/notifications/stream";
+    private static final Pattern MARKET_STATUS_SOCKET = Pattern.compile("/ws/market-status$");
+    private static final String ALERT_STREAM = "**/api/alerts/stream";
+    private static final Gson GSON = new Gson();
 
     private final Page page;
 
@@ -285,45 +491,45 @@ public final class MockStreams {
         this.page = page;
     }
 
-    public void pushOutageOnSubscribe(String region) {
-        String outage = "{\"type\":\"outage\",\"region\":\"" + region + "\"}";
-        page.routeWebSocket(ALERT_SOCKET, ws -> ws.onMessage(frame -> {
-            if (frame.text().contains("subscribe")) {
-                ws.send(outage);
+    public void haltTradingOnSubscribe(String symbol) {
+        String halt = GSON.toJson(Map.of("type", "halt", "symbol", symbol));
+        page.routeWebSocket(MARKET_STATUS_SOCKET, socket -> socket.onMessage(frame -> {
+            if ("subscribe".equals(frame.text())) {
+                socket.send(halt);
             }
         }));
     }
 
-    public void serveNotifications(List<NotificationEvent> events) {
-        String body = events.stream()
-                .map(event -> "id: " + event.id() + "\nevent: " + event.type() + "\ndata: " + event.text() + "\n\n")
+    public void serveAlerts(List<AlertEvent> alerts) {
+        String body = alerts.stream()
+                .map(alert -> "id: " + alert.id() + "\ndata: " + alert.text() + "\n\n")
                 .collect(Collectors.joining());
-        page.route(NOTIFICATION_STREAM, route -> route.fulfill(new Route.FulfillOptions().setStatus(204)));
-        page.route(NOTIFICATION_STREAM,
+        page.route(ALERT_STREAM, route -> route.fulfill(new Route.FulfillOptions().setStatus(HttpURLConnection.HTTP_NO_CONTENT)));
+        page.route(ALERT_STREAM,
                 route -> route.fulfill(new Route.FulfillOptions()
-                        .setStatus(200)
+                        .setStatus(HttpURLConnection.HTTP_OK)
                         .setContentType("text/event-stream")
                         .setBody(body)),
                 new Page.RouteOptions().setTimes(1));
     }
 
-    public record NotificationEvent(String id, String type, String text) {}
+    public record AlertEvent(String id, String text) {
+    }
 }
 ```
 
 - The `WebSocketRoute.onMessage` handler is a `Consumer<WebSocketFrame>`; `frame.text()` is the page's message
   (`frame.binary()` for a binary frame).
-- That `EventSource` stops on a routed `204` in Chromium is the SSE specification's behaviour, carried from the TS
-  lane (plan D64); it is not yet run in this library from Java.
+- `EventSource` stops on the routed `204` in Chromium and WebKit; Firefox has not been run.
 - A route handler never sleeps: Java runs it on Playwright's dispatch loop, so a sleep there stalls every event.
 
 ## Disciplines & gotchas (apply to every real-time test)
 
-- **Await a condition, never a sleep** — `BlockingQueue.poll(timeout)` / Awaitility `await().until(...)` /
+- **Await a condition, never a sleep** — `AwaitFrame` / Awaitility `await().until(...)` /
   `waitForFrameReceived(predicate)`. No `Thread.sleep`-as-wait, no `page.waitForTimeout`.
-- **Lifecycle:** `onOpen` with `response.code() == 101` is the handshake assertion (a failed upgrade hits
-  `onFailure`); close with code 1000 in teardown and assert the close code where the contract specifies one.
-- **Server emits N then closes:** `AwaitFrame.untilCount(queue, N, timeout)` then assert the close.
+- **Lifecycle:** `connect` throwing is the failed-handshake assertion; close in teardown and assert the server's close code
+  where the contract specifies one.
+- **Server emits N then closes:** `readUntilServerCloses()`, then assert the count and the close code.
 - **Reconnection / backoff:** drop the server (or `ws.close()` the route) and assert the client reconnects with
   increasing intervals (STOMP session re-subscribe; SSE reconnects natively, honoring `retry:` and resending
   `Last-Event-ID` so the server resumes). OkHttp doesn't auto-reconnect a raw WS; if the SUT wraps reconnect
@@ -343,15 +549,13 @@ public final class MockStreams {
 **Auth via subprotocol (token on the handshake, read from env, never logged):**
 
 ```java
-probe.connect(baseWsUri() + "/ws/secure",
-        request -> request.header("Sec-WebSocket-Protocol", TestTokens.accessToken()));
+String token = Tokens.TEST_USER.getAccessToken();
+probe.connect(baseWsUri() + "/ws/secure", request -> request.header("Sec-WebSocket-Protocol", token));
 ```
 
 **A 4+-field frame payload comes from a builder (`qa-java:test-data-builder`):**
 
 ```java
-ChatMessage payload = ChatMessages.standard().withText("hello").withRoom("general").build();
-probe.send(json.writeValueAsString(payload));
+ChatMessageDto payload = ChatMessages.standard().withText("hello").withRoom("general").build();
+probe.send(payload);
 ```
-
-`json` is the test class's one `ObjectMapper` field.

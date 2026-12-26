@@ -10,13 +10,13 @@ paths:
 
 # Java test-automation standards
 
-Tags are severities: **blocker** a false result or security hole, **major** design or reliability, **minor** style, **nit** preference. Unit tests: be-java's `java-tests.md`.
+Tags are severities: **blocker** false result or security hole, **major** design or reliability, **minor** style, **nit** preference. Unit tests: be-java's `java-tests.md`.
 
-**The codebase wins**: do what this suite consistently does, except in the next section. Detect versions first (JDK, TestNG, Playwright 1.63, Selenium, Appium 3, allure-java, Gatling, build tool); use nothing they lack; an old one is no finding.
+**The codebase wins**: do what this suite consistently does, the next section aside. Detect versions first (JDK, TestNG, Playwright, Selenium, Appium, allure-java); use nothing they lack; age is no finding.
 
 ## What is automated
 
-**A test proves a business rule, or who may do what.** Name it first; if there is none, write no test. Only the project's rule file widens this, never its existing tests. *major*
+**A test proves a business rule, or who may do what.** Name it first; if none, write no test. Only the project's rule file widens this, never its existing tests. *major*
 
 | Automated | Not automated, and its proof |
 |---|---|
@@ -43,14 +43,14 @@ assertThat(orders).allSatisfy(o -> assertThat(o.status()).isEqualTo("ACTIVE"));
 
 ```java
 Set<String> statuses = orderClient.statusesFor(ACTIVE_FILTER, HttpStatus.SC_OK);
-Assert.assertEquals(statuses, Set.of("ACTIVE"), "statuses of the filtered orders");
+Assert.assertEquals(statuses, Set.of("ACTIVE"), "statuses of the filtered orders: " + statuses);
 ```
 
-- TestNG `Assert`, actual value first, with a message naming the subject. Several checks: `SoftAssert` + `assertAll()`. AssertJ is banned; `PlaywrightAssertions.assertThat` stays. Pact and Cucumber on JUnit use its `Assertions`, expected first. *major*
-- Every test asserts one behaviour against one expected condition; `||` or an `a|b` regex needs a recorded instruction. *major; blocker for no assertion*
+- TestNG `Assert`, actual value first, with a message naming the subject; several checks: `SoftAssert` + `assertAll()`. AssertJ is banned; `PlaywrightAssertions.assertThat` stays. Pact and Cucumber on JUnit use its `Assertions`, expected first. *major*
+- A test asserts one behaviour against one expected condition; `||` or an `a|b` regex needs a recorded instruction. *major; blocker for no assertion*
 - The literal comes from the case's worked example on staged inputs, a row per tier or boundary; no test copies the formula. *major*
-- An expected exception is `Assert.expectThrows`; others reach TestNG. Only a client, seeder, probe or that infrastructure catches: one named exception, logged, no silent default. *major*
-- `@Test` holds groups (area, tier) and any case id (`description = "TC-..."`), with at most two annotations beside it. `@Epic`, `@Feature`, `@Story`, `@Owner` go on the class; no `@Severity`. *minor*
+- An expected exception is `Assert.expectThrows`; others reach TestNG. Only a client, seeder, probe or infrastructure catches: one named exception, logged, no silent default. *major*
+- `@Test` holds groups (area, tier); the case id is `@TmsLink("TC-...")`, not a `description`, which hides the test name. At most two annotations beside `@Test`, `@Flaky` aside. `@Epic`, `@Feature`, `@Story`, `@Owner` go on the class; no `@Severity`. *minor*
 - The database is the exception (`qa-java-data.md`). *major*
 - A product defect is reported, never greened by a weaker assertion. *blocker*
 
@@ -58,9 +58,9 @@ Assert.assertEquals(statuses, Set.of("ACTIVE"), "statuses of the filtered orders
 
 - Test code goes in `src/test/java`; a suite in `src/main/java` stays. *minor*
 - No DSL over the runner, driver or HTTP client; no speculative base class. *major*
-- Page objects, components, clients, builders and fixtures exist from first use. *major*
+- Pages, components, clients, builders and fixtures exist from first use. *major*
 - Reusable pieces are named by role (page, client, flow, seeder, probe), never `Helper`, `Util`, `Common`, `Misc`. *major*
-- No private method of a test class drives the app or builds data. *major*
+- No private test-class method drives the app or builds data. *major*
 - Tests extend one base class that owns setup, not workflow. Constructor injection; no static mutable state. *major; blocker for a shared driver*
 - TestNG configuration methods are `alwaysRun = true`. *major*
 - Tests run alone, in any order: no `dependsOnMethods` or shared mutable data. *blocker*
@@ -71,7 +71,7 @@ Assert.assertEquals(statuses, Set.of("ACTIVE"), "statuses of the filtered orders
 
 - No `Thread.sleep`, `waitForTimeout` or hand-rolled retry: wait on a condition. *blocker*
 - A job or cut-off test drives a clock or hook, never the real schedule. *blocker*
-- No hard-coded URL or credential: `Env`. One token fetch per identity, in setup. *blocker*
+- No hard-coded URL or credential: `Env`. One token per identity, in setup. *blocker*
 - No secret or personal data in a log, attachment, trace or case; data is synthetic, UI users throwaway. *blocker*
 - SLF4J placeholders, no `System.out`; a suppression states its reason. *minor*
 - `RetryOnce` only on a documented, dated, linked hotspot. *major*

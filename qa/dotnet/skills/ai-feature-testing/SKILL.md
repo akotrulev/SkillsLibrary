@@ -36,8 +36,8 @@ assertion must share fixtures with non-LLM tests or wrap your own feature code.
 > 3. **An eval is a DATASET of cases, not one test.** `qa-dotnet:data-driven-testing` applied to prompts:
 >    each row = input vars + expected properties; each case independent + named so a failure points at the input.
 >    promptfoo's `tests:` block is this; the SDK path uses NUnit `[TestCaseSource]`.
-> 4. **Handle non-determinism deliberately.** Regression: pin the model, `temperature: 0` + `seed`, assert once
->    (still not truly deterministic — re-baseline on a model bump). Stochastic behavior: **sample N (N≥3) and
+> 4. **Handle non-determinism deliberately.** Regression: pin the model, `temperature: 0` + `seed`
+>    where the model takes them (current Claude models reject them), assert once (still not truly deterministic — re-baseline on a model bump). Stochastic behavior: **sample N (N≥3) and
 >    assert a pass-RATE threshold**, not a single pass. Model non-determinism is **not** test flakiness (not `flaky-test-quarantine`'s
 >    retry).
 
@@ -84,12 +84,12 @@ npm i -g promptfoo            # or `npx promptfoo@latest` on the runner — the 
 ```xml
 <!-- Tests.csproj -->
 <ItemGroup>
-  <PackageReference Include="NUnit" Version="4.*" />
-  <PackageReference Include="NUnit3TestAdapter" Version="4.*" />
-  <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.*" />
-  <!-- in-code path: the IChatClient abstraction + a provider (Anthropic via OpenAI-compatible / Azure OpenAI) -->
-  <PackageReference Include="Microsoft.Extensions.AI" Version="9.*" />
-  <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="9.*" />
+  <PackageReference Include="NUnit" Version="4.6.1" />
+  <PackageReference Include="NUnit3TestAdapter" Version="6.3.1" />
+  <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.10.1" />
+  <!-- in-code path: the IChatClient abstraction + a provider (Anthropic's SDK implements it) -->
+  <PackageReference Include="Microsoft.Extensions.AI" Version="11.1.0" />
+  <PackageReference Include="Anthropic" Version="13.25.0" />
 </ItemGroup>
 ```
 
@@ -101,9 +101,10 @@ evals/
 ├── graders/faithfulness.txt  ← the llm-rubric grading prompt (a versioned test artifact)
 └── gold/judge-calibration.csv← human-labelled gold set to calibrate the judge
 Tests/
-├── Support/Promptfoo.cs      ← the CLI runner: subprocess + JSON parse (no SDK exists)
+├── Support/EvalCommand.cs    ← runs an eval CLI as a subprocess (no SDK exists)
+├── Support/Promptfoo.cs      ← promptfoo eval → PromptfooReport.cs
 ├── Support/Llm.cs            ← Microsoft.Extensions.AI client + in-test judge
-└── EvalTests.cs / SummarizerTests.cs
+└── SupportAgentEvalTests.cs / SummarizerTests.cs
 ```
 
 ## The spine — `promptfooconfig.yaml` (cases × assertions)
@@ -179,8 +180,8 @@ lives in `references/details.md`. Read it before reviewing an eval suite.
 - **An eval is a dataset** — one prompt × N rows (input + expected properties), each **independent + named** (reuse
   `qa-dotnet:data-driven-testing` `[TestCaseSource]`). One logical property per case where practical. Test names
   `Should_X_When_Y`.
-- **Separate regression from stochastic.** Regression: pin model + `temperature: 0` + `seed`, assert once
-  (re-baseline on a bump). Stochastic: sample **N≥3**, assert a **pass-RATE**. Model non-determinism is **not** test
+- **Separate regression from stochastic.** Regression: pin the model (plus `temperature: 0` + `seed` where it takes
+  them), assert once (re-baseline on a bump). Stochastic: sample **N≥3**, assert a **pass-RATE**. Model non-determinism is **not** test
   flakiness (not `flaky-test-quarantine`).
 - **No .NET promptfoo SDK** — invoke the CLI via `Process`, parse with `System.Text.Json`. **Async all the way**:
   `await proc.WaitForExitAsync()`, `await ...GetResponseAsync(...)` — never `.Result`/`.Wait()`/`Thread.Sleep`.

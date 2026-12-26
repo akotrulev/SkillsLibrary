@@ -108,15 +108,20 @@ Keep `count` small (2–10): every call holds a thread-pool thread until the gat
 [Test, Repeat(20)]
 public async Task Should_ConfirmExactlyOneBooking_When_TwoMembersTakeTheLastSeat()
 {
-    SessionDto session = await sessions.SeedAsync(SessionBuilder.Valid().WithCapacity(1).Build());
-    createdSessionIds.Add(session.Id);
+    SessionDto session = await _sessionSeeder.SeedAsync(SessionBuilder.Valid().WithCapacity(1).Build());
+    Cleanup.Register(() => _sessionSeeder.DeleteAsync(session.Id));
 
-    IReadOnlyList<RestResponse> responses = await Race.StartTogetherAsync(2,
-        index => memberBookingClients[index].BookAsync(session.Id));
+    IReadOnlyList<HttpStatusCode> answers = await Race.StartTogetherAsync(
+        count: 2,
+        async index => (await _memberBookingClients[index].BookAsync(session.Id)).StatusCode);
 
-    Assert.That(responses.Count(response => response.StatusCode == HttpStatusCode.Created), Is.EqualTo(1),
-        $"confirmed of {responses.Count} requests for session {session.Id}");
-    Assert.That(await bookingProbe.ConfirmedCountAsync(session.Id), Is.EqualTo(1L),
-        $"confirmed rows for session {session.Id}");
+    SessionDto afterTheRace = await _sessionClient.GetAsync(session.Id, HttpStatusCode.OK);
+    Assert.Multiple(() =>
+    {
+        Assert.That(answers, Has.Exactly(1).EqualTo(HttpStatusCode.Created), "accepted requests");
+        Assert.That(afterTheRace.Confirmed, Is.EqualTo(1), $"confirmed bookings of session {session.Id}");
+    });
 }
 ```
+
+`Cleanup` is the `TeardownRegistry` of the project's `BaseApiTest` (`test-shapes`).

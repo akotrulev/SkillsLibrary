@@ -2,123 +2,120 @@
 
 Docker via `Process`, then parse the JSON report.
 
-To drive the scan from an NUnit test (assert programmatically, attach to Allure, gate on parsed counts),
-invoke the image as a one-shot container and parse the JSON report. **Async all the way** (no
-`.Result`/`.Wait()`) — this is the .NET re-expression of the TS `child_process` runner:
+To drive the scan from an NUnit test (gate on parsed counts, attach to Allure), run the image as a one-shot container and parse
+the JSON report.
 
 ```csharp
-// Support/ZapBaseline.cs — the Docker-port runner: one-shot container + JSON parse (no SDK exists)
 using System.Diagnostics;
 using System.Text.Json;
 
 public sealed record ZapAlert(string PluginId, string Alert, string RiskCode, string RiskDesc, string Count);
+public sealed record ZapSite(IReadOnlyList<ZapAlert> Alerts);
+public sealed record ZapReport(IReadOnlyList<ZapSite> Site);
 
-public sealed record ZapResult(int ExitCode, IReadOnlyList<ZapAlert> Alerts, string ReportJsonPath, string ReportHtmlPath);
+public sealed record ZapResult(int ExitCode, IReadOnlyList<ZapAlert> Alerts, string ReportHtmlPath)
+{
+    private const string HighRisk = "3";
+
+    public IReadOnlyList<string> HighRiskAlerts() =>
+        [.. Alerts.Where(alert => alert.RiskCode == HighRisk).Select(alert => $"{alert.Alert} (rule {alert.PluginId})")];
+}
 
 public static class ZapBaseline
 {
-    /// <summary>
-    /// Runs `passive-scan.py` in the zaproxy container against a running target; returns the exit code
-    /// (the gate: 0 clean · 1 FAIL · 2 WARN-only · 3 infra) plus the parsed alerts.
-    /// </summary>
-    public static async Task<ZapResult> RunAsync(string targetUrl, string rulesTsvPath)
+    private const string Image = "ghcr.io/zaproxy/zaproxy:stable";
+
+    public static async Task<ZapResult> RunAsync(string targetUrl, string network, string rulesPath)
     {
-        var work = Directory.CreateTempSubdirectory("zap-").FullName;
-        var psi = new ProcessStartInfo
+        string work = CreateWorkFolder(rulesPath);
+        ProcessStartInfo command = new("docker",
+        [
+            "run", "--rm", "--network", network, "-v", $"{work}:/zap/wrk:rw", Image,
+            "zap-baseline.py", "-t", targetUrl, "-c", "rules.tsv", "-J", "report.json", "-r", "report.html", "-I",
+        ])
         {
-            FileName = "docker",
-            // --network host lets the container reach a localhost target on Linux CI; on Mac/Windows use
-            // http://host.docker.internal:<port>. Reachability is the #1 gotcha — see Anti-patterns.
-            ArgumentList =
-            {
-                "run", "--rm", "--network", "host",
-                "-v", $"{work}:/zap/wrk:rw",
-                "-v", $"{rulesTsvPath}:/zap/wrk/rules.tsv:ro",
-                "ghcr.io/zaproxy/zaproxy:stable",
-                "passive-scan.py",
-                "-t", targetUrl,
-                "-c", "rules.tsv",            // ticketed triage gate (relative to /zap/wrk)
-                "-J", "report.json",
-                "-r", "report.html",
-                "-a",                         // include alpha passive rules
-            },
-            RedirectStandardError = true,
-            UseShellExecute = false,
+            RedirectStandardOutput = true,
         };
-        using var proc = Process.Start(psi)
-            ?? throw new InvalidOperationException("Could not start `docker run` — is Docker on PATH?");
-        await proc.WaitForExitAsync();
+        using Process scan = Process.Start(command) ?? throw new InvalidOperationException("Could not start `docker run`");
+        string output = await scan.StandardOutput.ReadToEndAsync();
+        await scan.WaitForExitAsync();
 
-        var reportJsonPath = Path.Combine(work, "report.json");
-        await using var stream = File.OpenRead(reportJsonPath);
-        using var doc = await JsonDocument.ParseAsync(stream);
+        string reportPath = Path.Combine(work, "report.json");
+        ZapReport report = File.Exists(reportPath)
+            ? JsonSerializer.Deserialize<ZapReport>(await File.ReadAllTextAsync(reportPath), JsonSerializerOptions.Web)!
+            : throw new InvalidOperationException($"ZAP wrote no report for {targetUrl} (exit {scan.ExitCode}): {output}");
+        return new ZapResult(scan.ExitCode, [.. report.Site.SelectMany(site => site.Alerts)], Path.Combine(work, "report.html"));
+    }
 
-        var alerts = new List<ZapAlert>();
-        if (doc.RootElement.TryGetProperty("site", out var sites))
-            foreach (var site in sites.EnumerateArray())
-                if (site.TryGetProperty("alerts", out var siteAlerts))
-                    foreach (var a in siteAlerts.EnumerateArray())
-                        alerts.Add(new ZapAlert(
-                            a.GetProperty("pluginid").GetString()!,
-                            a.GetProperty("alert").GetString()!,
-                            a.GetProperty("riskcode").GetString()!,    // "0" info … "3" high
-                            a.GetProperty("riskdesc").GetString()!,
-                            a.GetProperty("count").GetString()!));
+    private static string CreateWorkFolder(string rulesPath)
+    {
+        string work = Directory.CreateTempSubdirectory("zap-").FullName;
+        File.Copy(rulesPath, Path.Combine(work, "rules.tsv"));
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(work, (UnixFileMode)Convert.ToInt32("777", 8));
+        }
 
-        return new ZapResult(proc.ExitCode, alerts, reportJsonPath, Path.Combine(work, "report.html"));
+        return work;
     }
 }
 ```
 
-```csharp
-// Tests/ZapBaselineTests.cs
-using NUnit.Framework;
-using DotNet.Testcontainers.Builders;     // ContainerBuilder + Wait
-using DotNet.Testcontainers.Containers;   // IContainer
+- `-I` makes warnings exit `0`, so the gate has one passing value: `1` is a rule promoted to `FAIL`, `3` a scan that did not run.
+- The folder is opened to every user because the image runs as its own user (`zap`, uid 1000), which cannot write a runner's
+  private temp folder on Linux. ZAP then writes no report.
+- `riskcode` is a string in ZAP's JSON: `"0"` informational, `"3"` high.
 
-[TestFixture]
-public class ZapBaselineTests
+The scan runs once for the fixture, and the report is attached before any assertion, so a failure always carries it. App and
+scanner share a Docker network: the target is the app's alias, the same on a Mac and on a Linux runner.
+
+```csharp
+using DotNet.Testcontainers.Builders;
+using DotNet.Testcontainers.Containers;
+using DotNet.Testcontainers.Networks;
+using NUnit.Framework;
+
+[Category("security")]
+public sealed class ZapBaselineTests
 {
+    private INetwork _network = null!;
     private IContainer _app = null!;
-    private string _target = null!;
+    private ZapResult _scan = null!;
 
     [OneTimeSetUp]
-    public async Task StartApp()
+    public async Task ScanTheApp()
     {
-        // Stand up the SUT. Wait on a readiness condition.
+        _network = new NetworkBuilder().Build();
         _app = new ContainerBuilder("myorg/web:latest")
-            .WithPortBinding(5000, true)
-            .WithWaitStrategy(Wait.ForUnixContainer().UntilHttpRequestIsSucceeded(r => r.ForPath("/health").ForPort(5000)))
+            .WithNetwork(_network)
+            .WithNetworkAliases("web")
+            .WithPortBinding(5000, assignRandomHostPort: true)
+            .WithWaitStrategy(Wait.ForUnixContainer().UntilHttpRequestIsSucceeded(request => request.ForPath("/health").ForPort(5000)))
             .Build();
         await _app.StartAsync();
-        _target = $"http://localhost:{_app.GetMappedPublicPort(5000)}";
+
+        _scan = await ZapBaseline.RunAsync("http://web:5000", _network.Name, Path.GetFullPath(".zap/rules.tsv", TestContext.CurrentContext.TestDirectory));
+        await ZapReportAttachment.AttachAsync(_scan);
     }
 
     [OneTimeTearDown]
-    public async Task StopApp() => await _app.DisposeAsync();
-
-    [Test]
-    public async Task Should_pass_baseline_When_no_FAIL_level_alerts()
+    public async Task StopTheApp()
     {
-        var result = await ZapBaseline.RunAsync(_target, Path.GetFullPath(".zap/rules.tsv"));
-        ZapReportAttachment.Attach(result);                  // attach BEFORE asserting, so a failure carries the report
-
-        // The exit code IS the gate: 0 clean, 2 warnings-only (policy-pass), 1 means a FAIL-promoted rule fired.
-        Assert.That(result.ExitCode, Is.Not.EqualTo(1));     // one logical assertion = the build gate
+        await _app.DisposeAsync();
+        await _network.DisposeAsync();
     }
 
     [Test]
-    public async Task Should_have_no_high_risk_alerts_When_baseline_scanned()
-    {
-        var result = await ZapBaseline.RunAsync(_target, Path.GetFullPath(".zap/rules.tsv"));
-        ZapReportAttachment.Attach(result);
-        var high = result.Alerts.Where(a => a.RiskCode == "3").ToList();   // riskcode 3 = High
-        Assert.That(high, Is.Empty);                         // assert on the parsed report, not just the exit code
-    }
+    public void Should_BreakNoBlockingRule_When_TheAppIsScanned() =>
+        Assert.That(_scan.ExitCode, Is.EqualTo(0), "exit code of the ZAP baseline scan");
+
+    [Test]
+    public void Should_HaveNoHighRiskAlerts_When_TheAppIsScanned() =>
+        Assert.That(_scan.HighRiskAlerts(), Is.Empty, "high-risk alerts");
 }
 ```
 
-Two complementary gates: the **exit-code gate** (`Is.Not.EqualTo(1)` — let `-c rules.tsv` decide what
-`FAIL`s, all policy in one ticketed file) and the **parsed-report gate** (`Is.Empty` on a `RiskCode`/
-`PluginId` filter — a test-level assertion independent of the rules file). The TS canonical / Java sibling
-parse the same `site[].alerts[]` shape.
+Copy `.zap/rules.tsv` to the output folder (`<Content Include=".zap/**" CopyToOutputDirectory="PreserveNewest" />`).
+
+Two complementary gates: the **exit-code gate** (which rules block is decided in one ticketed file) and the **parsed-report gate** (a
+test-level assertion independent of the rules file). The TS canonical / Java sibling parse the same `site[].alerts[]` shape.

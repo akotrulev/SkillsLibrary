@@ -4,7 +4,7 @@ description: Use when testing a RAG feature from a .NET/NUnit suite, retrieval a
 disable-model-invocation: true
 ---
 
-# RAG Testing (.NET 8 / NUnit — retrieval ⊕ generation, Ragas-spined)
+# RAG Testing (.NET 10 / NUnit — retrieval ⊕ generation, Ragas-spined)
 
 A RAG feature is **two systems wearing one trench coat**: a **retriever** (query → top-k chunks from a vector /
 hybrid index) and a **generator** (chunks + query → answer). A wrong answer is therefore *ambiguous* — it can be
@@ -63,31 +63,52 @@ When the golden set labels which chunk-ids are relevant per query, the retriever
 score it with classic IR metrics — no LLM, no cost, no flake. This is `qa-dotnet:data-driven-testing` over
 retrieval results.
 
+The two metrics live beside the suite, not in the test class:
+
 ```csharp
-// Tests/RetrievalTests.cs — retrieval is a ranking problem; measure rank against labeled relevant ids
+namespace EvalTests.Support;
+
+public static class RetrievalMetrics
+{
+    public static double Recall(IReadOnlyList<string> retrieved, IReadOnlyList<string> relevant) =>
+        (double)relevant.Count(retrieved.Contains) / relevant.Count;
+
+    public static double ReciprocalRank(IReadOnlyList<string> retrieved, IReadOnlyList<string> relevant)
+    {
+        int first = retrieved.ToList().FindIndex(relevant.Contains);
+        return first < 0 ? 0 : 1.0 / (first + 1);
+    }
+}
+```
+
+A row whose answer is not in the corpus has no relevant chunk to find, so `GoldenSet.InTheCorpus()` leaves it out;
+stage 3 tests that path. The two thresholds: recall@5 of at least 0.8, and a reciprocal rank of at least 0.5, which
+means the first relevant chunk is in the top 2.
+
+```csharp
+using EvalTests.Support;
+using NUnit.Framework;
+
+namespace EvalTests.Tests;
+
 public class RetrievalTests
 {
-    private const int K = 5;
-    private static IEnumerable<TestCaseData> Goldens() =>
-        GoldenSet.Load("golden/rag-cases.json").Select(g => new TestCaseData(g).SetName($"retrieval: {g.Query}"));
+    private const int TopChunks = 5;
 
-    private static double RecallAtK(IReadOnlyList<string> retrieved, IReadOnlyList<string> relevant, int k)
-    {
-        var top = retrieved.Take(k).ToHashSet();
-        return relevant.Count == 0 ? 1 : (double)relevant.Count(top.Contains) / relevant.Count;
-    }
-    private static double ReciprocalRank(IReadOnlyList<string> retrieved, IReadOnlyList<string> relevant)
-    {
-        var i = retrieved.ToList().FindIndex(relevant.Contains);
-        return i < 0 ? 0 : 1.0 / (i + 1);
-    }
+    private readonly Retriever _retriever = Retriever.FromEnvironment();
 
-    [TestCaseSource(nameof(Goldens))]
-    public async Task Retrieval_finds_the_relevant_chunks(GoldenCase g)
+    [TestCaseSource(typeof(GoldenSet), nameof(GoldenSet.InTheCorpus))]
+    public async Task Should_RankTheRelevantChunksHigh_When_TheCorpusHasTheAnswer(GoldenCase golden)
     {
-        var ranked = await _retriever.RetrieveAsync(g.Query, K);                 // ranked chunk-ids
-        Assert.That(RecallAtK(ranked, g.RelevantChunkIds, K), Is.GreaterThanOrEqualTo(0.8));  // recall@5 ≥ 0.8
-        Assert.That(ReciprocalRank(ranked, g.RelevantChunkIds), Is.GreaterThanOrEqualTo(0.5)); // first relevant in top-2
+        IReadOnlyList<string> chunkIds = await _retriever.RetrieveAsync(golden.Query, TopChunks);
+
+        double recall = RetrievalMetrics.Recall(chunkIds, golden.RelevantChunkIds);
+        double reciprocalRank = RetrievalMetrics.ReciprocalRank(chunkIds, golden.RelevantChunkIds);
+        Assert.Multiple(() =>
+        {
+            Assert.That(recall, Is.GreaterThanOrEqualTo(0.8), "share of the relevant chunks in the top 5");
+            Assert.That(reciprocalRank, Is.GreaterThanOrEqualTo(0.5), "first relevant chunk in the top 2");
+        });
     }
 }
 ```

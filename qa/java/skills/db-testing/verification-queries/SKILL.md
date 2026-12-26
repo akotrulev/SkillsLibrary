@@ -6,7 +6,15 @@ disable-model-invocation: true
 
 # QA — DB Testing Query Author (Java 21 + Spring Boot 3)
 
-Guardrails for the **SQL string itself** when a Java 21 TestNG integration test reaches into the database to verify behaviour. Connection wiring, seeder, and probe scaffolding live in `qa/java/skills/db-testing/connection`; this skill owns *what the SQL is allowed to look like* — named parameter binding only, explicit column lists, safe `LIKE`, type-correct parsing, exists / not-exists / count assertions, an Awaitility-based poller that re-runs the safe query, and a hard refusal list for destructive verbs outside cleanup.
+Guardrails for the **SQL string itself** when a Java 21 TestNG integration test reaches into the database to verify behaviour. Connection wiring, seeder, and probe scaffolding live in `qa/java/skills/db-testing/connection`; this skill owns *what the SQL is allowed to look like* — named parameter binding only, explicit column lists, safe `LIKE`, type-correct parsing, exists / not-exists / count assertions, a wait that re-runs the safe query, and a hard refusal list for destructive verbs outside cleanup.
+
+## First: does the API show this?
+
+The API is the evidence, the database the exception. When a call can show the fact, the test reads it through the client and there is no SQL to
+write. When none can, the project's own rule file names the case and its reason before the probe exists; without that line, propose it to the
+user and write no query yet. In a review, a probe of something the API shows is a *major* finding.
+
+The samples below stand on one such line: `refunds` is read because the finance export works from that table and no API returns it.
 
 ## Inputs needed (≤2 questions)
 
@@ -17,12 +25,12 @@ Guardrails for the **SQL string itself** when a Java 21 TestNG integration test 
 
 | Need | Use | Notes |
 |---|---|---|
-| "Row exists with these columns" | `jdbc.query(..., rs -> rs.next() ? new Row(...) : null)` | Returns `null` if missing; assert `isNotNull`. |
+| "Row exists with these columns" | `DataAccessUtils.singleResult(jdbc.query(..., DataClassRowMapper))` | Returns `null` if missing, throws on two; compare the row with one literal record, which fails on `null` too. |
 | "Exactly one row matches" | `jdbc.queryForObject(..., RowMapper)` | Throws `EmptyResultDataAccessException` / `IncorrectResultSizeDataAccessException` — surfaces fixture leaks immediately. |
 | "No row matches" | `jdbc.queryForObject("SELECT EXISTS (...)", ..., Boolean.class)` | Cheaper than `COUNT(*)`. |
 | "How many rows match" | `jdbc.queryForObject("SELECT COUNT(*)", ..., Long.class)` | Always `Long` (Postgres `bigint`); never `Integer`. |
 | Joins / windowing get ugly in SQL strings | jOOQ `DSLContext.select(...).from(...).where(...).fetch()` | Type-safe; keeps parameters parameterized by construction. |
-| "Wait until row appears" | `Awaitility.await().until(probe::call, predicate)` | Re-runs the same parameterized query; never `Thread.sleep` as the assertion. |
+| "Wait until row appears" | `Awaitility.await(alias).until(() -> probe.find(id), Objects::nonNull)` | Re-runs the same parameterized query; never `Thread.sleep` as the assertion. |
 | Free-text contains | `LIKE :pattern ESCAPE '\'` + manual escape of `% _ \` | Treat user input as data. |
 | `IN (...)` of N values | `WHERE col = ANY (:ids)` (Postgres array) / `IN (:ids)` with `Map.of("ids", List.of(...))` | Never concatenate the list. |
 | Soft-delete check | Explicit `WHERE deleted_at IS NULL` | Don't rely on a view abstraction in tests. |
@@ -38,40 +46,30 @@ Guardrails for the **SQL string itself** when a Java 21 TestNG integration test 
 ## Parameterized read — the only allowed shape
 
 ```java
-public record OrderRow(
-    UUID    id,
-    UUID    customerId,
-    String  status,
-    long    totalMinor,
-    String  currency) {}
+public record RefundRow(UUID orderId, long amountMinor, String currency) {
+}
+```
 
-public class OrdersDbProbe {
+```java
+public class RefundDbProbe {
+    private static final Logger LOG = LoggerFactory.getLogger(RefundDbProbe.class);
 
-    private static final Logger log = LoggerFactory.getLogger(OrdersDbProbe.class);
+    private static final String FIND = """
+            SELECT order_id, amount_minor, currency
+            FROM   refunds
+            WHERE  order_id = :orderId
+            """;
 
     private final NamedParameterJdbcTemplate jdbc;
 
-    public OrdersDbProbe(NamedParameterJdbcTemplate jdbc) {
+    public RefundDbProbe(NamedParameterJdbcTemplate jdbc) {
         this.jdbc = jdbc;
     }
 
-    public OrderRow getOrder(UUID orderId) {
-        log.debug("Probe {} running for {}", "getOrder", orderId);
-        return jdbc.query(
-            """
-            SELECT id, customer_id, status, total_minor, currency
-            FROM   orders
-            WHERE  id = :orderId
-            """,
-            Map.of("orderId", orderId),
-            rs -> rs.next()
-                ? new OrderRow(
-                    rs.getObject("id",          UUID.class),
-                    rs.getObject("customer_id", UUID.class),
-                    rs.getString("status"),
-                    rs.getLong("total_minor"),
-                    rs.getString("currency"))
-                : null);
+    public RefundRow find(UUID orderId) {
+        LOG.debug("Probe {} running for {}", "refund of an order", orderId);
+        return DataAccessUtils.singleResult(
+                jdbc.query(FIND, Map.of("orderId", orderId), DataClassRowMapper.newInstance(RefundRow.class)));
     }
 }
 ```
@@ -79,88 +77,59 @@ public class OrdersDbProbe {
 Rules baked in:
 - Explicit column list — every column is named.
 - Single named parameter `:orderId`, bound through `Map.of(...)` — no concatenation, no `+ orderId +`.
-- `UUID` stays a `UUID` end-to-end (`rs.getObject("id", UUID.class)`); never `.toString()` it into SQL.
+- `UUID` stays a `UUID` end-to-end; never `.toString()` it into SQL.
 - Probe returns a `record`, not the production entity.
 
 ## Exists / not-exists assertions
 
+A boolean fact is a probe method of its own, over `EXISTS`:
+
 ```java
-public final class DbAssertions {
-
-    private DbAssertions() {}
-
-    public static boolean exists(
-        NamedParameterJdbcTemplate jdbc,
-        String                     table,
-        String                     whereClause,        // literal, owned by test code
-        Map<String, ?>             parameters) {
-
-        var sql = "SELECT EXISTS (SELECT 1 FROM %s WHERE %s)".formatted(table, whereClause);
-        return Boolean.TRUE.equals(jdbc.queryForObject(sql, parameters, Boolean.class));
-    }
+public boolean hasRefund(UUID orderId) {
+    String sql = "SELECT EXISTS (SELECT 1 FROM refunds WHERE order_id = :orderId)";
+    return Boolean.TRUE.equals(jdbc.queryForObject(sql, Map.of("orderId", orderId), Boolean.class));
 }
-
-// Usage
-boolean paid = DbAssertions.exists(
-    jdbc,
-    "orders",
-    "id = :orderId AND status = :status",
-    Map.of("orderId", orderId, "status", "PAID"));
-assertThat(paid).as("expected a PAID row for the seeded order").isTrue();
 ```
 
-`table` and `whereClause` are **literal strings owned by the test code**, never composed from runtime input. Values *always* travel as named parameters.
+Not one `exists(table, whereClause, parameters)` for every table: it takes SQL as strings, so the next caller can pass a value in them, and the
+test then reads as SQL in place of a fact.
 
 ## `COUNT(*)` patterns
 
 ```java
-public long countActiveOrdersForCustomer(UUID customerId) {
-    return jdbc.queryForObject(
-        """
-        SELECT COUNT(*)
-        FROM   orders
-        WHERE  customer_id = :customerId
-          AND  status      = ANY (:activeStatuses)
-        """,
-        Map.of(
-            "customerId",     customerId,
-            "activeStatuses", List.of("PLACED", "PAID", "SHIPPED").toArray(String[]::new)),
-        Long.class);
+public long countBooked(UUID orderId) {
+    String sql = """
+            SELECT COUNT(*)
+            FROM   refunds
+            WHERE  order_id = :orderId
+              AND  status IN (:bookedStatuses)
+            """;
+    Map<String, ?> parameters = Map.of("orderId", orderId, "bookedStatuses", List.of("BOOKED", "EXPORTED"));
+    return jdbc.queryForObject(sql, parameters, Long.class);
 }
 ```
 
 - Return type is `long` / `Long.class` — Postgres `COUNT(*)` is `bigint`. Don't bind to `Integer.class`.
-- Status list is bound as a `String[]` parameter (`ANY (:activeStatuses)`), never string-joined.
+- The statuses are bound as a `List`, which the template expands to one placeholder each, never string-joined. An empty list is a syntax error in SQL.
 
 ## Safe `LIKE` escaping
 
 ```java
-public final class LikeEscape {
-
-    private LikeEscape() {}
-
-    public static String escape(String raw) {
-        return raw
-            .replace("\\", "\\\\")
-            .replace("%",  "\\%")
-            .replace("_",  "\\_");
-    }
+public long countWithReferenceContaining(String fragment) {
+    String sql = """
+            SELECT COUNT(*)
+            FROM   refunds
+            WHERE  reference LIKE :pattern ESCAPE '\\'
+            """;
+    return jdbc.queryForObject(sql, Map.of("pattern", "%" + escapeLike(fragment) + "%"), Long.class);
 }
 
-public long countOrdersWithReferenceContaining(String fragment) {
-    var pattern = "%" + LikeEscape.escape(fragment) + "%";
-    return jdbc.queryForObject(
-        """
-        SELECT COUNT(*)
-        FROM   orders
-        WHERE  reference LIKE :pattern ESCAPE '\\'
-        """,
-        Map.of("pattern", pattern),
-        Long.class);
+private static String escapeLike(String raw) {
+    return raw.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
 }
 ```
 
-`%`, `_`, and `\` are escaped in Java before binding so a fragment of `100%` doesn't match every row.
+`%`, `_`, and `\` are escaped in Java before binding so a fragment of `100%` doesn't match every row. In a Java text block `ESCAPE '\\'` is the SQL `ESCAPE '\'`.
 
 ## `Long` / `UUID` / timestamp parsing
 
@@ -173,17 +142,11 @@ public long countOrdersWithReferenceContaining(String fragment) {
 Use jOOQ only when SQL strings start to compose joins / window functions and the type safety earns the dependency. Keep it to a small surface:
 
 ```java
-public Optional<RefundRow> getRefundFor(UUID orderId) {
-    return dsl
-        .select(REFUNDS.ID, REFUNDS.ORDER_ID, REFUNDS.AMOUNT_MINOR, REFUNDS.CURRENCY, REFUNDS.REFUNDED_AT)
-        .from(REFUNDS)
-        .where(REFUNDS.ORDER_ID.eq(orderId))
-        .fetchOptional(r -> new RefundRow(
-            r.get(REFUNDS.ID),
-            r.get(REFUNDS.ORDER_ID),
-            r.get(REFUNDS.AMOUNT_MINOR),
-            r.get(REFUNDS.CURRENCY),
-            r.get(REFUNDS.REFUNDED_AT).toInstant()));
+public RefundRow find(UUID orderId) {
+    return dsl.select(REFUNDS.ORDER_ID, REFUNDS.AMOUNT_MINOR, REFUNDS.CURRENCY)
+            .from(REFUNDS)
+            .where(REFUNDS.ORDER_ID.eq(orderId))
+            .fetchOne(Records.mapping(RefundRow::new));
 }
 ```
 
@@ -192,41 +155,19 @@ Rules:
 - `.eq(value)` / `.in(values)` — values become bind parameters by construction.
 - No `DSL.field("raw sql " + var)` shortcuts — that bypasses parameterisation.
 
-## Awaitility wait-for-row poller
+## Waiting for a row
+
+Awaitility is given the **same** safe probe method; the wait never builds SQL itself:
 
 ```java
-public final class DbWaits {
-
-    private static final Logger log = LoggerFactory.getLogger(DbWaits.class);
-
-    private DbWaits() {}
-
-    public static <T> T waitForRow(
-        String                       waitName,
-        java.util.concurrent.Callable<T> probe,
-        java.util.function.Predicate<T>  predicate,
-        Duration                         timeout,
-        Duration                         interval) {
-
-        return Awaitility.await(waitName)
-            .atMost(timeout)
-            .pollInterval(interval)
-            .pollDelay(Duration.ZERO)
-            .ignoreException(EmptyResultDataAccessException.class)
-            .until(probe, value -> value != null && predicate.test(value));
-    }
-}
-
-// Usage
-RefundRow refund = DbWaits.waitForRow(
-    "refund-for-" + orderId,
-    () -> ordersProbe.getRefundFor(orderId),
-    r  -> r.amountMinor() == 15_000L,
-    Duration.ofSeconds(5),
-    Duration.ofMillis(100));
+RefundRow refund = Awaitility.await("refund of order " + order.id())
+        .atMost(Duration.ofSeconds(5))
+        .until(() -> refundDbProbe.find(order.id()), Objects::nonNull);
+Assert.assertEquals(refund, new RefundRow(order.id(), 15_000L, "EUR"), "refund booked for the cancelled order");
 ```
 
-Caller passes the **same** safe probe method — the poller never builds SQL itself. `Thread.sleep` is forbidden; Awaitility owns the backoff.
+It returns as soon as the row is there, and otherwise ends in a `ConditionTimeoutException` that names the alias and the window. `Thread.sleep` is
+forbidden.
 
 ## Refusal patterns — destructive verbs
 
@@ -245,79 +186,98 @@ Reviewer produces the standard finding table (see `CLAUDE.md`) and marks these *
 
 ## Examples
 
-### Example 1 — assert one row exists with these columns
+### Example 1 — one row, with these values
 
 ```java
 @Test
-public void cancellationWritesRefundRowWithOriginalTotal() {
-    TestOrder order = Orders.paid().totalMinor(15_000L).build();
-    ordersSeeder.insert(order);
+public void Should_BookTheFullRefund_When_APaidOrderIsCancelled() {
+    TestOrder order = Orders.paid().totalMinor(15_000L).currency("EUR").build();
+    orderSeeder.seed(order);
 
-    sut.cancel(order.id());
+    orderClient.cancel(order.id(), HttpStatus.SC_NO_CONTENT);
 
-    RefundRow refund = ordersProbe.getRefundFor(order.id()).orElse(null);
-    assertThat(refund).isNotNull();
-    assertThat(refund.amountMinor()).isEqualTo(15_000L);
-    assertThat(refund.currency()).isEqualTo("EUR");
+    RefundRow refund = refundDbProbe.find(order.id());
+    Assert.assertEquals(refund, new RefundRow(order.id(), 15_000L, "EUR"), "refund booked for the cancelled order");
 }
 ```
 
-### Example 2 — assert no row matches
+### Example 2 — no row
 
 ```java
 @Test
-public void failedPaymentDoesNotCreateOrder() {
-    sut.attemptPayment(failingCardToken);
+public void Should_BookNoRefund_When_TheOrderHasShipped() {
+    TestOrder order = Orders.shipped().build();
+    orderSeeder.seed(order);
 
-    boolean exists = DbAssertions.exists(
-        jdbc,
-        "orders",
-        "customer_id = :customerId",
-        Map.of("customerId", customerId));
-    assertThat(exists).isFalse();
+    orderClient.cancel(order.id(), HttpStatus.SC_CONFLICT);
+
+    boolean hasRefund = refundDbProbe.hasRefund(order.id());
+    Assert.assertFalse(hasRefund, "refund booked for shipped order " + order.id());
 }
 ```
 
-### Example 3 — Awaitility poll until projection catches up
+### Example 3 — exactly N rows
 
 ```java
-RefundRow refund = DbWaits.waitForRow(
-    "refund-for-" + order.id(),
-    () -> ordersProbe.getRefundFor(order.id()).orElse(null),
-    r  -> r.amountMinor() == 15_000L,
-    Duration.ofSeconds(5),
-    Duration.ofMillis(100));
-assertThat(refund.currency()).isEqualTo("EUR");
+@Test
+public void Should_BookOneRefund_When_TheCancellationIsRepeated() {
+    TestOrder order = Orders.paid().build();
+    orderSeeder.seed(order);
+
+    orderClient.cancel(order.id(), HttpStatus.SC_NO_CONTENT);
+    orderClient.cancel(order.id(), HttpStatus.SC_NO_CONTENT);
+
+    long bookedRefunds = refundDbProbe.countBooked(order.id());
+    Assert.assertEquals(bookedRefunds, 1L, "refunds booked for order " + order.id());
+}
 ```
 
 ## Anti-examples
 
-```java
-// BLOCKER — string-concatenated value, no parameter
-var refund = jdbc.getJdbcTemplate().queryForObject(
-    "SELECT * FROM refunds WHERE order_id = '" + orderId + "'",
-    refundMapper);
+**Blocker:** a value concatenated into the SQL, with no parameter.
 
-// BLOCKER — DELETE without WHERE in a test body
-jdbc.getJdbcTemplate().execute("DELETE FROM orders");
+```java bad
+RefundRow refund = jdbc.getJdbcOperations().queryForObject(
+        "SELECT * FROM refunds WHERE order_id = '" + orderId + "'", refundMapper);
+```
 
-// MAJOR — SELECT *, hides what the assertion depends on
-jdbc.queryForMap("SELECT * FROM orders WHERE id = :id", Map.of("id", id));
+**Blocker:** `DELETE` without `WHERE` in a test body.
 
-// MAJOR — Integer for COUNT(*)
-int count = jdbc.queryForObject("SELECT COUNT(*) FROM orders", Map.of(), Integer.class);
+```java bad
+jdbc.getJdbcOperations().execute("DELETE FROM orders");
+```
 
-// MAJOR — Thread.sleep as the assertion wait
+**Major:** `SELECT *` into a map hides what the assertion depends on.
+
+```java bad
+Map<String, Object> refund = jdbc.queryForMap("SELECT * FROM refunds WHERE order_id = :orderId", Map.of("orderId", orderId));
+```
+
+**Major:** `Integer` for `COUNT(*)`.
+
+```java bad
+int count = jdbc.queryForObject("SELECT COUNT(*) FROM refunds", Map.of(), Integer.class);
+```
+
+**Blocker:** a fixed wait before the assertion.
+
+```java bad
 Thread.sleep(5000);
-RefundRow refund = ordersProbe.getRefundFor(orderId).orElse(null);
+RefundRow refund = refundDbProbe.find(orderId);
+```
 
-// MAJOR — IN list built by String.join
-String ids = orderIds.stream().map(i -> "'" + i + "'").collect(Collectors.joining(","));
-jdbc.queryForList("SELECT id, status FROM orders WHERE id IN (" + ids + ")", Map.of());
+**Blocker:** an `IN` list built with a join, which concatenates every value.
 
-// MAJOR — hidden lazy-load in the assertion
-Order order = orderRepository.findById(orderId).orElseThrow();   // JPA
-assertThat(order.getCustomer().getName()).isEqualTo("Alice");     // second query, surprise
+```java bad
+String ids = orderIds.stream().map(id -> "'" + id + "'").collect(Collectors.joining(","));
+jdbc.queryForList("SELECT order_id FROM refunds WHERE order_id IN (" + ids + ")", Map.of());
+```
+
+**Major:** a lazy load inside the assertion runs a second query nobody sees.
+
+```java bad
+Order order = orderRepository.findById(orderId).orElseThrow();
+Assert.assertEquals(order.getCustomer().getName(), "Alice");
 ```
 
 ## Rules
@@ -326,8 +286,8 @@ The standards a verification query must meet are the qa-java rule files, not a l
 
 ## Conventions
 
-- `LIKE` patterns are built in Java with `LikeEscape.escape` before binding, with `ESCAPE '\\'`; an `IN` list binds `ANY (:ids)` with a `String[]` or `IN (:ids)` with a `List`.
+- `LIKE` patterns are built in Java with `escapeLike` before binding, with an `ESCAPE` clause; an `IN` list binds `ANY (:ids)` with a `String[]` or `IN (:ids)` with a `List`.
 - `UUID` / `long` / `Instant` for `uuid` / `bigint` / `timestamptz`, with no `.toString()` round-trips; `LocalDateTime` against a `timestamptz` column drifts by timezone in CI.
-- Only literal strings owned by the test code flow into the SQL shape (`DbAssertions.exists`' `whereClause`), never runtime input.
+- The SQL of a probe is a literal; nothing of the test's or the caller's flows into its shape.
 - Probe with explicit SQL, not an entity whose lazy association fires a second query inside the test's transaction.
 - jOOQ only when joins or windowing earn it, always with an explicit `select(col, col, ...)`.

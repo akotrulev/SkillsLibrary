@@ -23,9 +23,12 @@ public final class DataGrid {
     }
 
     public GridRow row(String key) {
+        return new GridRow(rowsOf(key), columnNames());
+    }
+
+    public Locator rowsOf(String key) {
         Locator keyCell = page.getByRole(AriaRole.GRIDCELL, new Page.GetByRoleOptions().setName(key).setExact(true));
-        Locator row = rows.filter(new Locator.FilterOptions().setHas(keyCell)).describe("Row " + key);
-        return new GridRow(row, columnNames());
+        return rows.filter(new Locator.FilterOptions().setHas(keyCell)).describe("Rows of " + key);
     }
 
     public Locator rows() {

@@ -114,16 +114,16 @@ public static class Lighthouse
 
     public static int FreePort()
     {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        using TcpListener listener = new(IPAddress.Loopback, 0);
         listener.Start();
         return ((IPEndPoint)listener.LocalEndpoint).Port;
     }
 
     public static async Task<IReadOnlyDictionary<string, double>> AuditAsync(string url, int port, string reportPath)
     {
-        var logPath = Path.ChangeExtension(reportPath, ".log");
+        string logPath = Path.ChangeExtension(reportPath, ".log");
         Directory.CreateDirectory(Path.GetDirectoryName(reportPath)!);
-        var start = new ProcessStartInfo("npx")
+        ProcessStartInfo start = new("npx")
         {
             ArgumentList =
             {
@@ -136,23 +136,25 @@ public static class Lighthouse
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
-        using var lighthouse = Process.Start(start) ?? throw new InvalidOperationException("npx did not start; Node 24 must be on PATH");
-        var output = lighthouse.StandardOutput.ReadToEndAsync();
-        var errors = lighthouse.StandardError.ReadToEndAsync();
-        using var deadline = new CancellationTokenSource(AuditTimeout);
+        using Process lighthouse = Process.Start(start) ?? throw new InvalidOperationException("npx did not start; Node 24 must be on PATH");
+        Task<string> output = lighthouse.StandardOutput.ReadToEndAsync();
+        Task<string> errors = lighthouse.StandardError.ReadToEndAsync();
+        using CancellationTokenSource deadline = new(AuditTimeout);
         using (deadline.Token.Register(() => lighthouse.Kill(entireProcessTree: true)))
         {
             await lighthouse.WaitForExitAsync();
         }
+
         await File.WriteAllTextAsync(logPath, await output + await errors);
         Attach("lighthouse-log", "text/plain", logPath);
         if (lighthouse.ExitCode != 0)
         {
             throw new InvalidOperationException($"Lighthouse exited {lighthouse.ExitCode} (it is killed after {AuditTimeout}); log: {logPath}");
         }
+
         Attach("lighthouse-report", "application/json", reportPath);
-        using var report = JsonDocument.Parse(await File.ReadAllTextAsync(reportPath));
-        var categories = report.RootElement.GetProperty("categories");
+        using JsonDocument report = JsonDocument.Parse(await File.ReadAllTextAsync(reportPath));
+        JsonElement categories = report.RootElement.GetProperty("categories");
         return GatedCategories.ToDictionary(category => category, category => categories.GetProperty(category).GetProperty("score").GetDouble());
     }
 
@@ -232,9 +234,9 @@ public class AccountLighthouseTests : PlaywrightTest
     {
         await _accountPage.OpenAsync();
 
-        var scores = await Lighthouse.AuditAsync(_accountPage.Url, _debuggingPort, ReportPath());
+        IReadOnlyDictionary<string, double> scores = await Lighthouse.AuditAsync(_accountPage.Url, _debuggingPort, ReportPath());
 
-        Assert.That(scores.Where(score => score.Value < MinimumScore), Is.Empty, "Lighthouse categories under 0.9 on the signed-in account page");
+        Assert.That(scores, Has.All.Property("Value").GreaterThanOrEqualTo(MinimumScore), "Lighthouse scores of the signed-in account page");
     }
 
     private string ReportPath() =>
@@ -258,8 +260,8 @@ public class AccountLighthouseTests : PlaywrightTest
 - **`OpenAsync()` first, then the audit.** The page object navigates and waits for the signed-in header, so a
   broken sign-in fails as a visible assertion instead of a good score for the login page. Its `Url` property
   is the absolute URL Lighthouse loads in its own tab.
-- **Every gated category is one assertion.** The categories under 0.9 must be empty; the message names the
-  page and NUnit prints each failing pair. Performance is not gated here (§5). Scores are **0–1** in the JSON
+- **Every gated category is one assertion** over the pairs of category and score; the message names the page and
+  NUnit prints every pair and the first one under 0.9. A category missing from the report throws in the probe. Performance is not gated here (§5). Scores are **0–1** in the JSON
   report (the TS `playwright-lighthouse` thresholds are 0–100).
 - **The subprocess has a deadline**, not a sleep: after `AuditTimeout` the registration kills the process
   tree, the exit code is non-zero, and the failure names the log. Both streams are read while the process
@@ -316,7 +318,7 @@ noisier. Accessibility, best-practices and SEO are deterministic rule checks.
   persistent Chromium context on a free port, loads `AuthSetup`'s state for a signed-in page, and bounds the
   subprocess.
 - Gate accessibility, best-practices and SEO (`≥ 0.9`); warn on performance; no PWA.
-- Scores are 0–1; one assertion per audited page — the categories under the minimum are empty.
+- Scores are 0–1; one assertion per audited page — every gated category reaches the minimum.
 - Reports and logs land in `<WorkDirectory>/playwright-artifacts/` and are attached before the assertion.
 
 ## Cross-references

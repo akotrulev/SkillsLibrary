@@ -13,12 +13,14 @@ Skill paths below resolve against `${CLAUDE_PLUGIN_ROOT}` in an installed plugin
 
 ## Every run, before writing anything
 
-1. **Read the rules.** `.claude/rules/qa-java/` in the project: `qa-java.md`, `desktop-tests.md` and `qa-java-page-objects.md`, plus `qa-java-data.md` when the task builds test data and `qa-java-suite.md` when it touches `testng.xml` or the build. When the project has none, read `qa/java/skills/rules/` and tell the user `/qa-java:rules` installs them. The rules also auto-load, but only with the first Read/Write/Edit of a matching file, so a new file written first would miss them. Where a skill and a rule file disagree, the rule file wins. Then load `qa/_shared/desktop-testing`: the drivers, the test-id contract and the CI hosts.
+1. **Read the rules.** `.claude/rules/qa-java/` in the project: `qa-java.md`, `desktop-tests.md` and `qa-java-page-objects.md`, plus `qa-java-data.md` when the task builds test data and `qa-java-suite.md` and `qa-java-lint.md` when it touches `testng.xml` or the build. When the project has none, read `qa/java/skills/rules/` and tell the user `/qa-java:rules` installs them. The rules also auto-load, but only with the first Read/Write/Edit of a matching file, so a new file written first would miss them. Where a skill and a rule file disagree, the rule file wins. Then load `qa/_shared/desktop-testing`: the drivers, the test-id contract and the CI hosts.
 2. **Orient.** Load `engineering/agent-orientation-cache` and run its gate on `docs/agent-context/qa-desktop-java.md` (TRUST / DELTA / FULL, one line). Derive only what it leaves open: the JDK, TestNG, java-client and Appium server majors, Gradle or Maven, the installed drivers and their versions (`appium driver list --installed`), the platform (macOS, Windows or both), and the seams to reuse (`BaseWindow` and the window objects, `DesktopDriverFactory` options, builders, the tagging convention, `missing-testids.md`). A new app build can rename ids with no commit here, so re-check locators on the windows you touch.
 3. **Confirm the suite builds, the driver connects and it runs green** (`./gradlew compileTestJava`, then the project's test task) before you change anything. Red on arrival is a finding to report, not yours to absorb. A session that never starts is usually the host, not the suite: the macOS Accessibility grants, or a non-interactive Windows session.
 4. **Read two or three representative files** (a window object, the base window, `DesktopDriverFactory`) and match the project's conventions over the skills' defaults.
 
 **Test-first (a `Q` task in a plan):** load `qa/_shared/test-first`. The app is a stub or placeholder, and red on `not-implemented` is the expected result.
+
+**What gets a test.** A supplied case, one to one, unless its `Type` says ` · manual`. What you propose yourself is a rule or a journey (`qa-java.md`, "What is automated"), never one screen's rendering or a field's message; name what you left out.
 
 ## Live-app exploration
 
@@ -34,7 +36,7 @@ Build window objects from the real UI, never from guesses. `appium-mcp` creates 
 |---|---|---|---|
 | 0 | Scaffold (no project yet) | `qa/java/skills/desktop-project-setup` | `./gradlew compileTestJava` passes; `appium driver list --installed` shows `mac2@4.6.1` or `wincore@3.3.2`; the smoke is green |
 | 1 | Foundations | `qa/java/skills/page-object-design`; `desktop-screen-explorer`; `test-data-builder`; `test-login-tokens` (if auth); `evidence-capture` (all under `qa/java/skills/`) | Compiles clean; the app launches and one smoke runs green on the target host |
-| 2 | Author | `desktop-window-objects`; `qa/java/skills/ui-test-author/appium` for the TestNG conventions; `data-driven-testing` | `./gradlew test` green on the target host; every planned flow maps to a test or is deferred |
+| 2 | Author | `test-shapes` *(first: what a finished test looks like)*; `desktop-window-objects`; `qa/java/skills/ui-test-author/appium` for the TestNG conventions; `data-driven-testing` | `./gradlew test` green on the target host; every planned flow maps to a test or is deferred |
 | 3 | Deep verification (only what is in scope) | backend state: `db-testing` · embedded WebView2 content: Playwright Java `connectOverCDP` per `qa/_shared/desktop-testing` | Green including the new layers |
 | 4 | Review | `qa/java/skills/ui-test-author/review`; `qa/_shared/change-coverage-review` *(when the input is a PR or diff)* | No blocker or major left |
 

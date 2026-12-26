@@ -24,7 +24,7 @@ using System.Globalization;
 using System.Text.Json.Nodes;
 using Stripe;
 
-namespace ApiTests.Support;
+namespace Example.ApiTests.Support;
 
 public sealed class StripeEventBuilder
 {
@@ -59,7 +59,7 @@ public sealed class WebhookSigner(string secret)
 
     public string HeaderFor(string payload, DateTimeOffset signedAt)
     {
-        var timestamp = signedAt.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
+        string timestamp = signedAt.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
         return $"t={timestamp},v1={EventUtility.ComputeSignature(secret, timestamp, payload)}";
     }
 }
@@ -69,8 +69,8 @@ public sealed class WebhookSigner(string secret)
   `StripeSandbox`), so a handler that re-reads the intent from Stripe finds it.
 - `api_version` defaults to the SDK's pinned version: `EventUtility.ConstructEvent` in a .NET SUT rejects a
   mismatched version unless it opts out.
-- The payload is sent byte for byte. `WebhookClient.Deliver(payload, signature)` uses
-  `AddStringBody(payload, ContentType.Json)` and the `Stripe-Signature` header — never `AddJsonBody`, which
+- The payload is sent byte for byte. `WebhookClient` is a `BaseApiClient` with an empty token;
+  `DeliverAsync(payload, signature)` uses `AddStringBody(payload, ContentType.Json)` and the `Stripe-Signature` header — never `AddJsonBody`, which
   re-serialises and breaks the signature.
 
 ## 2. Idempotency and signature failure
@@ -79,75 +79,105 @@ The SUT in the samples fulfils on `payment_intent.succeeded` only (Stripe's reco
 per order; the pay endpoint itself creates none. Use the side effect your handler owns.
 
 ```csharp
-[TestFixture]
-public class StripeWebhookTests : BaseApiTest
+using System.Net;
+using Allure.NUnit.Attributes;
+using Example.ApiTests.Clients;
+using Example.ApiTests.Configuration;
+using Example.ApiTests.Models;
+using Example.ApiTests.Support;
+using NUnit.Framework;
+using RestSharp;
+using Stripe;
+
+namespace Example.ApiTests.Tests;
+
+[AllureFeature("Checkout")]
+public sealed class StripeWebhookTests : BaseApiTest
 {
-    private StripeSandbox _stripe = null!;
+    private CheckoutClient _checkoutClient = null!;
+    private WebhookClient _webhookClient = null!;
     private WebhookSigner _signer = null!;
+    private StripeSandbox _stripe = null!;
+    private CheckoutOrderDto _order = null!;
+    private string _paymentSucceeded = null!;
+
+    [OneTimeSetUp]
+    public async Task SignIn()
+    {
+        using TokenProvider tokens = new();
+        _checkoutClient = new CheckoutClient(await tokens.GetTokenAsync(TokenProvider.Ana));
+        _webhookClient = new WebhookClient();
+        _signer = new WebhookSigner(Env.StripeWebhookSecret);
+    }
+
+    [OneTimeTearDown]
+    public void SignOut()
+    {
+        _checkoutClient.Dispose();
+        _webhookClient.Dispose();
+    }
 
     [SetUp]
-    public void ConnectToSandbox()
+    public async Task PayAnOrder()
     {
         _stripe = StripeSandbox.FromEnvironment();
-        _signer = new WebhookSigner(Environment.GetEnvironmentVariable("STRIPE_WEBHOOK_SECRET")
-            ?? throw new InvalidOperationException("STRIPE_WEBHOOK_SECRET is not set"));
+        _order = await _checkoutClient.CreateOrderAsync(CheckoutOrders.TwoMugsIn("EUR"), HttpStatusCode.Created);
+        PaymentDto payment = await _checkoutClient.PayAsync(_order.Id, TestCards.Visa, Guid.NewGuid(), HttpStatusCode.OK);
+        _stripe.Track(payment.PaymentIntentId);
+        PaymentIntent intent = await _stripe.PaymentIntentAsync(payment.PaymentIntentId);
+        _paymentSucceeded = new StripeEventBuilder().OfType("payment_intent.succeeded").About(intent).Build();
     }
 
     [TearDown]
     public Task ReleaseSandboxObjects() => _stripe.CleanUpAsync();
 
     [Test]
-    public async Task Should_CreateOneShipment_When_SameEventIsDeliveredTwice()
+    [Category("critical")]
+    public async Task Should_ShipOnce_When_TheSameEventIsDeliveredTwice()
     {
-        var (checkout, order, intent) = await PaidOrderAsync();
-        var payload = new StripeEventBuilder().OfType("payment_intent.succeeded").About(intent).Build();
-        var webhooks = new WebhookClient();
+        RestResponse first = await _webhookClient.DeliverAsync(_paymentSucceeded, _signer.HeaderFor(_paymentSucceeded));
 
-        var first = webhooks.Deliver(payload, _signer.HeaderFor(payload));
-        var duplicate = webhooks.Deliver(payload, _signer.HeaderFor(payload));
+        RestResponse duplicate = await _webhookClient.DeliverAsync(_paymentSucceeded, _signer.HeaderFor(_paymentSucceeded));
 
+        IReadOnlyList<ShipmentDto> shipments = await _checkoutClient.GetShipmentsAsync(_order.Id, HttpStatusCode.OK);
         Assert.Multiple(() =>
         {
             Assert.That(first.StatusCode, Is.EqualTo(HttpStatusCode.OK), first.Content);
             Assert.That(duplicate.StatusCode, Is.EqualTo(HttpStatusCode.OK), duplicate.Content);
-            Assert.That(checkout.GetShipments(order.Id, HttpStatusCode.OK), Has.Count.EqualTo(1));
+            Assert.That(shipments, Has.Count.EqualTo(1), "shipments of the order");
         });
     }
 
     [Test]
-    public async Task Should_Return400AndShipNothing_When_SignatureUsesWrongSecret()
+    [Category("critical")]
+    public async Task Should_ShipNothing_When_TheEventIsForged()
     {
-        var (checkout, order, intent) = await PaidOrderAsync();
-        var payload = new StripeEventBuilder().OfType("payment_intent.succeeded").About(intent).Build();
-        var forger = new WebhookSigner("whsec_not_the_endpoint_secret");
+        WebhookSigner forger = new("whsec_not_the_endpoint_secret");
 
-        var response = new WebhookClient().Deliver(payload, forger.HeaderFor(payload));
+        RestResponse refusal = await _webhookClient.DeliverAsync(_paymentSucceeded, forger.HeaderFor(_paymentSucceeded));
 
+        IReadOnlyList<ShipmentDto> shipments = await _checkoutClient.GetShipmentsAsync(_order.Id, HttpStatusCode.OK);
         Assert.Multiple(() =>
         {
-            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest), response.Content);
-            Assert.That(checkout.GetShipments(order.Id, HttpStatusCode.OK), Is.Empty);
+            Assert.That(refusal.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest), refusal.Content);
+            Assert.That(shipments, Is.Empty, "shipments of the order");
         });
     }
 
     [Test]
-    public async Task Should_Return400_When_SignatureIsOlderThanTolerance()
+    [Category("regression")]
+    public async Task Should_ShipNothing_When_TheSignatureIsTooOld()
     {
-        var (_, _, intent) = await PaidOrderAsync();
-        var payload = new StripeEventBuilder().OfType("payment_intent.succeeded").About(intent).Build();
+        string staleSignature = _signer.HeaderFor(_paymentSucceeded, DateTimeOffset.UtcNow.AddMinutes(-10));
 
-        var response = new WebhookClient().Deliver(payload, _signer.HeaderFor(payload, DateTimeOffset.UtcNow.AddMinutes(-10)));
+        RestResponse refusal = await _webhookClient.DeliverAsync(_paymentSucceeded, staleSignature);
 
-        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest), response.Content);
-    }
-
-    private async Task<(CheckoutClient, OrderDto, PaymentIntent)> PaidOrderAsync()
-    {
-        var checkout = new CheckoutClient(AuthToken);
-        var order = checkout.CreateOrder(Orders.TwoMugsIn("EUR"), HttpStatusCode.Created);
-        var payment = checkout.Pay(order.Id, new PayOrderDto(TestCards.Visa), IdempotencyKey.New(), HttpStatusCode.OK);
-        _stripe.Track(payment.PaymentIntentId);
-        return (checkout, order, await _stripe.PaymentIntentAsync(payment.PaymentIntentId));
+        IReadOnlyList<ShipmentDto> shipments = await _checkoutClient.GetShipmentsAsync(_order.Id, HttpStatusCode.OK);
+        Assert.Multiple(() =>
+        {
+            Assert.That(refusal.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest), refusal.Content);
+            Assert.That(shipments, Is.Empty, "shipments of the order");
+        });
     }
 }
 ```
@@ -155,8 +185,7 @@ public class StripeWebhookTests : BaseApiTest
 - Run this fixture **without** `stripe listen` forwarding to the same SUT, or the real `payment_intent.succeeded`
   arrives too and the shipment count is no longer the test's to control. Give it its own job or environment.
 - The status your handler returns for a bad signature is the contract's: pin that one value.
-- Also worth a case each: an unknown event type returns `200` and changes nothing; an event for a PaymentIntent
-  the SUT never created returns `200` and changes nothing.
+- Also worth a case: an event for a PaymentIntent the SUT never created returns `200` and ships nothing.
 
 ## 3. The real delivery path: `stripe listen` and `stripe trigger`
 
@@ -175,26 +204,29 @@ stripe listen \
   prefix check as `StripeSandbox` before starting it.
 - Keep `stripe-listen.log` as a CI artifact: it lists every forwarded event id and the SUT's response code.
 
-End-to-end tests on this path drive the SUT's own flow and wait for the webhook-driven state:
+End-to-end tests on this path drive the SUT's own flow and wait for the webhook-driven state. They sit in a class of their
+own, because the fixture of §2 runs without the listener:
 
 ```csharp
 [Test]
-public async Task Should_MarkOrderShipped_When_StripeDeliversPaymentSucceeded()
+[Category("critical")]
+public async Task Should_ShipTheOrder_When_StripeReportsThePayment()
 {
-    var checkout = new CheckoutClient(AuthToken);
-    var order = checkout.CreateOrder(Orders.TwoMugsIn("EUR"), HttpStatusCode.Created);
-    var payment = checkout.Pay(order.Id, new PayOrderDto(TestCards.Visa), IdempotencyKey.New(), HttpStatusCode.OK);
+    CheckoutOrderDto order = await _checkoutClient.CreateOrderAsync(CheckoutOrders.TwoMugsIn("EUR"), HttpStatusCode.Created);
+
+    PaymentDto payment = await _checkoutClient.PayAsync(order.Id, TestCards.Visa, Guid.NewGuid(), HttpStatusCode.OK);
     _stripe.Track(payment.PaymentIntentId);
 
-    var shipped = await Polling.WaitForAsync<OrderDto>(
-        _ => Task.FromResult<OrderDto?>(checkout.GetOrder(order.Id, HttpStatusCode.OK)),
-        current => current.Status == "Shipped",
+    IReadOnlyList<ShipmentDto> shipments = await WaitFor.Async<IReadOnlyList<ShipmentDto>>(
+        async _ => await _checkoutClient.GetShipmentsAsync(order.Id, HttpStatusCode.OK),
+        found => found.Count > 0,
         timeout: TimeSpan.FromSeconds(30),
         interval: TimeSpan.FromMilliseconds(500));
-
-    Assert.That(checkout.GetShipments(shipped.Id, HttpStatusCode.OK), Has.Count.EqualTo(1));
+    Assert.That(shipments, Has.Count.EqualTo(1), "shipments of the paid order");
 }
 ```
+
+The poll ends at the first shipment and the assertion counts them, so an order shipped twice fails.
 
 `stripe trigger payment_intent.succeeded` creates a fresh PaymentIntent the SUT never saw: use it as a smoke check
 that the endpoint answers `200` to an unknown intent (read `stripe-listen.log`), not as an order test.

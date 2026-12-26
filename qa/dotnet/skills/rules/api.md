@@ -13,7 +13,7 @@ paths:
 Severity tags, explicit types and "the codebase wins" as in `automation.md`.
 
 - Every request goes through a typed `{Resource}Client` on the suite's base client: no `new RestClient`, `HttpClient` or raw `context.GetAsync` in a test; one HTTP stack per suite. *major*
-- A client takes its token in the constructor (empty for anonymous), never mints one; tokens are cached per fixture. *major*
+- A client takes its token or key by constructor (empty: anonymous), never mints one; tokens are cached per fixture. *major*
 - An endpoint with a body has a raw overload (no deserializing) and a typed one (`HttpStatusCode expected`) that calls it, asserts and returns the DTO. Bodies are DTOs, not `object`; neither overload catches. *major*
 - DTOs: one per file, `[JsonPropertyName]` on each property, defaults over nullable, `DateTimeOffset` dates, no methods. *minor*
 - The exact status is asserted first as an `HttpStatusCode`: never `response.Ok`, "any 4xx" or a raw integer. *major; minor for the integer*

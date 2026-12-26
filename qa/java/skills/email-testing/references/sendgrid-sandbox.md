@@ -11,8 +11,8 @@
 - Generation steps
 - Cross-references
 
-Scaffolds a thin, intent-revealing wrapper over the official `com.sendgrid:sendgrid-java` SDK plus TestNG probes that **validate
- the SUT's send request without delivering any email**. With a `MailSettings` whose `Setting sandboxMode.setEnable(true)`, SendGrid runs its real validator over the form, type, and shape of the request — template IDs, personalizations, dynamic template data, `from` / `reply-to`, categories — accepts a valid one with **`200`** (note: not the `202` a real send returns), and **delivers nothing**. A malformed request surfaces as a **`4xx` with an error body**.
+Scaffolds TestNG checks for a SUT that sends through the official `com.sendgrid:sendgrid-java` SDK. They **validate
+the SUT's send request without delivering any email**. With a `MailSettings` whose `Setting sandboxMode.setEnable(true)`, SendGrid runs its real validator over the form, type, and shape of the request — template IDs, personalizations, dynamic template data, `from` / `reply-to`, categories — accepts a valid one with **`200`** (note: not the `202` a real send returns), and **delivers nothing**. A malformed request surfaces as a **`4xx` with an error body**.
 
 This is the **"no inbox at all"** sibling. The other three email skills all assert on a *captured / delivered* message; **this one never produces a received message** — there is no SMTP sink, no IMAP poll, no `messages().get`. Two consequences shape the whole skill:
 
@@ -60,74 +60,33 @@ Ask at most 2 questions; infer the rest from the test sources and existing suppo
 
 ## Templates
 
+`SendGridOptions`, `Messages` and `Notifier` are the **system under test**: production code, shown for the seams the tests
+need. Test the project's own classes, whatever their names. Never write a copy of them in the test project: a test on a
+copy proves the copy. Where production has no such seam, say so in the report.
+
 ### Gradle additions
+
+`com.sendgrid:sendgrid-java` (4.10.3 here) is a dependency of the application, so the tests already have it.
 
 ```kotlin
 dependencies {
-    testImplementation("com.sendgrid:sendgrid-java:4.10.3")
-    testImplementation("org.mockito:mockito-core:5.12.0")
-    testImplementation("org.assertj:assertj-core:3.26.3")
+    testImplementation("org.mockito:mockito-core:5.25.0")
 }
 ```
 
-### Config — `support/email/SendGridConfig.java`
+### System under test: pure message builders — `Messages`
 
-Template IDs + `from` are non-secret defaults (so the payload check needs no secret). The API key is read lazily and **only** when a live send actually happens.
+No client, no key, no sandbox flag — just the `Mail` that is sent. This is what the deterministic, offline, no-secret test asserts on via the `Mail` getters.
 
 ```java
-package com.flexinvest.support.email;
+package com.flexinvest.email;
 
-public final class SendGridConfig {
-
-    private final String from;
-    private final String replyTo;
-    private final String welcomeTemplateId;
-    private final String passwordResetTemplateId;
-
-    private SendGridConfig(String from, String replyTo,
-                           String welcomeTemplateId, String passwordResetTemplateId) {
-        this.from = from;
-        this.replyTo = replyTo;
-        this.welcomeTemplateId = welcomeTemplateId;
-        this.passwordResetTemplateId = passwordResetTemplateId;
-    }
-
-    /** Non-secret send defaults — usable offline by the pure builders, no API key required. */
-    public static SendGridConfig defaults() {
-        return new SendGridConfig(
-            envOr("SENDGRID_FROM", "no-reply@flexinvest.test"),
-            envOr("SENDGRID_REPLY_TO", "support@flexinvest.test"),
-            envOr("SENDGRID_TEMPLATE_WELCOME", "d-welcome00000000000000000000000"),
-            envOr("SENDGRID_TEMPLATE_RESET", "d-reset000000000000000000000000"));
-    }
-
-    /** The ONE secret, read lazily — only the live sandbox round-trip needs it. */
-    public static String apiKey() {
-        String v = System.getenv("SENDGRID_API_KEY");
-        if (v == null || v.isBlank()) {
-            throw new IllegalStateException("Missing required env var SENDGRID_API_KEY (SendGrid secret).");
-        }
-        return v;
-    }
-
-    private static String envOr(String name, String fallback) {
-        String v = System.getenv(name);
-        return (v == null || v.isBlank()) ? fallback : v;
-    }
-
-    public String from()                    { return from; }
-    public String replyTo()                 { return replyTo; }
-    public String welcomeTemplateId()       { return welcomeTemplateId; }
-    public String passwordResetTemplateId() { return passwordResetTemplateId; }
+public record SendGridOptions(String from, String replyTo, String welcomeTemplateId, String passwordResetTemplateId) {
 }
 ```
 
-### Pure message builders — `support/email/Messages.java`
-
-No client, no key, no sandbox flag — just the `Mail` the SUT would send. This is what the deterministic, offline, no-secret test asserts on via the `Mail` getters.
-
 ```java
-package com.flexinvest.support.email;
+package com.flexinvest.email;
 
 import com.sendgrid.helpers.mail.Mail;
 import com.sendgrid.helpers.mail.objects.Email;
@@ -137,47 +96,41 @@ public final class Messages {
 
     private Messages() {}
 
-    public static Mail welcome(SendGridConfig config, String to, String firstName, String activationUrl) {
-        Mail mail = new Mail();
-        mail.setFrom(new Email(config.from()));
-        mail.setReplyTo(new Email(config.replyTo()));
-        mail.setTemplateId(config.welcomeTemplateId());
-
+    public static Mail welcome(SendGridOptions options, String to, String firstName, String activationUrl) {
         Personalization personalization = new Personalization();
         personalization.addTo(new Email(to));
         personalization.addDynamicTemplateData("first_name", firstName);
         personalization.addDynamicTemplateData("activation_url", activationUrl);
-        mail.addPersonalization(personalization);
-
-        mail.addCategory("welcome");
-        mail.addCategory("transactional");
-        return mail;
+        return message(options, options.welcomeTemplateId(), personalization, "welcome");
     }
 
-    public static Mail passwordReset(SendGridConfig config, String to, String otp) {
-        Mail mail = new Mail();
-        mail.setFrom(new Email(config.from()));
-        mail.setReplyTo(new Email(config.replyTo()));
-        mail.setTemplateId(config.passwordResetTemplateId());
-
+    public static Mail passwordReset(SendGridOptions options, String to, String otp) {
         Personalization personalization = new Personalization();
         personalization.addTo(new Email(to));
         personalization.addDynamicTemplateData("otp", otp);
-        mail.addPersonalization(personalization);
+        return message(options, options.passwordResetTemplateId(), personalization, "password-reset");
+    }
 
-        mail.addCategory("password-reset");
+    private static Mail message(
+            SendGridOptions options, String templateId, Personalization personalization, String category) {
+        Mail mail = new Mail();
+        mail.setFrom(new Email(options.from()));
+        mail.setReplyTo(new Email(options.replyTo()));
+        mail.setTemplateId(templateId);
+        mail.addPersonalization(personalization);
+        mail.addCategory(category);
         mail.addCategory("transactional");
         return mail;
     }
 }
 ```
 
-### Intent-revealing wrapper — `support/email/Notifier.java`
+### System under test: the sender — `Notifier`
 
-Tests call `sendWelcome` / `sendPasswordReset`, never `sg.api` or `MailSettings`. The `Notifier` injects the `SendGrid` client (constructor injection — pass a mock in unit tests) and owns the sandbox decision. `buildWelcome` is exposed so a test can assert the final, sandbox-applied `Mail` without sending.
+Tests call `sendWelcome` / `sendPasswordReset`, never `sg.api` or `MailSettings`. The `Notifier` injects the `SendGrid` client (constructor injection — pass a mock in unit tests) and owns the sandbox decision, applied at send time so the pure builders stay usable without it.
 
 ```java
-package com.flexinvest.support.email;
+package com.flexinvest.email;
 
 import com.sendgrid.Method;
 import com.sendgrid.Request;
@@ -192,40 +145,27 @@ import java.io.IOException;
 public final class Notifier {
 
     private final SendGrid client;
-    private final SendGridConfig config;
+    private final SendGridOptions options;
     private final boolean sandbox;
 
-    public Notifier(SendGrid client, SendGridConfig config, boolean sandbox) {
+    public Notifier(SendGrid client, SendGridOptions options, boolean sandbox) {
         this.client = client;
-        this.config = config;
+        this.options = options;
         this.sandbox = sandbox;
     }
 
-    /** Apply sandbox mode at send time so the pure builders stay production-usable. */
-    private Mail prepare(Mail mail) {
-        if (sandbox) {
-            Setting sandboxMode = new Setting();
-            sandboxMode.setEnable(true);
-            MailSettings mailSettings = new MailSettings();
-            mailSettings.setSandboxMode(sandboxMode);
-            mail.setMailSettings(mailSettings);
-        }
-        return mail;
-    }
-
-    public Mail buildWelcome(String to, String firstName, String activationUrl) {
-        return prepare(Messages.welcome(config, to, firstName, activationUrl));
-    }
-
     public Response sendWelcome(String to, String firstName, String activationUrl) throws IOException {
-        return send(buildWelcome(to, firstName, activationUrl));
+        return send(Messages.welcome(options, to, firstName, activationUrl));
     }
 
     public Response sendPasswordReset(String to, String otp) throws IOException {
-        return send(prepare(Messages.passwordReset(config, to, otp)));
+        return send(Messages.passwordReset(options, to, otp));
     }
 
     private Response send(Mail mail) throws IOException {
+        if (sandbox) {
+            mail.setMailSettings(sandboxSettings());
+        }
         Request request = new Request();
         request.setMethod(Method.POST);
         request.setEndpoint("mail/send");
@@ -233,137 +173,160 @@ public final class Notifier {
         return client.api(request);
     }
 
-    /** Canonical live test entry-point: a real client in sandbox mode. Reads the key lazily. */
-    public static Notifier sandbox() {
-        return new Notifier(new SendGrid(SendGridConfig.apiKey()), SendGridConfig.defaults(), true);
+    private static MailSettings sandboxSettings() {
+        Setting on = new Setting();
+        on.setEnable(true);
+        MailSettings settings = new MailSettings();
+        settings.setSandboxMode(on);
+        return settings;
+    }
+}
+```
+
+### Test entry point — `support/email/SandboxNotifierFactory.java`
+
+A real client in sandbox mode, for the live check only. The API key is the one secret, read when a live send happens and not before. The template IDs are required too: the live check exists to catch a wrong one, so it has to read the deployed values.
+
+```java
+package com.flexinvest.support.email;
+
+import com.flexinvest.email.Notifier;
+import com.flexinvest.email.SendGridOptions;
+import com.sendgrid.SendGrid;
+
+public final class SandboxNotifierFactory {
+
+    private SandboxNotifierFactory() {}
+
+    public static Notifier create() {
+        SendGridOptions options = new SendGridOptions(
+            required("SENDGRID_FROM"),
+            required("SENDGRID_REPLY_TO"),
+            required("SENDGRID_TEMPLATE_WELCOME"),
+            required("SENDGRID_TEMPLATE_RESET"));
+        return new Notifier(new SendGrid(required("SENDGRID_API_KEY")), options, true);
+    }
+
+    private static String required(String name) {
+        String value = System.getenv(name);
+        if (value == null || value.isBlank()) {
+            throw new IllegalStateException("Missing required env var " + name + " (SendGrid live check).");
+        }
+        return value;
     }
 }
 ```
 
 ### TestNG — deterministic payload check (offline, no secret)
 
-The strongest assertion runs without the network or the API key: the builder produced the right shape. Multiple asserts, one behavior — "the welcome message is well-formed".
+The strongest assertion runs without the network or the API key: the builder produced the right shape. Several checks, one behavior — "the welcome message is well-formed". The options are staged, so every expected value is a literal.
 
 ```java
 package com.flexinvest.support.email;
 
+import com.flexinvest.email.Messages;
+import com.flexinvest.email.SendGridOptions;
 import com.sendgrid.helpers.mail.Mail;
 import com.sendgrid.helpers.mail.objects.Personalization;
 import org.testng.annotations.Test;
-
-import static org.assertj.core.api.Assertions.assertThat;
+import org.testng.asserts.SoftAssert;
 
 public class WelcomeMessageTest {
 
-    @Test
-    public void should_address_templated_welcome_with_activation_data_when_built() {
-        SendGridConfig config = SendGridConfig.defaults();
+    private static final SendGridOptions OPTIONS =
+        new SendGridOptions("no-reply@flexinvest.test", "support@flexinvest.test", "d-welcome", "d-reset");
 
-        Mail mail = Messages.welcome(config, "jane@acme.test", "Jane",
+    @Test
+    public void Should_SendTheActivationLinkToTheNewUser_When_TheyAreWelcomed() {
+        Mail mail = Messages.welcome(OPTIONS, "jane@acme.test", "Jane",
             "https://app.flexinvest.test/activate?token=abc123");
 
         Personalization personalization = mail.getPersonalization().get(0);
-        assertThat(personalization.getTos().get(0).getEmail()).isEqualTo("jane@acme.test");
-        assertThat(mail.getFrom().getEmail()).isEqualTo(config.from());
-        assertThat(mail.getTemplateId()).isEqualTo(config.welcomeTemplateId());
-        assertThat(personalization.getDynamicTemplateData().get("activation_url").toString()).contains("token=");
-        assertThat(mail.getCategories()).contains("welcome");
+        Object activationUrl = personalization.getDynamicTemplateData().get("activation_url");
+        SoftAssert softly = new SoftAssert();
+        softly.assertEquals(personalization.getTos().get(0).getEmail(), "jane@acme.test", "recipient");
+        softly.assertEquals(mail.getFrom().getEmail(), "no-reply@flexinvest.test", "sender");
+        softly.assertEquals(mail.getTemplateId(), "d-welcome", "template");
+        softly.assertEquals(activationUrl, "https://app.flexinvest.test/activate?token=abc123", "activation link");
+        softly.assertAll();
     }
 }
 ```
 
 ### TestNG — Notifier applies sandbox, sends valid request (offline, mock client)
 
-Constructor injection lets us mock `SendGrid`, capture the exact `Request`, and assert the serialized body carries sandbox mode + the template — zero network, no secret. (Mockito.)
+Constructor injection lets us mock `SendGrid`, capture the exact `Request`, and assert the serialized body carries the sandbox flag — zero network, no secret. The rule: a test environment never mails a customer. (Mockito.)
 
 ```java
 package com.flexinvest.support.email;
 
+import com.flexinvest.email.Notifier;
+import com.flexinvest.email.SendGridOptions;
 import com.sendgrid.Request;
-import com.sendgrid.Response;
 import com.sendgrid.SendGrid;
 import org.mockito.ArgumentCaptor;
+import org.testng.Assert;
 import org.testng.annotations.Test;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verify;
 
 public class NotifierSandboxTest {
 
+    private static final SendGridOptions OPTIONS =
+        new SendGridOptions("no-reply@flexinvest.test", "support@flexinvest.test", "d-welcome", "d-reset");
+
     @Test
-    public void should_enable_sandbox_on_the_sent_request_when_sandbox_notifier() throws Exception {
+    public void Should_MarkTheMessageAsSandbox_When_SandboxModeIsOn() throws Exception {
         SendGrid client = mock(SendGrid.class);
-        when(client.api(any(Request.class))).thenReturn(new Response(200, "", java.util.Map.of()));
-        Notifier notifier = new Notifier(client, SendGridConfig.defaults(), true);
+        Notifier notifier = new Notifier(client, OPTIONS, true);
 
         notifier.sendPasswordReset("jane@acme.test", "123456");
 
-        ArgumentCaptor<Request> captor = ArgumentCaptor.forClass(Request.class);
-        org.mockito.Mockito.verify(client).api(captor.capture());
-        assertThat(captor.getValue().getBody()).contains("\"sandbox_mode\":{\"enable\":true}");
+        ArgumentCaptor<Request> sent = ArgumentCaptor.forClass(Request.class);
+        verify(client).api(sent.capture());
+        String body = sent.getValue().getBody();
+        Assert.assertTrue(body.contains("\"sandbox_mode\":{\"enable\":true}"), "sandbox flag of the sent message: " + body);
     }
 }
 ```
 
 ### TestNG — live sandbox round-trip (SendGrid's real validator accepts it)
 
-The only test that touches the network and needs the key. No wait, no inbox — just assert the status code. `200` means the payload is valid and **nothing was delivered**.
+The only tests that touch the network and need the key: one per email the SUT sends, with the template IDs that are deployed. No wait, no inbox — just assert the status code.
+
+- `200` means the payload is valid and **nothing was delivered**. A real, accepted send returns `202`.
+- A payload that SendGrid refuses comes back as a `4xx`, and the SDK returns it rather than throwing. Its body says which field is wrong, so it is the assertion's message.
 
 ```java
 package com.flexinvest.support.email;
 
-import com.sendgrid.Method;
-import com.sendgrid.Request;
+import com.flexinvest.email.Notifier;
 import com.sendgrid.Response;
-import com.sendgrid.SendGrid;
-import com.sendgrid.helpers.mail.Mail;
-import com.sendgrid.helpers.mail.objects.Email;
-import com.sendgrid.helpers.mail.objects.MailSettings;
-import com.sendgrid.helpers.mail.objects.Personalization;
-import com.sendgrid.helpers.mail.objects.Setting;
+import org.testng.Assert;
 import org.testng.annotations.Test;
 
-import static org.assertj.core.api.Assertions.assertThat;
+import java.net.HttpURLConnection;
 
 public class SendGridSandboxIT {
 
     @Test
-    public void should_return_200_and_deliver_nothing_when_sent_in_sandbox_mode() throws Exception {
-        Notifier notifier = Notifier.sandbox();
+    public void Should_PassSendGridValidation_When_AUserIsWelcomed() throws Exception {
+        Notifier notifier = SandboxNotifierFactory.create();
 
         Response response = notifier.sendWelcome("jane@acme.test", "Jane",
             "https://app.flexinvest.test/activate?token=abc123");
 
-        // 200 under sandbox (a real, accepted send returns 202); the email is never delivered.
-        assertThat(response.getStatusCode()).isEqualTo(200);
+        Assert.assertEquals(response.getStatusCode(), HttpURLConnection.HTTP_OK, "SendGrid's answer: " + response.getBody());
     }
 
     @Test
-    public void should_reject_when_template_id_is_malformed() throws Exception {
-        SendGrid sg = new SendGrid(SendGridConfig.apiKey());
+    public void Should_PassSendGridValidation_When_APasswordIsReset() throws Exception {
+        Notifier notifier = SandboxNotifierFactory.create();
 
-        Mail mail = new Mail();
-        mail.setFrom(new Email("no-reply@flexinvest.test"));
-        mail.setTemplateId("not-a-template"); // not a valid dynamic-template ID
-        Personalization p = new Personalization();
-        p.addTo(new Email("jane@acme.test"));
-        mail.addPersonalization(p);
-        Setting sandboxMode = new Setting();
-        sandboxMode.setEnable(true);
-        MailSettings mailSettings = new MailSettings();
-        mailSettings.setSandboxMode(sandboxMode);
-        mail.setMailSettings(mailSettings);
+        Response response = notifier.sendPasswordReset("jane@acme.test", "123456");
 
-        Request request = new Request();
-        request.setMethod(Method.POST);
-        request.setEndpoint("mail/send");
-        request.setBody(mail.build());
-        Response response = sg.api(request);
-
-        // SendGrid validates and rejects with a 4xx (the SDK returns the status; it does not throw).
-        assertThat(response.getStatusCode()).isGreaterThanOrEqualTo(400);
+        Assert.assertEquals(response.getStatusCode(), HttpURLConnection.HTTP_OK, "SendGrid's answer: " + response.getBody());
     }
 }
 ```
@@ -386,11 +349,11 @@ public class SendGridSandboxIT {
 - Don't assert on rendered HTML or links — nothing rendered. That's an inbox-sibling concern.
 
 ### Code quality (per CLAUDE.md)
-- Constructor-inject `SendGrid` into the `Notifier`; no `new SendGrid(...)` inside the wrapper's send methods (the `sandbox()` factory is the one composition point).
-- `should_x_when_y` test names; one logical assertion per test.
+- Constructor-inject `SendGrid` into the `Notifier`; no `new SendGrid(...)` inside its send methods (`SandboxNotifierFactory` is the tests' one composition point).
+- `Should_X_When_Y` test names, 70 characters at most; one logical assertion per test.
 
 ### Secrets
-- `SENDGRID_API_KEY` is the **only** secret and is needed **only** for the live sandbox round-trip. Read it lazily (`SendGridConfig.apiKey()`), never in a `@BeforeClass` / field initializer, so the payload check stays key-free. Never commit it; in CI pull it per `qa/cicd/java/skills/ci-pipelines`.
+- `SENDGRID_API_KEY` is the **only** secret (template IDs and addresses are plain configuration) and is needed **only** for the live sandbox round-trip. Read it lazily (`SandboxNotifierFactory.create()`), never in a `@BeforeClass` / field initializer, so the payload check stays key-free. Never commit it; in CI pull it per `qa/cicd/java/skills/ci-pipelines`.
 
 ### What NOT to do
 - No hardcoded API key.
@@ -402,12 +365,10 @@ public class SendGridSandboxIT {
 
 ## Generation steps
 
-1. Read `src/test/java/.../support` for existing base classes and conventions.
-2. Confirm `com.sendgrid:sendgrid-java` (+ `mockito-core` for the mock-client test) is on the test classpath and that `SENDGRID_API_KEY` (+ optional `SENDGRID_TEMPLATE_*`, `SENDGRID_FROM`) are wired into the test env for the live check (not committed).
+1. Find the application's own message builder and sender, and read `src/test/java/.../support` for existing base classes and conventions.
+2. Confirm `com.sendgrid:sendgrid-java` (+ `mockito-core` for the mock-client test) is on the test classpath and that `SENDGRID_API_KEY`, `SENDGRID_TEMPLATE_*`, `SENDGRID_FROM` and `SENDGRID_REPLY_TO` are wired into the test env for the live check (not committed).
 3. Generate:
-   - `support/email/SendGridConfig.java`
-   - `support/email/Messages.java`
-   - `support/email/Notifier.java`
+   - `support/email/SandboxNotifierFactory.java`
    - Concrete `{Flow}MessageTest.java` (offline) + `{Flow}SandboxIT.java` (live) — at minimum the payload check + the live sandbox round-trip — plus the `build.gradle.kts` dependencies.
 4. Run the offline checks anywhere; run the live sandbox tests with `./gradlew test --tests "*SandboxIT"` and `SENDGRID_API_KEY` present.
 

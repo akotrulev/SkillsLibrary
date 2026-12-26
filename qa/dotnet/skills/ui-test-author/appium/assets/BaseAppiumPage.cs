@@ -9,9 +9,9 @@ public abstract class BaseAppiumPage
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
 
-    protected AppiumDriver Driver { get; }
-
     protected BaseAppiumPage(AppiumDriver driver) => Driver = driver;
+
+    protected AppiumDriver Driver { get; }
 
     public abstract void VerifyPageLoaded();
 
@@ -20,7 +20,7 @@ public abstract class BaseAppiumPage
 
     internal static WebDriverWait Wait(AppiumDriver driver, string message)
     {
-        var wait = new WebDriverWait(driver, Timeout) { Message = message };
+        WebDriverWait wait = new(driver, Timeout) { Message = message };
         wait.IgnoreExceptionTypes(typeof(NoSuchElementException), typeof(StaleElementReferenceException));
         return wait;
     }
@@ -41,8 +41,8 @@ public abstract class BaseAppiumPage
 
     protected void InWebView(Action webActions)
     {
-        var native = Driver.Context;
-        var webView = Wait(Driver, "No WEBVIEW context appeared")
+        string native = Driver.Context;
+        string webView = Wait(Driver, "No WEBVIEW context appeared")
             .Until(_ => Driver.Contexts.FirstOrDefault(context => context.StartsWith("WEBVIEW")))!;
         Driver.Context = webView;
         try
@@ -57,7 +57,7 @@ public abstract class BaseAppiumPage
 
     protected bool IsTestIdVisible(string id)
     {
-        var locator = TestId(Driver, id);
+        By locator = TestId(Driver, id);
         try
         {
             Wait(Driver, $"{locator} is not displayed").Until(_ => Driver.FindElements(locator).FirstOrDefault(e => e.Displayed));

@@ -56,6 +56,18 @@ Authors `azure-pipelines.yml` for Gradle + TestNG suites (per CLAUDE.md defaults
 ### Top-level — `azure-pipelines.yml`
 
 ```yaml
+parameters:
+  - name: environment
+    displayName: Environment to test
+    type: string
+    default: staging
+    values: [dev, staging]
+  - name: tier
+    displayName: Highest tier to run (regression runs every tier)
+    type: string
+    default: regression
+    values: [smoke, critical, regression]
+
 trigger: none
 pr:
   branches:
@@ -71,6 +83,10 @@ schedules:
 variables:
   - name: javaVersion
     value: '21'
+  - name: TEST_ENVIRONMENT
+    value: ${{ parameters.environment }}
+  - name: TIER
+    value: ${{ parameters.tier }}
   - group: qa-test-secrets
 
 stages:
@@ -107,6 +123,30 @@ stages:
     jobs:
       - template: pipelines/templates/allure-publish.yml
 ```
+
+### The manual run
+
+*Run pipeline* shows the two `parameters` as lists, because each has `values`. A run started by a pull request or the schedule takes the defaults.
+
+- **`environment`** becomes the variable `TEST_ENVIRONMENT`, exported to every script step. It picks the Key Vault (`kv-qa-dev`, `kv-qa-staging`, the same secret names in each) and so the address, the accounts and the keys. The route walk reads it too, and refuses to run without it.
+- **Production is not a value**, and has no `kv-qa-…` vault. An environment is added by its vault and its entry in `values`.
+- **`tier`** works as the lanes do: `smoke` alone, `critical` with `smoke`, `regression` for everything. The integration tests start their own containers and read neither variable.
+- Use a parameter with `values`, never a queue-time variable: Azure refuses a value that is not listed.
+
+### A private feed's credential
+
+The repository block and the variables' names are in this skill's `SKILL.md`, "A private package feed". Every step that runs Gradle maps both in its own `env:`, the `Gradle@3` task and `installPlaywrightBrowsers` included:
+
+```yaml
+- script: ./gradlew :integration-tests:test --no-daemon
+  env:
+    ORG_GRADLE_PROJECT_companyUsername: ci
+    ORG_GRADLE_PROJECT_companyPassword: $(System.AccessToken)
+```
+
+- A pipeline variable of that name does not work in place of `env:`: the agent exports variables in upper case, and Gradle reads the exact case.
+- **An Azure Artifacts feed** (`https://pkgs.dev.azure.com/<org>/<project>/_packaging/<feed>/maven/v1`) needs no stored secret: the password is `$(System.AccessToken)`, the token of the pipeline's build identity, and the user name is any text. Add `authentication { create<BasicAuthentication>("basic") }` to the `maven` block, as Azure's own Gradle snippet does. A feed of another project has to give that identity the *Feed and Upstream Reader* role.
+- A feed of another vendor takes its token from the Key Vault step, as `AUTH0_M2M_SECRET` below.
 
 ### Sharded TestNG API job — `pipelines/templates/api-tests.yml`
 
@@ -145,17 +185,18 @@ jobs:
           scriptType: bash
           scriptLocation: inlineScript
           inlineScript: |
-            echo "##vso[task.setvariable variable=API_BASE_URL;issecret=false]$(az keyvault secret show --vault-name kv-qa --name api-base-url --query value -o tsv)"
-            echo "##vso[task.setvariable variable=AUTH0_M2M_SECRET;issecret=true]$(az keyvault secret show --vault-name kv-qa --name auth0-m2m --query value -o tsv)"
+            echo "##vso[task.setvariable variable=API_URL;issecret=false]$(az keyvault secret show --vault-name "kv-qa-$TEST_ENVIRONMENT" --name api-base-url --query value -o tsv)"
+            echo "##vso[task.setvariable variable=AUTH0_M2M_SECRET;issecret=true]$(az keyvault secret show --vault-name "kv-qa-$TEST_ENVIRONMENT" --name auth0-m2m --query value -o tsv)"
 
       - script: |
           ./gradlew :api-tests:test \
             -PshardIndex=$(System.JobPositionInPhase) \
             -PshardTotal=$(System.TotalJobsInPhase) \
+            -Ptier="$TIER" \
             --no-daemon
         displayName: Run API tests (shard $(System.JobPositionInPhase))
         env:
-          API_BASE_URL: $(API_BASE_URL)
+          API_URL: $(API_URL)
           AUTH0_M2M_SECRET: $(AUTH0_M2M_SECRET)
 
       - task: PublishTestResults@2
@@ -179,8 +220,6 @@ tasks.test {
     val total = (project.findProperty("shardTotal") as String?)?.toInt() ?: 1
     val index = (project.findProperty("shardIndex") as String?)?.toInt() ?: 1
     useTestNG {
-        suites("testng.xml")
-        excludeGroups("flaky")
         if (total > 1) {
             includeGroups("shard-$index-of-$total")
         }
@@ -188,7 +227,7 @@ tasks.test {
 }
 ```
 
-`System.JobPositionInPhase` is 1-based, like the groups (`shard-1-of-4` … `shard-4-of-4`), pre-assigned per test class. For uneven suites, pre-compute a shard map and commit it under `api-tests/shards/`. `excludeGroups("flaky")` keeps quarantined tests off the gate (`qa/reporting/java/skills/flaky-test-quarantine`).
+`System.JobPositionInPhase` is 1-based, like the groups (`shard-1-of-4` … `shard-4-of-4`), pre-assigned per test class. For uneven suites, pre-compute a shard map and commit it under `api-tests/shards/`. The scaffolds' own `tasks.test` block (`qa/java/skills/api-project-setup/assets/build.gradle.kts`) keeps `testng.xml`, the `flaky` exclusion and `-Ptier`; this one stands beside it. The tier leaves groups **out** instead of including its own, because TestNG joins included groups with OR: with `smoke` and a shard both included, every test of the shard would run. Quarantined tests stay off the gate through the `flaky` exclusion (`qa/reporting/java/skills/flaky-test-quarantine`). A shard with no test of the tier passes and publishes no JUnit file, which `PublishTestResults@2` only warns about.
 
 ### Integration with Testcontainers
 
@@ -242,14 +281,15 @@ jobs:
           scriptType: bash
           scriptLocation: inlineScript
           inlineScript: |
-            echo "##vso[task.setvariable variable=BASE_URL;issecret=false]$(az keyvault secret show --vault-name kv-qa --name base-url --query value -o tsv)"
-            echo "##vso[task.setvariable variable=E2E_USER;issecret=false]$(az keyvault secret show --vault-name kv-qa --name e2e-user --query value -o tsv)"
-            echo "##vso[task.setvariable variable=E2E_PASSWORD;issecret=true]$(az keyvault secret show --vault-name kv-qa --name e2e-password --query value -o tsv)"
+            echo "##vso[task.setvariable variable=BASE_URL;issecret=false]$(az keyvault secret show --vault-name "kv-qa-$TEST_ENVIRONMENT" --name base-url --query value -o tsv)"
+            echo "##vso[task.setvariable variable=E2E_USER;issecret=false]$(az keyvault secret show --vault-name "kv-qa-$TEST_ENVIRONMENT" --name e2e-user --query value -o tsv)"
+            echo "##vso[task.setvariable variable=E2E_PASSWORD;issecret=true]$(az keyvault secret show --vault-name "kv-qa-$TEST_ENVIRONMENT" --name e2e-password --query value -o tsv)"
 
       - script: |
           ./gradlew :e2e:test \
             -PshardIndex=$(System.JobPositionInPhase) \
             -PshardTotal=$(System.TotalJobsInPhase) \
+            -Ptier="$TIER" \
             --no-daemon
         displayName: Run UI tests (shard $(System.JobPositionInPhase))
         env:
@@ -371,7 +411,7 @@ jobs:
       - checkout: self
       - script: docker build -t api-tests .
         displayName: Build the test image
-      - script: docker run --rm --user "$(id -u):$(id -g)" -e API_URL -v "$(Build.SourcesDirectory)/reports:/reports" api-tests
+      - script: docker run --rm --user "$(id -u):$(id -g)" -e API_URL -e TEST_ENVIRONMENT -v "$(Build.SourcesDirectory)/reports:/reports" api-tests
         displayName: Run the suite
         env:
           API_URL: $(apiUrl)
@@ -387,7 +427,7 @@ The run step is gating; only the publish is `condition: always()`.
 ## Rules
 
 ### Triggers
-- `trigger: none` + explicit `pr:` branches. Nightly schedule for the full suite.
+- `trigger: none` + explicit `pr:` branches. Nightly schedule for the full suite. A manual run picks its environment and tier from two lists; production is never on the list.
 - Visual regression and perf run on the schedule only (`eq(variables['Build.Reason'], 'Schedule')`).
 
 ### Sharding
@@ -436,7 +476,7 @@ The run step is gating; only the publish is `condition: always()`.
 3. Generate:
    - `azure-pipelines.yml` if missing.
    - `pipelines/templates/{build,api-tests,integration-tests,playwright-ui,allure-publish,gatling-perf}.yml`
-4. Wire `sc-qa-oidc` workload-identity-federation service connection.
+4. Wire the `sc-qa-oidc` workload-identity-federation service connection, with read access to each environment's Key Vault (`kv-qa-dev`, `kv-qa-staging`), which holds `api-base-url`, `auth0-m2m`, `base-url`, `e2e-user` and `e2e-password`.
 5. Dry-run via `az pipelines run`.
 
 ## Cross-references

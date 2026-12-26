@@ -8,6 +8,14 @@ disable-model-invocation: true
 
 Guardrails for the **SQL string itself** when a .NET 8 integration test reaches into the database to verify behaviour. The connection, seeder, and probe scaffolding live in `qa/dotnet/skills/db-testing/connection`; this skill owns *what the SQL is allowed to look like* — parameter-only binding, explicit column lists, safe `LIKE`, type-correct parsing, exists / not-exists / count assertions, a poller that re-runs the same safe query, and a hard refusal list for destructive verbs outside cleanup.
 
+## First: does the API show this?
+
+The API is the evidence, the database the exception. When a call can show the fact, the test reads it through the client and there is no SQL to
+write. When none can, the project's own rule file names the case and its reason before the probe exists; without that line, propose it to the
+user and write no query yet. In a review, a probe of something the API shows is a *major* finding.
+
+The samples below stand on one such line: `refunds` is read because the finance export works from that table and no API returns it.
+
 ## Inputs needed (≤2 questions)
 
 1. **Engine + client**: Postgres + Dapper/Npgsql (default), SQL Server + Dapper/`Microsoft.Data.SqlClient`, or SQLite?
@@ -17,11 +25,11 @@ Guardrails for the **SQL string itself** when a .NET 8 integration test reaches 
 
 | Need | Use | Notes |
 |---|---|---|
-| "Row exists with these columns" | `QuerySingleOrDefaultAsync<TRow>` + record projection | Returns `null` if missing; assert `Is.Not.Null`. |
+| "Row exists with these columns" | `QuerySingleOrDefaultAsync<TRow>` + record projection | Returns `null` if missing; compare the row with one literal record, which fails on `null` too. |
 | "Exactly one row matches" | `QuerySingleAsync<TRow>` | Throws if zero or > 1 — surfaces fixture leaks immediately. |
 | "No row matches" | `ExecuteScalarAsync<bool>` over `EXISTS (...)` | Cheaper than `COUNT(*)`; short-circuits. |
 | "How many rows match" | `ExecuteScalarAsync<long>` over `SELECT COUNT(*)` | Always `long` (Postgres `bigint`); never `int`. |
-| "Wait until row appears" | `WaitForRowAsync` poller (below) | Re-runs the same parameterized query; never `Task.Delay` as the assertion. |
+| "Wait until row appears" | `WaitFor.Async` (below) | Re-runs the same parameterized query; never `Task.Delay` as the assertion. |
 | Free-text contains | `LIKE @pattern ESCAPE '\'` + manual escape of `% _ \` | Treat user input as data; see `EscapeLike` below. |
 | `IN (...)` of N values | `WHERE col = ANY(@ids)` (Postgres) / table-valued parameter (SQL Server) | Never interpolate the list. |
 | Soft-delete check | Explicit `WHERE deleted_at IS NULL` | Don't rely on a view abstraction in tests. |
@@ -36,37 +44,26 @@ Guardrails for the **SQL string itself** when a .NET 8 integration test reaches 
 ## Parameterized read — the only allowed shape
 
 ```csharp
-public sealed record OrderRow(Guid Id, Guid CustomerId, string Status, long TotalMinor, string Currency);
+public sealed record RefundRow(Guid OrderId, long AmountMinor, string Currency);
 
-public sealed class OrdersDbProbe
+public sealed class RefundDbProbe(DbConnectionFactory connections, ILogger<RefundDbProbe> logger)
 {
-    private readonly DbConnectionFactory _db;
-    private readonly ILogger<OrdersDbProbe> _log;
+    private const string FindSql =
+        """
+        SELECT order_id     AS OrderId,
+               amount_minor AS AmountMinor,
+               currency     AS Currency
+        FROM   refunds
+        WHERE  order_id = @orderId
+        """;
 
-    public OrdersDbProbe(DbConnectionFactory db, ILogger<OrdersDbProbe> log)
+    public async Task<RefundRow?> FindAsync(Guid orderId, CancellationToken ct = default)
     {
-        _db  = db;
-        _log = log;
-    }
+        await using NpgsqlConnection connection = await connections.OpenAsync(ct);
+        logger.LogDebug("Probe {Probe} running for {OrderId}", nameof(FindAsync), orderId);
 
-    public async Task<OrderRow?> GetOrderAsync(Guid orderId, CancellationToken ct = default)
-    {
-        await using var conn = await _db.OpenAsync(ct);
-        _log.LogDebug("Probe {Probe} running for {OrderId}", nameof(GetOrderAsync), orderId);
-
-        return await conn.QuerySingleOrDefaultAsync<OrderRow>(
-            new CommandDefinition(
-                """
-                SELECT id            AS Id,
-                       customer_id   AS CustomerId,
-                       status        AS Status,
-                       total_minor   AS TotalMinor,
-                       currency      AS Currency
-                FROM   orders
-                WHERE  id = @orderId
-                """,
-                new { orderId },
-                cancellationToken: ct));
+        return await connection.QuerySingleOrDefaultAsync<RefundRow>(
+            new CommandDefinition(FindSql, new { orderId }, cancellationToken: ct));
     }
 }
 ```
@@ -79,119 +76,91 @@ Rules baked in:
 
 ## Exists / not-exists assertions
 
-```csharp
-public static class DbAssertions
-{
-    public static async Task<bool> ExistsAsync(
-        IDbConnection conn,
-        string        whereClause,    // e.g. "order_id = @orderId AND status = @status"
-        object        parameters,
-        string        table,
-        CancellationToken ct = default)
-    {
-        // table & whereClause come from trusted call sites only; never user input.
-        var sql = $"SELECT EXISTS (SELECT 1 FROM {table} WHERE {whereClause})";
-        return await conn.ExecuteScalarAsync<bool>(new CommandDefinition(sql, parameters, cancellationToken: ct));
-    }
-}
+A boolean fact is a probe method of its own, over `EXISTS`:
 
-// Usage
-var paid = await DbAssertions.ExistsAsync(
-    conn,
-    whereClause: "order_id = @orderId AND status = @status",
-    parameters: new { orderId, status = "PAID" },
-    table:      "orders");
-Assert.That(paid, Is.True, "expected a PAID row for the seeded order");
+```csharp
+public async Task<bool> HasRefundAsync(Guid orderId, CancellationToken ct = default)
+{
+    const string sql = "SELECT EXISTS (SELECT 1 FROM refunds WHERE order_id = @orderId)";
+
+    await using NpgsqlConnection connection = await connections.OpenAsync(ct);
+    return await connection.ExecuteScalarAsync<bool>(new CommandDefinition(sql, new { orderId }, cancellationToken: ct));
+}
 ```
 
-`table` and `whereClause` are **literal strings owned by the test code**, never composed from runtime input. Values *always* travel as parameters.
+Not one `ExistsAsync(table, whereClause, parameters)` for every table: it takes SQL as strings, so the next caller can pass a value in them, and
+the test then reads as SQL in place of a fact.
 
 ## `COUNT(*)` patterns
 
 ```csharp
-public async Task<long> CountActiveOrdersForCustomerAsync(Guid customerId, CancellationToken ct = default)
+public async Task<long> CountBookedAsync(Guid orderId, CancellationToken ct = default)
 {
-    await using var conn = await _db.OpenAsync(ct);
-    return await conn.ExecuteScalarAsync<long>(new CommandDefinition(
+    const string sql =
         """
         SELECT COUNT(*)
-        FROM   orders
-        WHERE  customer_id = @customerId
-          AND  status      = ANY (@activeStatuses)
-        """,
-        new { customerId, activeStatuses = new[] { "PLACED", "PAID", "SHIPPED" } },
+        FROM   refunds
+        WHERE  order_id = @orderId
+          AND  status   = ANY (@bookedStatuses)
+        """;
+
+    await using NpgsqlConnection connection = await connections.OpenAsync(ct);
+    return await connection.ExecuteScalarAsync<long>(new CommandDefinition(
+        sql,
+        new { orderId, bookedStatuses = new[] { "BOOKED", "EXPORTED" } },
         cancellationToken: ct));
 }
 ```
 
 - Return type is `long` — Postgres `COUNT(*)` is `bigint`. Don't cast to `int`.
-- Status list is bound as a parameter (`ANY (@activeStatuses)`), never string-joined.
+- Status list is bound as a parameter (`ANY (@bookedStatuses)`), never string-joined.
 
 ## Safe `LIKE` escaping
 
 ```csharp
-public static string EscapeLike(string raw) =>
-    raw.Replace(@"\", @"\\").Replace("%", @"\%").Replace("_", @"\_");
-
-public async Task<long> CountOrdersWithReferenceContainingAsync(string fragment, CancellationToken ct = default)
+public async Task<long> CountWithReferenceContainingAsync(string fragment, CancellationToken ct = default)
 {
-    var pattern = $"%{EscapeLike(fragment)}%";   // pattern is built in C#, then bound
-    await using var conn = await _db.OpenAsync(ct);
-    return await conn.ExecuteScalarAsync<long>(new CommandDefinition(
+    const string sql =
         """
         SELECT COUNT(*)
-        FROM   orders
+        FROM   refunds
         WHERE  reference LIKE @pattern ESCAPE '\'
-        """,
-        new { pattern },
-        cancellationToken: ct));
+        """;
+    string pattern = $"%{EscapeLike(fragment)}%";
+
+    await using NpgsqlConnection connection = await connections.OpenAsync(ct);
+    return await connection.ExecuteScalarAsync<long>(new CommandDefinition(sql, new { pattern }, cancellationToken: ct));
 }
+
+private static string EscapeLike(string raw) =>
+    raw.Replace(@"\", @"\\").Replace("%", @"\%").Replace("_", @"\_");
 ```
 
-`%`, `_`, and `\` are escaped before binding so a fragment of `100%` doesn't accidentally match every row.
+The pattern is built in C# and then bound as one value. `%`, `_`, and `\` are escaped before binding so a fragment of `100%` doesn't accidentally match every row.
 
 ## Integer / `Guid` parsing
 
 - `Guid orderId` flows as `Guid` — Npgsql maps to `uuid` natively. No `Guid.Parse` on values returned from the DB unless the column is `text` (smell — fix the schema).
-- `long` for `bigint` columns. `int` for `integer`. Mismatched types throw at materialisation, which is what we want.
-- `DateTimeOffset` for `timestamptz`. `DateTime` is forbidden in probe records — the timezone ambiguity bites later.
+- `long` for `bigint` columns. `int` for `integer`. On a positional record a mismatched type throws at materialisation, which is what we want.
+- `DateTimeOffset` for `timestamptz`. `DateTime` is forbidden in probe records — the timezone ambiguity bites later. Npgsql hands Dapper a
+  `DateTime`, so a positional record with a `DateTimeOffset` throws ("a constructor matching signature … is required"). Give a row with a timestamp
+  `init` properties (`public DateTimeOffset RefundedAt { get; init; }`), where Dapper converts it.
 
 ## Wait-for-eventual-consistency poller
 
-```csharp
-public static class DbWaits
-{
-    public static async Task<T> WaitForRowAsync<T>(
-        Func<CancellationToken, Task<T?>> probe,
-        Func<T, bool>                     predicate,
-        TimeSpan                          timeout,
-        TimeSpan                          interval,
-        ILogger                           logger,
-        [CallerMemberName] string         callerName = "",
-        CancellationToken                 ct = default) where T : class
-    {
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(timeout);
+`WaitFor.Async`, from `qa/dotnet/skills/db-testing/connection`, is given the **same** safe probe method; the poller never builds SQL itself:
 
-        var attempts = 0;
-        while (!cts.IsCancellationRequested)
-        {
-            attempts++;
-            var value = await probe(cts.Token);
-            if (value is not null && predicate(value))
-            {
-                logger.LogDebug("Wait {Caller} satisfied after {Attempts} attempts", callerName, attempts);
-                return value;
-            }
-            await Task.Delay(interval, cts.Token);
-        }
-        throw new TimeoutException(
-            $"Wait '{callerName}' did not satisfy predicate within {timeout.TotalSeconds:0.##}s ({attempts} attempts).");
-    }
-}
+```csharp
+RefundRow refund = await WaitFor.Async(
+    ct => _refundDbProbe.FindAsync(order.Id, ct),
+    row => row.OrderId == order.Id,
+    timeout:  TimeSpan.FromSeconds(5),
+    interval: TimeSpan.FromMilliseconds(100));
+Assert.That(refund, Is.EqualTo(new RefundRow(order.Id, 15_000, "EUR")), "refund booked for the cancelled order");
 ```
 
-Caller passes the **same** safe probe method — the poller never builds SQL itself. `Thread.Sleep` is forbidden; we use `Task.Delay` only as the inter-poll backoff, never as the assertion wait.
+It returns as soon as the row is there, and otherwise ends in a `TimeoutException` that names the row type, the window and the last row seen.
+`Thread.Sleep` is forbidden; `Task.Delay` is only the pace of the poll, never the wait before an assertion.
 
 ## Refusal patterns — destructive verbs
 
@@ -209,80 +178,101 @@ The reviewer should produce the standard finding table (from `CLAUDE.md`) and ma
 
 ## Examples
 
-### Example 1 — assert one row exists with these columns
+### Example 1 — one row, with these values
 
 ```csharp
 [Test]
-public async Task Cancellation_writes_refund_row_with_original_total()
+public async Task Should_BookTheFullRefund_When_APaidOrderIsCancelled()
 {
-    var order = Orders.Paid().WithTotal(15_000).Build();
-    await _ordersSeeder.InsertAsync(order);
+    Order order = Orders.Paid().WithTotal(15_000, "EUR").Build();
+    await _orderSeeder.SeedAsync(order);
 
-    await _sut.CancelAsync(order.Id);
+    await _orderClient.CancelAsync(order.Id, HttpStatusCode.NoContent);
 
-    var refund = await _ordersProbe.GetRefundForAsync(order.Id);
-    Assert.That(refund,             Is.Not.Null);
-    Assert.That(refund!.AmountMinor, Is.EqualTo(15_000));
-    Assert.That(refund.Currency,    Is.EqualTo("EUR"));
+    RefundRow? refund = await _refundDbProbe.FindAsync(order.Id);
+    Assert.That(refund, Is.EqualTo(new RefundRow(order.Id, 15_000, "EUR")), "refund booked for the cancelled order");
 }
 ```
 
-### Example 2 — assert no row matches
+### Example 2 — no row
 
 ```csharp
 [Test]
-public async Task Failed_payment_does_not_create_order()
+public async Task Should_BookNoRefund_When_TheOrderHasShipped()
 {
-    await _sut.AttemptPaymentAsync(failingCardToken);
+    Order order = Orders.Shipped().Build();
+    await _orderSeeder.SeedAsync(order);
 
-    var exists = await DbAssertions.ExistsAsync(
-        await _db.OpenAsync(),
-        whereClause: "customer_id = @customerId",
-        parameters:  new { customerId = _customerId },
-        table:       "orders");
-    Assert.That(exists, Is.False);
+    await _orderClient.CancelAsync(order.Id, HttpStatusCode.Conflict);
+
+    bool hasRefund = await _refundDbProbe.HasRefundAsync(order.Id);
+    Assert.That(hasRefund, Is.False, $"refund booked for shipped order {order.Id}");
 }
 ```
 
-### Example 3 — poll until projection catches up
+### Example 3 — exactly N rows
 
 ```csharp
-var refund = await DbWaits.WaitForRowAsync(
-    ct => _ordersProbe.GetRefundForAsync(order.Id, ct),
-    r   => r.AmountMinor == 15_000,
-    timeout:  TimeSpan.FromSeconds(5),
-    interval: TimeSpan.FromMilliseconds(100),
-    logger:   _log);
-Assert.That(refund.Currency, Is.EqualTo("EUR"));
+[Test]
+public async Task Should_BookOneRefund_When_TheCancellationIsRepeated()
+{
+    Order order = Orders.Paid().Build();
+    await _orderSeeder.SeedAsync(order);
+
+    await _orderClient.CancelAsync(order.Id, HttpStatusCode.NoContent);
+    await _orderClient.CancelAsync(order.Id, HttpStatusCode.NoContent);
+
+    long bookedRefunds = await _refundDbProbe.CountBookedAsync(order.Id);
+    Assert.That(bookedRefunds, Is.EqualTo(1), $"refunds booked for order {order.Id}");
+}
 ```
 
 ## Anti-examples
 
-```csharp
-// BLOCKER — string-interpolated value, no parameter
-var refund = await conn.QuerySingleAsync<RefundRow>(
+**Blocker:** a value interpolated into the SQL, with no parameter.
+
+```csharp bad
+RefundRow refund = await connection.QuerySingleAsync<RefundRow>(
     $"SELECT * FROM refunds WHERE order_id = '{orderId}'");
+```
 
-// BLOCKER — DELETE without WHERE in a test body
-await conn.ExecuteAsync("DELETE FROM orders");
+**Blocker:** `DELETE` without `WHERE` in a test body.
 
-// MAJOR — SELECT *, hides what the assertion depends on
-var row = await conn.QuerySingleAsync<dynamic>("SELECT * FROM orders WHERE id = @id", new { id });
+```csharp bad
+await connection.ExecuteAsync("DELETE FROM orders");
+```
 
-// MAJOR — int for COUNT(*)
-var count = await conn.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM orders");
+**Major:** `SELECT *` into `dynamic` hides what the assertion depends on.
 
-// MAJOR — Task.Delay as the assertion wait
+```csharp bad
+dynamic row = await connection.QuerySingleAsync<dynamic>("SELECT * FROM refunds WHERE order_id = @orderId", new { orderId });
+```
+
+**Major:** `int` for `COUNT(*)`.
+
+```csharp bad
+int count = await connection.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM refunds");
+```
+
+**Major:** a fixed wait before the assertion.
+
+```csharp bad
 await Task.Delay(5000);
-var refund = await _ordersProbe.GetRefundForAsync(orderId);
+RefundRow? refund = await _refundDbProbe.FindAsync(orderId);
+```
 
-// MAJOR — IN list built by string.Join
-var ids = string.Join(",", orderIds.Select(i => $"'{i}'"));
-var rows = await conn.QueryAsync<OrderRow>($"SELECT id, status FROM orders WHERE id IN ({ids})");
+**Blocker:** an `IN` list built with `string.Join`, which interpolates every value.
 
-// MAJOR — hidden lazy-load in the assertion
-var order = await _db.Orders.FirstAsync(o => o.Id == orderId);   // EF
-Assert.That(order.Customer.Name, Is.EqualTo("Alice"));            // second query, surprise
+```csharp bad
+string ids = string.Join(",", orderIds.Select(id => $"'{id}'"));
+IEnumerable<RefundRow> rows = await connection.QueryAsync<RefundRow>($"SELECT order_id FROM refunds WHERE order_id IN ({ids})");
+```
+
+**Major:** a lazy load inside the assertion runs a second query nobody sees.
+
+```csharp bad
+Order order = await _db.Orders.FirstAsync(o => o.Id == orderId);
+Assert.That(order.Customer.Name, Is.EqualTo("Alice"));
 ```
 
 ## Rules

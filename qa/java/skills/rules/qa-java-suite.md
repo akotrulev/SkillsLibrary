@@ -21,7 +21,7 @@ Severity tags as in `qa-java.md`; the codebase wins where it consistently does o
 
 ## Allure
 
-- allure-java 3 on every `allure-*` module, no 2.x module beside it; one adapter per module (never `allure-testng` with `allure-jupiter`). *major*
+- allure-java 3 on every `allure-*` module, no 2.x module beside it; one adapter per test task: TestNG and Cucumber in one module are two tasks. *major*
 - One pinned report generator, the same version in the build and in CI. *major*
 - `categories.json` lists the quarantine category first, matching `"flaky": true`, never an exception type. *minor*
 - `build/allure-results/` is an artifact, never committed. *minor*

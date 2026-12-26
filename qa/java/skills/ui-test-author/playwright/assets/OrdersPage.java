@@ -5,7 +5,7 @@ import com.example.uitests.components.controls.DatePicker;
 import com.example.uitests.components.controls.GridRow;
 import com.microsoft.playwright.Page;
 
-import java.util.List;
+import java.util.Set;
 
 import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
 
@@ -33,7 +33,7 @@ public final class OrdersPage {
         return orders.row(orderNumber);
     }
 
-    public List<String> orderColumn(String column) {
-        return orders.columnValues(column);
+    public Set<String> distinctOrderValues(String column) {
+        return Set.copyOf(orders.columnValues(column));
     }
 }

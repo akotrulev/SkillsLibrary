@@ -1,6 +1,6 @@
 # Checkstyle for a Java test suite
 
-How the rows of `## Enforced by the build` in `qa-java-lint.md` are wired. Module ids are from the Checkstyle documentation; the config below was run with Checkstyle 14.5.0 on 2026-12-26 against a class that breaks every row and a clean one.
+How the rows of `## Enforced by the build` in `qa-java-lint.md` are wired. Module ids are from the Checkstyle documentation; the config below was run with Checkstyle 14.5.0 on 2026-12-26 against a class that breaks every row and a clean one. The same day `checkstyleTest` ran in both scaffolds under Gradle 9.6: clean as generated, and red with six of the seven ids on a planted class (`NoDependsOnMethods` was not planted).
 
 ## Gradle
 

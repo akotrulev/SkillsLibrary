@@ -54,7 +54,7 @@ Ask at most 2 questions; infer the rest from the test sources and existing suppo
 | `message.setFlag(Flags.Flag.DELETED, true)` + `inbox.close(true)` | Per-message delete + expunge |
 | `store.close()` | Close the session (always, in teardown) |
 
-**`+tag` alias pattern:** Gmail (and many providers) route `youraccount+{anything}@gmail.com` and dotted variants to the *one* real inbox, but the `+tag` is preserved in the `To` header — so per test, send to `${base}+{uuid}` and search server-side by that exact recipient. Combined with a received-date lower bound (test start time), every test owns a unique, time-bounded slice of the shared inbox with no wipe.
+**`+tag` alias pattern:** Gmail (and many providers) route `youraccount+{anything}@gmail.com` and dotted variants to the *one* real inbox, but the `+tag` is preserved in the `To` header — so per test, send to `${base}+{uuid}` and search server-side by that exact recipient. Combined with a received-date lower bound, every test owns a unique slice of the shared inbox with no wipe.
 
 ## Templates
 
@@ -62,9 +62,8 @@ Ask at most 2 questions; infer the rest from the test sources and existing suppo
 
 ```kotlin
 dependencies {
-    testImplementation("org.eclipse.angus:angus-mail:2.0.3")
-    testImplementation("org.awaitility:awaitility:4.2.2")
-    testImplementation("org.assertj:assertj-core:3.27.7")
+    testImplementation("org.eclipse.angus:angus-mail:2.0.5")
+    testImplementation("org.awaitility:awaitility:4.4.1")
 }
 ```
 
@@ -150,14 +149,16 @@ public final class ImapConfig {
 Tests never drive `search` / `getContent` directly. They call `awaitSignupEmail` and `awaitEmail`. Connection lifecycle (connect once, poll INBOX, close on teardown) and cleanup live here — tests never leak an IMAP connection and never clean up inline.
 
 - The INBOX is opened **read-write** so flag/expunge cleanup works.
-- `awaitEmail` polls the server-side search with **Awaitility** until a message to `sentTo` (+ optional subject),
-  received after `since`, arrives — or the budget runs out with a `ConditionTimeoutException` naming the
-  recipient and subject. `getMessageCount()` before each search forces a NOOP, so newly delivered mail is
-  visible to the open folder. `pollInSameThread()` keeps every call to the Jakarta Mail folder on the test's
-  thread. The newest match wins.
-- Every message `awaitEmail` returns is remembered; `deleteReceived()` flags them `DELETED` and the test base
-  calls it from `@AfterMethod(alwaysRun = true)`. `close()` expunges the flagged messages — per message, never a
-  whole-INBOX wipe.
+- `awaitEmail` polls the server-side search with **Awaitility** until a message to `sentTo` with that subject arrives — or
+  the budget runs out with a `ConditionTimeoutException` naming the recipient and subject. `getMessageCount()` before each
+  search forces a NOOP, so newly delivered mail is visible to the open folder. `pollInSameThread()` keeps every call to the
+  Jakarta Mail folder on the test's thread. The newest match wins.
+- **The received-date bound is a day back, never "now".** IMAP's `SINCE` compares dates and ignores the time and the time
+  zone, so a bound at the test's start misses its own mail when the server's date is still yesterday. The bound keeps the
+  search small; the unique alias is what makes the match exact.
+- Every address `awaitEmail` was asked for is remembered; `deleteReceived()` flags all mail sent to it `DELETED`, the
+  messages no test read included, and the test base calls it from `@AfterMethod(alwaysRun = true)`. `close()` expunges the
+  flagged messages — per message, never a whole-INBOX wipe.
 
 ```java
 package com.flexinvest.support.email;
@@ -165,6 +166,7 @@ package com.flexinvest.support.email;
 import jakarta.mail.Flags;
 import jakarta.mail.Folder;
 import jakarta.mail.Message;
+import jakarta.mail.MessagingException;
 import jakarta.mail.Session;
 import jakarta.mail.Store;
 import jakarta.mail.search.AndTerm;
@@ -175,19 +177,22 @@ import jakarta.mail.search.SearchTerm;
 import jakarta.mail.search.SubjectTerm;
 
 import java.time.Duration;
-import java.util.ArrayList;
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.Date;
-import java.util.List;
+import java.util.HashSet;
 import java.util.Optional;
 import java.util.Properties;
+import java.util.Set;
 
 import static org.awaitility.Awaitility.await;
 
 public final class Mailbox implements AutoCloseable {
 
+    private static final Duration SEARCH_WINDOW = Duration.ofDays(1);
+
     private final ImapConfig config;
-    private final List<Message> received = new ArrayList<>();
+    private final Set<String> recipients = new HashSet<>();
     private Store store;
     private Folder inbox;
 
@@ -205,30 +210,32 @@ public final class Mailbox implements AutoCloseable {
         inbox.open(Folder.READ_WRITE);
     }
 
-    public Message awaitEmail(String sentTo, String subject, Date since) {
+    public Message awaitEmail(String sentTo, String subject) {
+        recipients.add(sentTo);
+        Date since = Date.from(Instant.now().minus(SEARCH_WINDOW));
         SearchTerm term = new AndTerm(new SearchTerm[] {
             new RecipientStringTerm(Message.RecipientType.TO, sentTo),
             new ReceivedDateTerm(ComparisonTerm.GE, since),
             new SubjectTerm(subject)});
-        Message message = await("IMAP message to '" + sentTo + "' with subject '" + subject + "'")
+        return await("IMAP message to '" + sentTo + "' with subject '" + subject + "'")
             .atMost(config.timeout())
             .pollInterval(config.pollInterval())
             .pollInSameThread()
             .until(() -> newest(term), Optional::isPresent)
             .orElseThrow();
-        received.add(message);
-        return message;
     }
 
-    public Message awaitSignupEmail(String sentTo, Date since) {
-        return awaitEmail(sentTo, "Welcome", since);
+    public Message awaitSignupEmail(String sentTo) {
+        return awaitEmail(sentTo, "Welcome");
     }
 
     public void deleteReceived() throws Exception {
-        for (Message message : received) {
-            message.setFlag(Flags.Flag.DELETED, true);
+        for (String recipient : recipients) {
+            for (Message message : inbox.search(new RecipientStringTerm(Message.RecipientType.TO, recipient))) {
+                message.setFlag(Flags.Flag.DELETED, true);
+            }
         }
-        received.clear();
+        recipients.clear();
     }
 
     private Optional<Message> newest(SearchTerm term) throws Exception {
@@ -237,7 +244,7 @@ public final class Mailbox implements AutoCloseable {
     }
 
     @Override
-    public void close() throws Exception {
+    public void close() throws MessagingException {
         if (inbox != null && inbox.isOpen()) inbox.close(true);
         if (store != null && store.isConnected()) store.close();
     }
@@ -388,71 +395,84 @@ holds a `Mailbox` field with the same three hooks.
 
 ### TestNG signup test
 
+A link that merely contains `token=` proves nothing: `extractLink` already looked for that. The test opens it.
+
+`accounts` is an `AccountClient`: the suite's client for the sign-up and reset endpoints of the deployed application,
+written like the clients of `qa-java:test-shapes`: a call asserts the status it is given, and one without a status returns
+the raw `Response`. `open` sends a link as it stands. No Spring context runs here, since the mail has to leave a real environment.
+
 ```java
 public class SignupEmailIT extends ImapTestBase {
 
-    @Autowired private TestRestTemplate http;
+    private final AccountClient accounts = new AccountClient();
 
     @Test
-    public void Should_SendActivationLink_When_UserSignsUp() throws Exception {
+    public void Should_SendAWorkingActivationLink_When_AUserSignsUp() throws Exception {
         String email = imapConfig.aliasFor("signup");
-        Date since = new Date();
-        ResponseEntity<Void> response = http.postForEntity("/auth/signup",
-            new SignupRequest(email, "Str0ng!Passw0rd"), Void.class);
-        assertEquals(response.getStatusCode(), HttpStatus.CREATED);
+        accounts.signUp(new SignupRequest(email, "Str0ng!Passw0rd"), HttpStatus.SC_CREATED);
 
-        Message message = mail.awaitSignupEmail(email, since);
+        Message message = mail.awaitSignupEmail(email);
+        URI activationLink = EmailExtractors.extractLink(message, "/activate?token=");
 
-        assertThat(EmailExtractors.extractLink(message, "/activate?token=").getQuery()).startsWith("token=");
+        Response activated = accounts.open(activationLink);
+        Assert.assertEquals(activated.statusCode(), HttpStatus.SC_OK, "status of the activation link");
     }
 }
 ```
 
-`since` is taken at the test's start, so the search is time-bound to this test. The received message is deleted
-by `ImapTestBase` after the test, whatever its outcome.
+`ImapTestBase` deletes the mail to that alias after the test, whatever its outcome.
 
 ### TestNG OTP test
 
+The user signs up first, so there is a password to reset. The setup waits for the welcome email too: one that arrives after
+the teardown stays in the real inbox.
+
 ```java
 @Test
-public void Should_AcceptNewPassword_When_ResetOtpFromEmailIsEntered() throws Exception {
+public void Should_ResetThePassword_When_TheEmailedCodeIsEntered() throws Exception {
     String email = imapConfig.aliasFor("reset");
-    Date since = new Date();
-    http.postForEntity("/auth/reset", new ResetRequest(email), Void.class);
-    String otp = EmailExtractors.extractOtp(mail.awaitEmail(email, "Reset code", since));
+    accounts.signUp(new SignupRequest(email, "Str0ng!Passw0rd"), HttpStatus.SC_CREATED);
+    mail.awaitSignupEmail(email);
+    accounts.requestReset(new ResetRequest(email), HttpStatus.SC_ACCEPTED);
 
-    ResponseEntity<Void> verify = http.postForEntity("/auth/verify-reset",
-        new VerifyResetRequest(email, otp, "Brand-N3w!"), Void.class);
+    Message message = mail.awaitEmail(email, "Reset code");
+    String code = EmailExtractors.extractOtp(message);
 
-    assertEquals(verify.getStatusCode(), HttpStatus.OK);
+    Response reset = accounts.confirmReset(new VerifyResetRequest(email, code, "Brand-N3w!"));
+    Assert.assertEquals(reset.statusCode(), HttpStatus.SC_OK, "status of the reset with the emailed code");
 }
 ```
 
 ### TestNG attachment test
 
+A PDF starts with the bytes `%PDF`; the file name and the content type alone can lie. `invoices` is an `InvoiceClient`,
+and `invoiceId` an invoice the test's setup created.
+
 ```java
 @Test
-public void Should_AttachPdfInvoice_When_InvoiceIsEmailed() throws Exception {
+public void Should_AttachTheInvoiceAsPdf_When_ItIsEmailed() throws Exception {
     String email = imapConfig.aliasFor("billing");
-    Date since = new Date();
-    http.postForEntity("/invoices/" + invoiceId + "/email", new EmailToRequest(email), Void.class);
+    invoices.email(invoiceId, new EmailToRequest(email), HttpStatus.SC_ACCEPTED);
 
-    Part pdf = EmailExtractors.MimeBodies.firstAttachment(mail.awaitEmail(email, "Invoice", since), "application/pdf");
+    Message message = mail.awaitEmail(email, "Invoice");
+    Part pdf = EmailExtractors.MimeBodies.firstAttachment(message, "application/pdf");
 
-    assertThat(pdf.getFileName()).startsWith("invoice-");
-    assertThat(new String(EmailExtractors.MimeBodies.bytes(pdf), 0, 4)).isEqualTo("%PDF");
+    byte[] content = EmailExtractors.MimeBodies.bytes(pdf);
+    String signature = new String(content, 0, 4, StandardCharsets.US_ASCII);
+    SoftAssert softly = new SoftAssert();
+    softly.assertTrue(pdf.getFileName().startsWith("invoice-"), "attachment name: " + pdf.getFileName());
+    softly.assertEquals(signature, "%PDF", "first bytes of the attachment");
+    softly.assertAll();
 }
 ```
-
-`%PDF` is the PDF magic number: the content type alone does not prove the bytes are a PDF.
 
 ## Rules
 
 ### Inbox isolation (no unique inbox, no wipe)
 - **Per-test `+tag` alias** via `imapConfig.aliasFor()` — `base+{uuid}@domain` all land in the one real inbox but carry a unique recipient. Search by that exact recipient.
-- **Always received-date-bound the search** (`ReceivedDateTerm(GE, since)`) to the test's start time. The real inbox accumulates history; an unbounded search matches stale mail.
+- **Always received-date-bound the search** (`ReceivedDateTerm(GE, since)`), a day back: IMAP compares dates without a time or time zone. The real inbox accumulates history, and an unbounded search reads all of it.
 - Search **server-side by To + Subject + received-date** (`inbox.search(term)`). Never fetch-all-then-filter client-side.
-- Cleanup is **per message** and lives in **teardown**: every message `awaitEmail` returned is flagged `DELETED` by `ImapTestBase`'s `@AfterMethod(alwaysRun = true)`, and `inbox.close(true)` expunges them. Never inline in the test, no Mailpit-style wipe and no Mailosaur-style throwaway inbox — never expunge the whole INBOX.
+- Cleanup is **per message** and lives in **teardown**: every message to an address the test waited for is flagged `DELETED` by `ImapTestBase`'s `@AfterMethod(alwaysRun = true)`, and `inbox.close(true)` expunges them. Never inline in the test, no Mailpit-style wipe and no Mailosaur-style throwaway inbox — never expunge the whole INBOX.
 
 ### Waiting (Awaitility over the IMAP search, never a sleep)
 - The wait is `awaitEmail`: Awaitility polls the server-side search against a deadline and fails with a `ConditionTimeoutException` naming the recipient and subject. There is no `Thread.sleep` — not between send and assert, not as the poll cadence.
@@ -466,20 +486,20 @@ public void Should_AttachPdfInvoice_When_InvoiceIsEmailed() throws Exception {
 - Open INBOX `Folder.READ_WRITE` so flag/expunge cleanup works.
 
 ### Body assertions
-- Extract structure (links from the HTML part, OTP from the text part) and assert a **user-visible outcome** (token present, reset succeeds). Don't substring-match the full HTML.
+- Extract structure (links from the HTML part, OTP from the text part) and assert a **user-visible outcome** (the link opens, the reset succeeds). Don't substring-match the full HTML.
 - Visual / template-shape checks → `qa/java/skills/visual-regression`.
 
 ### Attachments
 - Validate content type **and** magic bytes for binaries. Read via `getInputStream()`.
 
 ### Secrets
-- `IMAP_USER` + `IMAP_PASSWORD` are secrets. The password is a Gmail **App Password** (2FA required; "less secure app access" is gone) — the pragmatic CI choice. **OAuth2 XOAUTH2** (via `mail.imaps.sasl.mechanisms=XOAUTH2`) is the more-secure option for long-lived setups. Read from env / secret store; never in code or committed `application-test.yml`. In CI pull them per `qa/cicd/java/skills/ci-pipelines`.
+- `IMAP_USER` + `IMAP_PASSWORD` are secrets. The password is a Gmail **App Password** (2FA required; "less secure app access" is gone) — the pragmatic CI choice. **OAuth2 XOAUTH2** (the session property `mail.imaps.auth.mechanisms=XOAUTH2`, with the access token as the password) is the more-secure option for long-lived setups. Read from env / secret store; never in code or committed `application-test.yml`. In CI pull them per `qa/cicd/java/skills/ci-pipelines`.
 
 ### What NOT to do
 - No hardcoded mailbox address or App Password.
 - No unbounded search — always `ReceivedDateTerm` + exact `RecipientStringTerm`.
 - No `Thread.sleep` — Awaitility polls the search.
-- No cleanup inside a test body — the base class's `@AfterMethod` deletes what the test received.
+- No cleanup inside a test body — the base class's `@AfterMethod` deletes the mail to the test's alias.
 - No whole-INBOX wipe/expunge — clean up per message only.
 - No assertions on the entire HTML body string.
 - No shared single alias across tests — one `+tag` per test.

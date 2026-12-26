@@ -9,7 +9,7 @@
 - 1. The fixture and the probe
 - 2. Mocking a response
 - 3. Asserting a call — method and typed payload
-- 4. Asserting a call did NOT happen, and that the page raised no errors
+- 4. Asserting a call did NOT happen
 - 5. Security headers and TLS — at the routing layer
 - 6. Modifying traffic in flight
 - 7. HAR replay and update
@@ -38,7 +38,7 @@ in its API — so no JSON library is added. Gson reads and writes Java records.
 - Assert the app shell's **security headers** and **TLS** details.
 - Modify a real response in flight (force a feature flag) or tag an outgoing request.
 - Replay a committed HAR of a third-party dependency.
-- Show the loading state while a request is **held**, or the offline state.
+- Prove what the app allows while a request is **held**, or while it is offline.
 
 ## When NOT to use
 
@@ -59,8 +59,8 @@ in its API — so no JSON library is added. Gson reads and writes Java records.
 
 | Goal | Call | Note |
 |---|---|---|
-| Canned data, never hit the network | `route.fulfill(new Route.FulfillOptions().setStatus(200).setContentType("application/json").setBody(json))` | No `setJson` in Java; `setPath(Path)` serves a fixture file |
-| A forced error | `route.fulfill(...setStatus(500)...)` | The app's error path becomes deterministic |
+| Canned data, never hit the network | `route.fulfill(new Route.FulfillOptions().setStatus(HTTP_OK).setContentType("application/json").setBody(json))` | No `setJson` in Java; `setPath(Path)` serves a fixture file |
+| A forced error | `route.fulfill(...setStatus(HTTP_INTERNAL_ERROR)...)` | The app's error path becomes deterministic |
 | Block a resource | `route.abort("blockedbyclient")` | Analytics, ads, fonts |
 | Let it through unchanged | `route.resume()` | Goes to the network and **skips** the remaining handlers |
 | Defer to an earlier handler | `route.fallback()` | Chains to the next matching handler |
@@ -91,6 +91,7 @@ import com.microsoft.playwright.options.HarMode;
 import com.microsoft.playwright.options.HarNotFound;
 import com.microsoft.playwright.options.RouteFromHarUpdateContentPolicy;
 
+import java.net.HttpURLConnection;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -110,18 +111,12 @@ public final class MockApi {
     }
 
     public void stubOrders(List<Order> orders) {
-        String body = GSON.toJson(orders);
-        page.route("**/api/orders", route -> route.fulfill(new Route.FulfillOptions()
-                .setStatus(200)
-                .setContentType("application/json")
-                .setBody(body)));
+        page.route("**/api/orders", route -> fulfillJson(route, HttpURLConnection.HTTP_OK, "application/json", orders));
     }
 
-    public void failOrdersWith(int status) {
-        page.route("**/api/orders", route -> route.fulfill(new Route.FulfillOptions()
-                .setStatus(status)
-                .setContentType("application/problem+json")
-                .setBody("{\"title\":\"Simulated failure\",\"status\":" + status + "}")));
+    public void failCheckoutWith(int status) {
+        page.route("**/api/checkout",
+                route -> fulfillJson(route, status, "application/problem+json", Map.of("title", "Simulated failure")));
     }
 
     public void blockAnalytics() {
@@ -145,9 +140,9 @@ public final class MockApi {
         });
     }
 
-    public HeldRequests holdOrders() {
+    public HeldRequests holdCheckout() {
         HeldRequests held = new HeldRequests();
-        page.route("**/api/orders", held::hold);
+        page.route("**/api/checkout", held::hold);
         return held;
     }
 
@@ -162,6 +157,13 @@ public final class MockApi {
 
     public void goOffline() {
         page.context().setOffline(true);
+    }
+
+    private static void fulfillJson(Route route, int status, String contentType, Object payload) {
+        route.fulfill(new Route.FulfillOptions()
+                .setStatus(status)
+                .setContentType(contentType)
+                .setBody(GSON.toJson(payload)));
     }
 
     public static final class HeldRequests {
@@ -183,10 +185,13 @@ public final class MockApi {
 package com.example.uitests.support;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonParseException;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Request;
+import com.microsoft.playwright.Response;
 
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 public final class Traffic {
@@ -202,127 +207,151 @@ public final class Traffic {
         return page.requests().stream().map(Request::url).filter(seen -> url.matcher(seen).find()).toList();
     }
 
-    public List<String> pageErrors() {
-        return page.pageErrors();
+    public static List<String> missingHeaders(Response response, List<String> required) {
+        Set<String> sent = response.allHeaders().keySet();
+        return required.stream().filter(header -> !sent.contains(header)).toList();
     }
 
     public static <T> T jsonBody(Request request, Class<T> type) {
-        return GSON.fromJson(request.postData(), type);
+        String sent = request.method() + " " + request.url() + " with body " + request.postData();
+        try {
+            T body = GSON.fromJson(request.postData(), type);
+            if (body == null) {
+                throw new AssertionError("No JSON body in " + sent);
+            }
+            return body;
+        } catch (JsonParseException e) {
+            throw new AssertionError("No " + type.getSimpleName() + " in " + sent + ": " + e.getMessage(), e);
+        }
     }
 }
 ```
 
 The payloads are records next to `MockApi` and `Traffic` — `record Order(String id, String status, long totalMinor)`,
 `record CheckoutRequest(long totalMinor, String currency)` — and a payload with four or more fields gets a
-builder (`qa/java/skills/test-data-builder`).
+builder (`qa/java/skills/test-data-builder`). Status codes are the JDK's `HttpURLConnection` constants.
 
 ## 2. Mocking a response
+
+A mock earns its place when it stages a state the real backend cannot be brought into on demand, and a rule hangs on that state.
+An empty, loading or error screen that no rule hangs on is that screen's rendering: a frontend component test or a manual
+case.
 
 ```java
 package com.example.uitests.tests;
 
+import com.example.uitests.pages.CartPage;
 import com.example.uitests.pages.OrdersPage;
 import com.example.uitests.support.BaseTest;
 import com.example.uitests.support.MockApi;
+import com.example.uitests.support.Order;
+import com.example.uitests.support.Traffic;
+import io.qameta.allure.Feature;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
 
+import java.net.HttpURLConnection;
 import java.util.List;
 
 import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
 
-public class OrdersNetworkTest extends BaseTest {
+@Feature("Checkout")
+public class CheckoutNetworkTest extends BaseTest {
     private MockApi mockApi;
+    private Traffic traffic;
     private OrdersPage ordersPage;
+    private CartPage cartPage;
 
     @BeforeMethod(alwaysRun = true)
-    public void createRoutesAndPages() {
+    public void createMockApiAndPages() {
         mockApi = new MockApi(page);
+        traffic = new Traffic(page);
         ordersPage = new OrdersPage(page);
+        cartPage = new CartPage(page);
     }
 
-    @Test
-    public void Should_ShowEmptyState_When_ThereAreNoOrders() {
-        mockApi.stubOrders(List.of());
+    @Test(groups = {"orders", "regression"})
+    public void Should_OfferNoCancellation_When_TheOrderHasShipped() {
+        mockApi.stubOrders(List.of(new Order("ord-1", "Shipped", 15_000)));
 
-        ordersPage.navigate();
+        ordersPage.open();
 
-        assertThat(ordersPage.emptyState()).isVisible();
+        assertThat(ordersPage.cancelButton("ord-1")).isDisabled();
     }
 
-    @Test
-    public void Should_ShowErrorBanner_When_OrdersApiFails() {
-        mockApi.failOrdersWith(500);
+    @Test(groups = {"checkout", "critical"})
+    public void Should_KeepTheCart_When_TheCheckoutFails() {
+        mockApi.failCheckoutWith(HttpURLConnection.HTTP_INTERNAL_ERROR);
+        cartPage.open();
 
-        ordersPage.navigate();
+        cartPage.placeOrder();
 
-        assertThat(ordersPage.errorBanner()).hasText("We couldn't load your orders");
+        assertThat(cartPage.message()).hasText("We couldn't place your order. Nothing was charged.");
+        assertThat(cartPage.total()).hasText("€150.00");
     }
 }
 ```
 
 - `mockApi` is a field built in `@BeforeMethod`, so every test has it. Register the route **before** the
   navigation or action that fires the request; a route added afterwards catches nothing.
-- `OrdersPage.navigate()` only navigates; `open()` navigates and returns once the list is visible. The
-  difference matters in §8, where the list never arrives while a request is held.
+- `open()` navigates and returns once the page's data is visible.
 - Every locator the page object returns carries `describe(...)`, which names it in a failure.
-- §3–§8 are further tests of classes shaped like this one: `cartPage`, `appShellPage` and
-  `traffic = new Traffic(page)` are fields built in the same `@BeforeMethod`, and the class adds AssertJ's
-  static `assertThat` beside Playwright's — Java picks by argument type.
+- §3–§8 are further tests of this class; §5's `appShellPage` is one more field built in the same `@BeforeMethod`.
 
 ## 3. Asserting a call — method and typed payload
 
-The page object starts the wait and performs the action in one call, so the request cannot fire first:
+The page object starts the wait and performs the action in one call, so the request cannot fire first. The second
+method only clicks, for a test that expects no request:
 
 ```java
 public Request placeOrder() {
-    return page.waitForRequest("**/api/checkout", placeOrderButton::click);
+    return page.waitForRequest("**/api/checkout", this::pressPlaceOrder);
+}
+
+public void pressPlaceOrder() {
+    placeOrderButton.click();
 }
 ```
 
 ```java
-@Test
-public void Should_PostCartTotal_When_OrderIsPlaced() {
+@Test(groups = {"checkout", "critical"})
+public void Should_ChargeTheCartTotal_When_TheOrderIsPlaced() {
     cartPage.open();
 
     Request checkout = cartPage.placeOrder();
 
-    assertThat(checkout.method()).as("checkout request method").isEqualTo("POST");
-    assertThat(Traffic.jsonBody(checkout, CheckoutRequest.class)).as("checkout request body")
-            .isEqualTo(new CheckoutRequest(15_000, "EUR"));
+    CheckoutRequest body = Traffic.jsonBody(checkout, CheckoutRequest.class);
+    SoftAssert softly = new SoftAssert();
+    softly.assertEquals(checkout.method(), "POST", "checkout request method");
+    softly.assertEquals(body, new CheckoutRequest(15_000, "EUR"), "checkout request body");
+    softly.assertAll();
 }
 ```
 
 - Java's `Request` has no `postDataJSON()`; `Traffic.jsonBody` parses `postData()` into the record, and
   record equality compares every field, so the failure prints both records.
-- The two assertions are one behaviour — "the order is posted with the cart total". These assertions are
-  AssertJ's (`org.assertj.core.api.Assertions.assertThat`), with `.as(...)` naming the subject.
+- The two assertions are one behaviour — "the order is charged at the cart total" — and `SoftAssert` reports both.
 - For "it was called and answered", `page.waitForResponse(response -> …, action)` returns the `Response`;
   assert its exact `status()` with the body as the description
   (`ui-test-author/playwright/references/assertions.md` §7).
 
-## 4. Asserting a call did NOT happen, and that the page raised no errors
+## 4. Asserting a call did NOT happen
 
 ```java
-@Test
-public void Should_NotCallLegacyPricing_When_CartIsRecalculated() {
+@Test(groups = {"checkout", "critical"})
+public void Should_ChargeNothing_When_TheCartIsAboveTheOrderLimit() {
     cartPage.open();
+    cartPage.setQuantity(100);
 
-    cartPage.recalculate();
+    cartPage.pressPlaceOrder();
 
-    assertThat(traffic.requestedUrls(Pattern.compile("/api/legacy-pricing"))).as("legacy pricing calls").isEmpty();
-}
-
-@Test
-public void Should_RaiseNoPageErrors_When_CartOpens() {
-    cartPage.open();
-
-    assertThat(traffic.pageErrors()).as("uncaught errors on the cart page").isEmpty();
+    assertThat(cartPage.message()).hasText("Orders above €10,000 need approval.");
+    List<String> checkouts = traffic.requestedUrls(Pattern.compile("/api/checkout$"));
+    Assert.assertEquals(checkouts, List.of(), "checkout calls: " + checkouts);
 }
 ```
 
-- `recalculate()` returns once the new total is visible. The list is read **after** that signal, or the
-  check passes only because the request had not fired yet.
+- The list is read **after** the message is visible, or the check passes only because the request had not fired yet.
 - `page.requests()`, `page.consoleMessages()` and `page.pageErrors()` [1.56] return the page's most recent
   buffered items — no listener to register, no list to manage. The buffer is capped, so for a long flow
   register `page.onRequest(...)` in the class's `@BeforeMethod` instead. `clearConsoleMessages()` /
@@ -335,28 +364,30 @@ The page object's `open()` returns the `Response` that `page.navigate` gave it �
 redirects:
 
 ```java
-@Test
+@Test(groups = {"security", "regression"})
 public void Should_SendSecurityHeaders_When_AppShellLoads() {
     Response shell = appShellPage.open();
 
-    assertThat(shell.allHeaders().keySet()).as("security headers on the app shell")
-            .contains("content-security-policy", "strict-transport-security", "x-frame-options");
+    List<String> missing = Traffic.missingHeaders(shell,
+            List.of("content-security-policy", "strict-transport-security", "x-frame-options"));
+    Assert.assertEquals(missing, List.of(), "security headers missing from " + shell.url() + ": " + missing);
 }
 
-@Test
+@Test(groups = {"security", "regression"})
 public void Should_NegotiateTls13_When_AppShellLoads() {
     Response shell = appShellPage.open();
 
-    assertThat(shell.securityDetails()).as("TLS details of the app shell")
-            .extracting(details -> details.protocol).isEqualTo("TLS 1.3");
+    SecurityDetails tls = shell.securityDetails();
+    Assert.assertNotNull(tls, "TLS details of " + shell.url());
+    Assert.assertEquals(tls.protocol, "TLS 1.3", "TLS version of " + shell.url() + ", certificate of " + tls.subjectName);
 }
 ```
 
 - `allHeaders()` returns every response header with **lower-cased** names, including the ones `headers()`
   omits; `headerValue(name)` reads one case-insensitively.
 - `securityDetails()` returns a `SecurityDetails` with public fields `protocol`, `issuer`, `subjectName`,
-  `validFrom`, `validTo` — or `null` over plain HTTP, which AssertJ reports as "expecting actual not to be
-  null" instead of a `NullPointerException`.
+  `validFrom`, `validTo` — or `null` over plain HTTP, so the first assertion says that instead of a
+  `NullPointerException`.
 - Both checks are cross-browser. CDP is not needed for either.
 
 ## 6. Modifying traffic in flight
@@ -384,33 +415,47 @@ public void Should_NegotiateTls13_When_AppShellLoads() {
 ## 8. Offline, and a request held in flight
 
 ```java
-@Test
-public void Should_ShowOfflineBanner_When_NetworkDrops() {
-    ordersPage.open();
-
+@Test(groups = {"checkout", "critical"})
+public void Should_KeepTheCart_When_TheNetworkDropsAtCheckout() {
+    cartPage.open();
     mockApi.goOffline();
-    ordersPage.refresh();
 
-    assertThat(ordersPage.offlineBanner()).hasText("You are offline");
+    cartPage.placeOrder();
+
+    assertThat(cartPage.message()).hasText("You are offline. Nothing was charged.");
+    assertThat(cartPage.total()).hasText("€150.00");
 }
 
-@Test
-public void Should_KeepSpinnerVisible_When_OrdersAreStillInFlight() {
-    mockApi.holdOrders();
+@Test(groups = {"checkout", "critical"})
+public void Should_BlockASecondOrder_When_TheFirstIsStillInFlight() {
+    mockApi.holdCheckout();
+    cartPage.open();
 
-    ordersPage.navigate();
+    cartPage.placeOrder();
 
-    assertThat(ordersPage.spinner()).isVisible();
+    assertThat(cartPage.placeOrderButton()).isDisabled();
+}
+
+@Test(groups = {"checkout", "critical"})
+public void Should_ConfirmTheOrder_When_ASlowCheckoutAnswers() {
+    MockApi.HeldRequests checkout = mockApi.holdCheckout();
+    cartPage.open();
+    cartPage.placeOrder();
+
+    checkout.release();
+
+    assertThat(cartPage.message()).hasText("Order placed");
 }
 ```
 
+- **The failed and the offline checkout prove one rule**, nothing is lost and nothing is charged; the held one proves another,
+  a double click is one order.
 - **Holding is how Java simulates a slow response.** The handler stores the `Route` and returns without
   fulfilling it; playwright-java's router (`Router.java`, v1.63.0) treats that as a pending handler, so the
-  request waits until something calls `resume()`, `fulfill()` or `abort()` on it. The loading state is then
+  request waits until something calls `resume()`, `fulfill()` or `abort()` on it. The waiting state is then
   observable for as long as the test needs, with no timing in the test at all.
-- A test that goes on past the loading state releases the request: `MockApi.HeldRequests orders =
-  mockApi.holdOrders();` … `orders.release();` then asserts the list. A held request that is never released
-  ends with the context, which `BaseTest` closes after the test.
+- `release()` lets the request go to the network. A held request that is never released ends with the context, which
+  `BaseTest` closes after the test.
 - **Never `Thread.sleep` in a handler.** Java runs a route handler on the thread that is inside a
   Playwright call, the same thread that dispatches every other event of that Playwright instance — the
   sleep freezes them all, not one request, and the review treats it as a blocker.
@@ -453,8 +498,8 @@ public void Should_KeepSpinnerVisible_When_OrdersAreStillInFlight() {
 - `page.waitForRequest(matcher, action)` / `page.waitForResponse(matcher, action)` in a page object — the
   action runs inside the wait. Never a listener registered after the click.
 - "Not called" reads `page.requests()` after a user-visible completion signal.
-- Non-locator values — a method, a parsed body, a header set — are AssertJ with `.as(...)`, one expected
-  value each.
+- Non-locator values — a method, a parsed body, a list of URLs — are TestNG's `Assert.assertEquals` with one expected
+  value and a message.
 
 ## What NOT to do
 
@@ -476,7 +521,7 @@ public void Should_KeepSpinnerVisible_When_OrdersAreStillInFlight() {
    method that wraps `waitForRequest` / `waitForResponse`.
 3. Build `MockApi`, `Traffic` and the page objects in the test class's `@BeforeMethod(alwaysRun = true)`.
 4. For a third party, replay a committed HAR with `HarNotFound.ABORT`; update it with `HAR_UPDATE=1`, locally.
-5. For loading and offline states, hold the request or go offline — never a sleep.
+5. For a slow or missing network, hold the request or go offline — never a sleep.
 6. Read a failure's trace (`qa/java/skills/evidence-capture`): its Network tab shows which requests were
    routed and which reached the network.
 

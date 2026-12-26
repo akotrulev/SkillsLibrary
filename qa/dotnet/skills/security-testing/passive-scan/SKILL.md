@@ -7,16 +7,15 @@ disable-model-invocation: true
 # Security Testing — OWASP ZAP Baseline Scan (.NET / NUnit)
 
 The .NET port of the canonical `qa-typescript:passive-scan`. Same baseline scan model,
-same exit-code build gate, same ticketed-triage discipline — re-expressed for a .NET shop, which makes the
-honest shape of this node plain.
+same exit-code build gate, same ticketed-triage discipline — re-expressed for a .NET shop.
 
 OWASP **ZAP** (Zed Attack Proxy) is the de-facto open-source DAST scanner. The **baseline scan**
-(`passive-scan.py`, in the `ghcr.io/zaproxy/zaproxy` Docker image) spiders a **running** app for a short
+(`zap-baseline.py`, in the `ghcr.io/zaproxy/zaproxy` Docker image) spiders a **running** app for a short
 bounded time, runs ZAP's **passive** rules — no attack payloads — and reports alerts by risk, exiting
 **non-zero to fail the build** when alerts cross a threshold. The canonical *shift-left DAST gate in the
 pipeline*: fast, safe against a deployed/ephemeral env, CI-native.
 
-> **⚠️ Baseline (passive) vs full scan (active).** `passive-scan.py` runs **passive** rules only — it
+> **⚠️ Baseline (passive) vs full scan (active).** `zap-baseline.py` runs **passive** rules only — it
 > observes spidered/proxied traffic and flags what it can *see* (missing `Content-Security-Policy`,
 > `Set-Cookie` without `Secure`/`HttpOnly`, verbose `Server` headers, info leaks). It sends **no attack
 > payloads**, so it's safe and fast (~1–few min) and the right PR gate. `zap-full-scan.py` adds the
@@ -28,7 +27,7 @@ pipeline*: fast, safe against a deployed/ephemeral env, CI-native.
 > invocation**, language-agnostic. Unlike axe-playwright where `Deque.AxeCore.Playwright` was a
 > first-class NuGet, here there is **no NuGet to embed ZAP**. So .NET is a **CLI/Docker-driven** stack
 > (the same port shape as lighthouse-ci): you **invoke the `zaproxy` image as a subprocess**
-> (`System.Diagnostics.Process` → `docker run … passive-scan.py`) and **parse the JSON report**
+> (`System.Diagnostics.Process` → `docker run … zap-baseline.py`) and **parse the JSON report**
 > (`System.Text.Json`) to gate the pipeline. The structure (spin app → scan → assert on exit code/report)
 > ports from the TS canonical; the *invocation* is a `Process`, not an SDK call. Say so plainly to anyone
 > reaching for a NuGet — there isn't one.
@@ -51,7 +50,7 @@ dependency tree). Run both; together they close Step 2's `security-testing` fami
 There is no NuGet for the scan — you need **Docker** on the runner and the ZAP image:
 
 ```bash
-docker pull ghcr.io/zaproxy/zaproxy:stable      # the image carrying passive-scan.py
+docker pull ghcr.io/zaproxy/zaproxy:stable      # the image carrying zap-baseline.py
 ```
 
 Your test project needs only NUnit + a JSON parser (`System.Text.Json`, already in the BCL) — and
@@ -71,8 +70,8 @@ For the CI-first path you need **no local install** — the `zaproxy/action-base
 
 ## The baseline scan model — spider, passive-scan, report, exit-code
 
-`passive-scan.py -t <targetUrl>` does three things against an **already-running** app: **spider** for
-`-m <minutes>` (default **1**; `-j` adds the Ajax spider for SPAs), **passive-scan** the traffic (no
+`zap-baseline.py -t <targetUrl>` does three things against an **already-running** app: **spider** for
+`-m <minutes>` (default **1**; `-j` adds a browser-driven spider for SPAs), **passive-scan** the traffic (no
 payloads) collecting **alerts** by risk (**High / Medium / Low / Informational**), and **report**
 (`-J`/`-r`/`-x`/`-w`) + **exit with a code that gates the build**.
 
@@ -80,7 +79,7 @@ payloads) collecting **alerts** by risk (**High / Medium / Low / Informational**
 |------|---------|
 | `-t <url>` | **Target** URL (required) — the running app |
 | `-m <min>` | Spider duration in minutes (default `1`) |
-| `-j` | Also run the **Ajax spider** (SPA/JS routes) |
+| `-j` | Also run the browser-driven spider (SPA/JS routes); current images use the Client spider, `--ajax-spider` picks the older one |
 | `-c <file>` | **Rules config** — flip rule-ids to `IGNORE`/`WARN`/`FAIL` (the triage gate) |
 | `-l <level>` | Minimum alert level to **report**: `PASS`/`IGNORE`/`INFO`/`WARN`/`FAIL` |
 | `-J/-r/-x/-w` | Write **JSON / HTML / XML / Markdown** report |
@@ -92,7 +91,7 @@ payloads) collecting **alerts** by risk (**High / Medium / Low / Informational**
 
 ### Exit codes are the gate
 
-`passive-scan.py` maps alerts to a process exit code — **the build-fail mechanism**, identical across all
+`zap-baseline.py` maps alerts to a process exit code — **the build-fail mechanism**, identical across all
 three stacks:
 
 | Exit | Meaning | Build |
@@ -153,7 +152,7 @@ jobs:
         with:
           target: 'http://localhost:5000'
           rules_file_name: '.zap/rules.tsv'
-          cmd_options: '-a -j'                # alpha rules + Ajax spider
+          cmd_options: '-a -j'                # alpha rules + browser-driven spider
           fail_action: true                   # fail the job on alerts (else relies on rules→FAIL)
           allow_issue_writing: true
           artifact_name: zap_baseline_report
@@ -186,22 +185,20 @@ context file or `cmd_options` (global rule: no secrets in code).
 
 ## Reporting the gate — ZAP report into Allure + CI artifact
 
-`passive-scan.py` writes `report.json`/`.html`/`.xml` to the mounted work dir. Attach to Allure so a
+`zap-baseline.py` writes `report.json`/`.html`/`.xml` to the mounted work dir. Attach to Allure so a
 failing run names the alerts without re-scanning (cross-link `qa-dotnet:test-reports`):
 
 ```csharp
-// Support/ZapReportAttachment.cs
+using System.Text;
 using Allure.Net.Commons;
 
 public static class ZapReportAttachment
 {
-    public static void Attach(ZapResult result)
+    public static async Task AttachAsync(ZapResult result)
     {
-        AllureApi.AddAttachment("zap-report.html", "text/html", File.ReadAllBytes(result.ReportHtmlPath));
-        var summary = string.Join("\n", result.Alerts.Select(a =>
-            $"[{a.RiskDesc}] {a.Alert} (rule {a.PluginId}) x{a.Count}"));
-        AllureApi.AddAttachment("zap-alerts.txt", "text/plain",
-            System.Text.Encoding.UTF8.GetBytes(summary.Length == 0 ? "no alerts" : summary));
+        IEnumerable<string> lines = result.Alerts.Select(alert => $"[{alert.RiskDesc}] {alert.Alert} (rule {alert.PluginId}) x{alert.Count}");
+        AllureApi.AddAttachment("zap-report.html", "text/html", await File.ReadAllBytesAsync(result.ReportHtmlPath));
+        AllureApi.AddAttachment("zap-alerts.txt", "text/plain", Encoding.UTF8.GetBytes(string.Join('\n', lines)));
     }
 }
 ```
@@ -219,11 +216,12 @@ public static class ZapReportAttachment
   *Fix:* use the **baseline** (passive) gate; reserve the full scan for a throwaway env you own.
 - **Scanning before the app is ready** (`Task.Delay` then scan). Races startup → false-clean/exit 3.
   *Fix:* `compose up --wait` / a Testcontainers wait strategy — never `Task.Delay`/`Thread.Sleep`.
-- **Blocking on the subprocess with `.Result`/`.Wait()`.** Violates async-all-the-way. *Fix:* `await
-  proc.WaitForExitAsync()`, `await JsonDocument.ParseAsync(...)`.
+- **Blocking on the subprocess with `.Result`/`.Wait()`.** *Fix:* `await scan.WaitForExitAsync()`.
 - **Container can't reach the target.** A `localhost` target inside the ZAP container points at the
-  *container*. *Fix:* `--network host` on Linux CI / `host.docker.internal` on Mac/Windows / shared Docker
-  network with the service name.
+  *container*. *Fix:* a shared Docker network and the service name (works everywhere); else `--network host` on
+  Linux CI or `host.docker.internal` on Mac/Windows.
+- **Gating with `Is.Not.EqualTo(1)`.** A scan that never reached the app exits `3` and passes. *Fix:* pass `-I`,
+  so warnings exit `0`, and assert `0`.
 - **Gating on every alert with no rules config.** Every run exits 2; the gate gets muted. *Fix:* a ticketed
   `-c rules.tsv` — promote what matters to `FAIL`, `IGNORE` documented accepted risks.
 - **Blanket-`IGNORE`ing to make it green.** Hides real findings. *Fix:* `IGNORE` only with a ticket +

@@ -71,6 +71,19 @@ on:
   schedule:
     - cron: "0 2 * * *"
   workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment to test
+        type: choice
+        required: true
+        default: staging
+        options: [dev, staging]
+      tier:
+        description: Highest tier to run (regression runs every tier)
+        type: choice
+        required: true
+        default: regression
+        options: [smoke, critical, regression]
 
 concurrency:
   group: qa-${{ github.workflow }}-${{ github.ref }}
@@ -86,6 +99,8 @@ jobs:
     uses: ./.github/workflows/_api-tests.yml
     with:
       shard-total: 2
+      environment: ${{ inputs.environment || 'staging' }}
+      tier: ${{ inputs.tier || 'regression' }}
     secrets: inherit
 
   integration-tests:
@@ -96,6 +111,8 @@ jobs:
     uses: ./.github/workflows/_ui-tests.yml
     with:
       shard-total: 4
+      environment: ${{ inputs.environment || 'staging' }}
+      tier: ${{ inputs.tier || 'regression' }}
     secrets: inherit
 
   perf:
@@ -112,6 +129,29 @@ jobs:
 
 - `if: ${{ !cancelled() }}` is the Actions equivalent of Azure's `condition: always()` minus the cancelled case — you want the report on red, but not on a user-cancelled run.
 - `checks: write` lets `dorny/test-reporter` publish a Checks summary; `id-token: write` grants an OIDC token, not repo write. The nightly cron runs the full suite.
+- **A called workflow does not inherit the caller's `env:`.** What a job needs is an input, and the called workflow turns it into its own `env:`.
+
+### The manual run
+
+*Run workflow* shows the two lists of `workflow_dispatch`. The other triggers carry no inputs, so `inputs.environment || 'staging'` gives them the default.
+
+- **`environment`** reaches each reusable workflow as an input and its steps as `TEST_ENVIRONMENT`. It picks the Key Vault (`kv-qa-dev`, `kv-qa-staging`, the same secret names in each) and so the address, the accounts and the keys. The route walk reads it too, and refuses to run without it.
+- **Production is not an option**, and has no `kv-qa-…` vault. An environment is added by its vault and its entry in `options`.
+- **`tier`** works as the lanes do: `smoke` alone, `critical` with `smoke`, `regression` for everything. The integration tests start their own containers and take neither input.
+- An input goes into `env:` first and is read as a shell variable, never written as `${{ inputs.… }}` inside `run:`.
+
+### A private feed's credential
+
+The repository block and the variables' names are in this skill's `SKILL.md`, "A private package feed". The values go into the workflow-level `env:` of each reusable workflow that runs Gradle:
+
+```yaml
+env:
+  ORG_GRADLE_PROJECT_companyUsername: ${{ vars.COMPANY_FEED_USER }}
+  ORG_GRADLE_PROJECT_companyPassword: ${{ secrets.COMPANY_FEED_TOKEN }}
+```
+
+- `secrets: inherit` on the caller passes the secret down. A pull request from a fork gets none, so its build fails: run those after review.
+- **GitHub Packages** (`https://maven.pkg.github.com/<owner>/<repository>`) needs no stored secret: `${{ github.actor }}` and `${{ secrets.GITHUB_TOKEN }}` in their place, and `packages: read` in the top-level workflow's `permissions`. That token reads this repository's packages; for those of another private repository, keep a token with only `read:packages` in `COMPANY_FEED_TOKEN`.
 
 ### Sharded TestNG job — `.github/workflows/_api-tests.yml`
 
@@ -122,6 +162,16 @@ on:
       shard-total:
         type: number
         default: 2
+      environment:
+        type: string
+        default: staging
+      tier:
+        type: string
+        default: regression
+
+env:
+  TEST_ENVIRONMENT: ${{ inputs.environment }}
+  TIER: ${{ inputs.tier }}
 
 jobs:
   api-tests:
@@ -150,8 +200,8 @@ jobs:
 
       - name: Fetch test secrets from Key Vault
         run: |
-          echo "API_BASE_URL=$(az keyvault secret show --vault-name kv-qa --name api-base-url --query value -o tsv)" >> "$GITHUB_ENV"
-          SECRET=$(az keyvault secret show --vault-name kv-qa --name auth0-m2m --query value -o tsv)
+          echo "API_URL=$(az keyvault secret show --vault-name "kv-qa-$TEST_ENVIRONMENT" --name api-base-url --query value -o tsv)" >> "$GITHUB_ENV"
+          SECRET=$(az keyvault secret show --vault-name "kv-qa-$TEST_ENVIRONMENT" --name auth0-m2m --query value -o tsv)
           echo "::add-mask::$SECRET"
           echo "AUTH0_M2M_SECRET=$SECRET" >> "$GITHUB_ENV"
 
@@ -160,6 +210,7 @@ jobs:
           ./gradlew :api-tests:test \
             -PshardIndex=${{ matrix.shard-index }} \
             -PshardTotal=${{ inputs.shard-total }} \
+            -Ptier="$TIER" \
             --no-daemon
 
       - name: Publish test report
@@ -170,6 +221,7 @@ jobs:
           path: 'api-tests/build/test-results/test/TEST-*.xml'
           reporter: java-junit
           fail-on-error: true
+          fail-on-empty: ${{ inputs.tier == 'regression' }}
 
       - name: Upload JUnit results
         uses: actions/upload-artifact@v5
@@ -189,7 +241,7 @@ jobs:
 ```
 
 - `fail-fast: false` — one shard failing must not cancel the others. The `shard-index` array length **must equal** `shard-total`.
-- `fail-on-error: true` reds the check on real test failures.
+- `fail-on-error: true` reds the check on real test failures. `fail-on-empty` is off below `regression`, where a shard may hold no test of the tier; on a full run a shard with no result file is a fault.
 
 Wire the shard params in the module's `build.gradle.kts` so each runner executes a disjoint slice:
 
@@ -198,8 +250,6 @@ tasks.test {
     val total = (project.findProperty("shardTotal") as String?)?.toInt() ?: 1
     val index = (project.findProperty("shardIndex") as String?)?.toInt() ?: 1
     useTestNG {
-        suites("testng.xml")
-        excludeGroups("flaky")
         if (total > 1) {
             includeGroups("shard-$index-of-$total")
         }
@@ -207,7 +257,7 @@ tasks.test {
 }
 ```
 
-Shards are 1-based. Each test class carries its pre-assigned `shard-<i>-of-<N>` group, so membership is decided once, in code; a committed `shards.txt` map works too. GitHub Actions has no `strategy: parallel: N` shorthand — the array is the source of truth. For a dynamic split, compute the matrix JSON in an upstream `setup` job and pass it via `fromJSON(needs.setup.outputs.matrix)`; never re-discover tests per shard at runtime. `excludeGroups("flaky")` keeps quarantined tests off the gate (`qa/reporting/java/skills/flaky-test-quarantine`).
+Shards are 1-based. Each test class carries its pre-assigned `shard-<i>-of-<N>` group, so membership is decided once, in code; a committed `shards.txt` map works too. GitHub Actions has no `strategy: parallel: N` shorthand — the array is the source of truth. For a dynamic split, compute the matrix JSON in an upstream `setup` job and pass it via `fromJSON(needs.setup.outputs.matrix)`; never re-discover tests per shard at runtime. The scaffolds' own `tasks.test` block (`qa/java/skills/api-project-setup/assets/build.gradle.kts`) keeps `testng.xml`, the `flaky` exclusion and `-Ptier`; this one stands beside it. The tier leaves groups **out** instead of including its own, because TestNG joins included groups with OR: with `smoke` and a shard both included, every test of the shard would run. Quarantined tests stay off the gate through the `flaky` exclusion (`qa/reporting/java/skills/flaky-test-quarantine`).
 
 ### Integration tests with Testcontainers — `.github/workflows/_integration-tests.yml`
 
@@ -256,6 +306,16 @@ on:
       shard-total:
         type: number
         default: 4
+      environment:
+        type: string
+        default: staging
+      tier:
+        type: string
+        default: regression
+
+env:
+  TEST_ENVIRONMENT: ${{ inputs.environment }}
+  TIER: ${{ inputs.tier }}
 
 jobs:
   ui-tests:
@@ -284,9 +344,9 @@ jobs:
 
       - name: Fetch test credentials from Key Vault
         run: |
-          echo "BASE_URL=$(az keyvault secret show --vault-name kv-qa --name base-url --query value -o tsv)" >> "$GITHUB_ENV"
-          echo "E2E_USER=$(az keyvault secret show --vault-name kv-qa --name e2e-user --query value -o tsv)" >> "$GITHUB_ENV"
-          PASSWORD=$(az keyvault secret show --vault-name kv-qa --name e2e-password --query value -o tsv)
+          echo "BASE_URL=$(az keyvault secret show --vault-name "kv-qa-$TEST_ENVIRONMENT" --name base-url --query value -o tsv)" >> "$GITHUB_ENV"
+          echo "E2E_USER=$(az keyvault secret show --vault-name "kv-qa-$TEST_ENVIRONMENT" --name e2e-user --query value -o tsv)" >> "$GITHUB_ENV"
+          PASSWORD=$(az keyvault secret show --vault-name "kv-qa-$TEST_ENVIRONMENT" --name e2e-password --query value -o tsv)
           echo "::add-mask::$PASSWORD"
           echo "E2E_PASSWORD=$PASSWORD" >> "$GITHUB_ENV"
 
@@ -295,6 +355,7 @@ jobs:
           ./gradlew :e2e:test \
             -PshardIndex=${{ matrix.shard-index }} \
             -PshardTotal=${{ inputs.shard-total }} \
+            -Ptier="$TIER" \
             --no-daemon
 
       - name: Publish test report
@@ -305,6 +366,7 @@ jobs:
           path: 'e2e/build/test-results/test/TEST-*.xml'
           reporter: java-junit
           fail-on-error: true
+          fail-on-empty: ${{ inputs.tier == 'regression' }}
 
       - name: Upload failure evidence
         uses: actions/upload-artifact@v5
@@ -407,7 +469,7 @@ jobs:
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
       - name: Resolve target URL
-        run: echo "GATLING_BASE_URL=$(az keyvault secret show --vault-name kv-qa --name api-base-url --query value -o tsv)" >> "$GITHUB_ENV"
+        run: echo "GATLING_BASE_URL=$(az keyvault secret show --vault-name kv-qa-staging --name api-base-url --query value -o tsv)" >> "$GITHUB_ENV"
 
       - name: Run Gatling (assertions enforce SLOs; non-zero exit on breach)
         run: ./gradlew :perf:gatlingRun --no-daemon
@@ -426,6 +488,13 @@ jobs:
 The suite as an image built from the checked-out commit, writing its single-file Allure report to a mounted folder. The Dockerfile, `run-tests.sh` and the jar are [`fat-jar-and-container.md`](fat-jar-and-container.md).
 
 ```yaml
+on:
+  workflow_call:
+    inputs:
+      environment:
+        type: string
+        default: staging
+
 jobs:
   container-tests:
     runs-on: ubuntu-latest
@@ -435,7 +504,8 @@ jobs:
       - name: Run the suite
         env:
           API_URL: ${{ vars.API_URL }}
-        run: docker run --rm --user "$(id -u):$(id -g)" -e API_URL -v "$PWD/reports:/reports" api-tests
+          TEST_ENVIRONMENT: ${{ inputs.environment }}
+        run: docker run --rm --user "$(id -u):$(id -g)" -e API_URL -e TEST_ENVIRONMENT -v "$PWD/reports:/reports" api-tests
       - uses: actions/upload-artifact@v5
         if: always()
         with: { name: api-tests-report, path: reports/, retention-days: 14 }
@@ -446,7 +516,7 @@ The run step is gating; only the upload is `if: always()`.
 ## Rules
 
 ### Triggers
-- `pull_request: [main]` + nightly `schedule`. Add `workflow_dispatch` so a human can re-run on demand.
+- `pull_request: [main]` + nightly `schedule`. `workflow_dispatch` lets a person pick the environment and the tier from two lists; with its defaults it runs like the nightly, without perf. Production is never on the list.
 - PR runs stay under 15 min by skipping perf and visual-regression (`if: github.event_name == 'schedule'`).
 - A `schedule` cron only fires on the **default branch** — don't expect it on PR branches.
 
@@ -511,7 +581,7 @@ The run step is gating; only the upload is `if: always()`.
    - `.github/workflows/qa-tests.yml` (top-level orchestrator) if missing.
    - `.github/workflows/_{api,integration,ui}-tests.yml`, `_allure-publish.yml`, `_gatling-perf.yml` as reusable workflows (`on: workflow_call`).
    - Shard wiring in each module's `build.gradle.kts` (`-PshardIndex` / `-PshardTotal`).
-4. Configure one federated identity credential on the Azure AD app (or AWS IAM role) trusting `repo:ORG/REPO:ref:refs/heads/main` and `:pull_request`. Store `client-id` / `tenant-id` / `subscription-id` as repo `vars`.
+4. Configure one federated identity credential on the Azure AD app (or AWS IAM role) trusting `repo:ORG/REPO:ref:refs/heads/main` and `:pull_request`. Store `client-id` / `tenant-id` / `subscription-id` as repo `vars`, and in each environment's Key Vault (`kv-qa-dev`, `kv-qa-staging`) the secrets the jobs read: `api-base-url`, `auth0-m2m`, `base-url`, `e2e-user` and `e2e-password`.
 5. Validate locally with `actionlint` (and optionally `act` for a dry run), then open a draft PR and confirm every expected job and the Checks summary appear.
 
 ## Cross-references

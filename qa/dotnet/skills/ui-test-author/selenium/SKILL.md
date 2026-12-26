@@ -46,7 +46,7 @@ public abstract class BasePage
 
     internal static WebDriverWait Wait(IWebDriver driver, string message)
     {
-        var wait = new WebDriverWait(driver, Timeout) { Message = message };
+        WebDriverWait wait = new(driver, Timeout) { Message = message };
         wait.IgnoreExceptionTypes(typeof(NoSuchElementException), typeof(StaleElementReferenceException));
         return wait;
     }
@@ -90,7 +90,8 @@ public sealed class LoginPage : BasePage
     private static readonly By Submit = TestId("Login.Submit");
     private static readonly By Error = TestId("Login.Error");
 
-    public LoginPage(IWebDriver driver) : base(driver)
+    public LoginPage(IWebDriver driver)
+        : base(driver)
     {
     }
 
@@ -195,7 +196,8 @@ public sealed class ProductsPage : BasePage
 {
     private static readonly By Heading = TestId("Products.Heading");
 
-    public ProductsPage(IWebDriver driver) : base(driver)
+    public ProductsPage(IWebDriver driver)
+        : base(driver)
     {
         SortOrder = new Dropdown(driver, TestId("Products.Sort"));
     }
@@ -210,6 +212,42 @@ public sealed class ProductsPage : BasePage
     public ProductCard Product(string name) => new(Driver, name);
 }
 ```
+
+### A link that opens a new tab
+
+WebDriver stays on the old tab until it is told to switch. `BasePage` gets one finder for it, which waits for the handle that was not there before the click:
+
+```csharp
+protected void ClickIntoNewTab(By locator)
+{
+    ReadOnlyCollection<string> openTabs = Driver.WindowHandles;
+    Find(locator).Click();
+    string newTab = Wait(Driver, $"{locator} opened no new tab").Until(driver => driver.WindowHandles.Except(openTabs).FirstOrDefault())!;
+    Driver.SwitchTo().Window(newTab);
+}
+```
+
+The page method returns the page object of the new tab, and that page has the way back:
+
+```csharp
+public InvoicePage OpenInvoice()
+{
+    string orderTab = Driver.CurrentWindowHandle;
+    ClickIntoNewTab(InvoiceLink);
+    return new InvoicePage(Driver, orderTab);
+}
+```
+
+```csharp
+public void Close()
+{
+    Driver.Close();
+    Driver.SwitchTo().Window(_openerTab);
+}
+```
+
+- The driver has one current tab: until `Close()`, a call on the first page's object acts on the new tab. A test that ends there needs no `Close()`, because `QuitDriver()` closes every tab.
+- Never `WindowHandles[1]` or `Last()`: WebDriver returns the handles in arbitrary order. Never a switch in a test.
 
 ### Test: `Tests/{Name}Tests.cs`
 
@@ -258,7 +296,7 @@ public sealed class LoginTests : BaseTest
 
 ## Rules
 
-The standards this skill's output must meet are the qa-dotnet rule files, not a list here: `automation.md`, `page-objects.md` and `web-ui.md`. Read the project's copy in `.claude/rules/qa-dotnet/`, or the plugin's in `qa/dotnet/skills/rules/` when the project has not installed them (`/qa-dotnet:rules` does). Where they and this skill's recipes disagree, the rule files win.
+The standards this skill's output must meet are the qa-dotnet rule files, not a list here: `automation.md`, `page-objects.md` and `web-ui.md`. Read the project's copy in `.claude/rules/qa-dotnet/`, or the plugin's in `qa/dotnet/skills/rules/` when the project has not installed them (`/qa-dotnet:rules` does). Where they and this skill's recipes disagree, the rule files win. A finished example of each shape is in [`test-shapes`](../../test-shapes/SKILL.md): read it before the first test.
 
 ## Conventions
 

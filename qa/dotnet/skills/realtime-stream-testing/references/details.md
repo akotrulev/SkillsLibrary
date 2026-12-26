@@ -20,11 +20,13 @@ Sections moved out of SKILL.md for on-demand loading. Read what the task needs.
 IntegrationTests/                       UiTests/
 ├── Realtime/                           ├── Support/SocketWatch.cs   (OBSERVE)
 │   ├── AwaitFrame.cs                   ├── Support/MockStreams.cs   (MOCK: WebSocket + the SSE event set)
-│   ├── WebSocketProbe.cs               ├── Pages/DashboardPage.cs, StatusPage.cs, NotificationsPage.cs
-│   └── SseProbe.cs                     └── Tests/LiveFeedBrowserTests.cs
+│   ├── WebSocketProbe.cs               ├── Pages/TradingPage.cs, AlertsPage.cs
+│   ├── ChatHubProbe.cs                 └── Tests/LiveFeedBrowserTests.cs
+│   └── SseProbe.cs
 ├── Fixtures/AppFixture.cs
 ├── ChatWebSocketTests.cs
-└── NotificationsSseTests.cs
+├── ChatHubTests.cs
+└── ExportProgressTests.cs
 ```
 
 `AppFixture` hosts the app with `WebApplicationFactory` on a **real Kestrel port** and exposes `BaseUri`,
@@ -40,41 +42,43 @@ namespace IntegrationTests.Realtime;
 
 public static class AwaitFrame
 {
-    public static async Task<T> NextAsync<T>(ChannelReader<T> reader, TimeSpan timeout)
+    public static async Task<T> NextAsync<T>(ChannelReader<T> frames, TimeSpan timeout)
     {
-        using var deadline = new CancellationTokenSource(timeout);
+        using CancellationTokenSource deadline = new(timeout);
         try
         {
-            return await reader.ReadAsync(deadline.Token);
+            return await frames.ReadAsync(deadline.Token);
         }
-        catch (OperationCanceledException exception) when (deadline.IsCancellationRequested)
+        catch (OperationCanceledException e) when (deadline.IsCancellationRequested)
         {
-            throw new TimeoutException($"No frame arrived within {timeout}.", exception);
+            throw new TimeoutException($"No frame arrived within {timeout}.", e);
         }
     }
 
-    public static async Task<IReadOnlyList<T>> TakeAsync<T>(ChannelReader<T> reader, int count, TimeSpan timeout)
+    public static async Task<IReadOnlyList<T>> ReadToEndAsync<T>(ChannelReader<T> frames, TimeSpan timeout)
     {
-        using var deadline = new CancellationTokenSource(timeout);
-        var frames = new List<T>(count);
+        using CancellationTokenSource deadline = new(timeout);
+        List<T> seen = [];
         try
         {
-            while (frames.Count < count)
+            await foreach (T frame in frames.ReadAllAsync(deadline.Token))
             {
-                frames.Add(await reader.ReadAsync(deadline.Token));
+                seen.Add(frame);
             }
-            return frames;
+
+            return seen;
         }
-        catch (OperationCanceledException exception) when (deadline.IsCancellationRequested)
+        catch (OperationCanceledException e) when (deadline.IsCancellationRequested)
         {
-            throw new TimeoutException(
-                $"Expected {count} frames, got {frames.Count} within {timeout}: {string.Join(" | ", frames)}", exception);
+            throw new TimeoutException($"The stream did not end within {timeout}. {seen.Count} frames arrived: {string.Join(" | ", seen)}", e);
         }
     }
 }
 ```
 
 - The deadline lives **inside** the `CancellationTokenSource`; the read returns the moment a frame is queued.
+- `ReadToEndAsync` returns once the probe completes the channel, which is when the server ended the stream. A stream that
+  never ends is read with `NextAsync`, once per frame the test needs.
 - This wait condition is the one place a `catch` sits in the skill: it turns the deadline into a `TimeoutException`
   carrying what did arrive. The filter catches only the deadline's own cancellation; a channel completed with
   an error throws `ChannelClosedException`, which passes through with the probe's failure inside it.
@@ -88,17 +92,17 @@ can span several frames — so the pump loops on `ReceiveAsync` until `EndOfMess
 ```csharp
 using System.Net.WebSockets;
 using System.Text;
+using System.Text.Json;
 using System.Threading.Channels;
 
 namespace IntegrationTests.Realtime;
 
 public sealed class WebSocketProbe : IAsyncDisposable
 {
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
     private readonly ClientWebSocket _socket = new();
     private readonly Channel<string> _frames = Channel.CreateUnbounded<string>();
     private Task _pump = Task.CompletedTask;
-
-    public ChannelReader<string> Frames => _frames.Reader;
 
     public WebSocketCloseStatus? CloseStatus => _socket.CloseStatus;
 
@@ -110,36 +114,42 @@ public sealed class WebSocketProbe : IAsyncDisposable
             pump => _frames.Writer.TryComplete(pump.Exception?.GetBaseException()), TaskScheduler.Default);
     }
 
-    public Task SendAsync(string text) =>
-        _socket.SendAsync(Encoding.UTF8.GetBytes(text), WebSocketMessageType.Text, endOfMessage: true, CancellationToken.None);
+    public Task SendAsync<T>(T message) =>
+        _socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(message, JsonSerializerOptions.Web), WebSocketMessageType.Text, endOfMessage: true, CancellationToken.None);
 
-    public async Task CloseAsync()
+    public async Task<T> NextAsync<T>()
+    {
+        string frame = await AwaitFrame.NextAsync(_frames.Reader, Timeout);
+        return JsonSerializer.Deserialize<T>(frame, JsonSerializerOptions.Web)
+            ?? throw new InvalidOperationException($"The frame is null, not a {typeof(T).Name}");
+    }
+
+    public Task<IReadOnlyList<string>> ReadUntilServerClosesAsync() => AwaitFrame.ReadToEndAsync(_frames.Reader, Timeout);
+
+    public async ValueTask DisposeAsync()
     {
         if (_socket.State == WebSocketState.Open)
         {
             await _socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", CancellationToken.None);
         }
-        await _pump;
-    }
 
-    public async ValueTask DisposeAsync()
-    {
-        await CloseAsync();
+        await _pump;
         _socket.Dispose();
     }
 
     private async Task PumpAsync()
     {
-        var buffer = new byte[8 * 1024];
-        using var message = new MemoryStream();
+        byte[] buffer = new byte[8 * 1024];
+        using MemoryStream message = new();
         while (_socket.State == WebSocketState.Open)
         {
-            var result = await _socket.ReceiveAsync(buffer, CancellationToken.None);
+            WebSocketReceiveResult result = await _socket.ReceiveAsync(buffer, CancellationToken.None);
             if (result.MessageType == WebSocketMessageType.Close)
             {
                 await AcknowledgeServerCloseAsync();
                 return;
             }
+
             message.Write(buffer, 0, result.Count);
             if (result.EndOfMessage)
             {
@@ -164,42 +174,51 @@ public sealed class WebSocketProbe : IAsyncDisposable
   the next `AwaitFrame` read throws `ChannelClosedException` wrapping it instead of timing out silently.
 - **Only a server-initiated close is acknowledged.** When the test closes first, `CloseAsync` completes the
   handshake and the pump's pending receive returns the close; echoing it again would throw.
+- **The probe reads until the server closes.** A test that takes three frames and then closes the socket itself always sees
+  `NormalClosure`, and never sees a fourth frame.
+- `?member=` stands for the test sign-in of the hosted app; the ways to send a real token are under Disciplines.
 
 ```csharp
 using System.Net.WebSockets;
+using IntegrationTests.Realtime;
 using NUnit.Framework;
 
 namespace IntegrationTests;
 
+public sealed record NewChatMessage(string Text);
+
+public sealed record ChatMessage(string From, string Text);
+
 public class ChatWebSocketTests : AppFixture
 {
-    private static readonly TimeSpan FrameTimeout = TimeSpan.FromSeconds(5);
-
     [Test]
-    public async Task Should_BroadcastTheMessage_When_AClientSaysHello()
+    [Category("critical")]
+    public async Task Should_ReachTheOtherMember_When_AMessageIsSaid()
     {
-        await using var probe = new WebSocketProbe();
-        await probe.ConnectAsync(new Uri($"{BaseWsUri}/ws/chat"));
+        await using WebSocketProbe ana = new();
+        await using WebSocketProbe boris = new();
+        await ana.ConnectAsync(new Uri(BaseWsUri, "/ws/chat?member=ana"));
+        await boris.ConnectAsync(new Uri(BaseWsUri, "/ws/chat?member=boris"));
 
-        await probe.SendAsync("""{ "type": "say", "text": "hello" }""");
+        await ana.SendAsync(new NewChatMessage("hello"));
 
-        var frame = await AwaitFrame.NextAsync(probe.Frames, FrameTimeout);
-        Assert.That(frame, Does.Contain("\"text\":\"hello\""), frame);
+        ChatMessage received = await boris.NextAsync<ChatMessage>();
+        Assert.That(received, Is.EqualTo(new ChatMessage("ana", "hello")), "message Boris received");
     }
 
     [Test]
-    public async Task Should_EmitThreeTicksThenCloseNormally_When_ATickerOfThreeIsOpened()
+    [Category("critical")]
+    public async Task Should_EndTheTrialFeed_When_ItsThreeQuotesAreSent()
     {
-        await using var probe = new WebSocketProbe();
-        await probe.ConnectAsync(new Uri($"{BaseWsUri}/ws/ticker?count=3"));
+        await using WebSocketProbe trial = new();
+        await trial.ConnectAsync(new Uri(BaseWsUri, "/ws/quotes/trial"));
 
-        var ticks = await AwaitFrame.TakeAsync(probe.Frames, 3, FrameTimeout);
-        await probe.CloseAsync();
+        IReadOnlyList<string> quotes = await trial.ReadUntilServerClosesAsync();
 
         Assert.Multiple(() =>
         {
-            Assert.That(ticks, Has.Count.EqualTo(3));
-            Assert.That(probe.CloseStatus, Is.EqualTo(WebSocketCloseStatus.NormalClosure));
+            Assert.That(quotes, Has.Count.EqualTo(3), "quotes before the close");
+            Assert.That(trial.CloseStatus, Is.EqualTo(WebSocketCloseStatus.NormalClosure), "close status");
         });
     }
 }
@@ -214,31 +233,52 @@ primitive is a `TaskCompletionSource<T>` completed inside the `On<T>` handler �
 
 ```csharp
 using Microsoft.AspNetCore.SignalR.Client;
-using NUnit.Framework;
 
-namespace IntegrationTests;
+namespace IntegrationTests.Realtime;
 
-public class ChatHubTests : AppFixture
+public sealed class ChatHubProbe : IAsyncDisposable
 {
-    [Test]
-    public async Task Should_ReceiveTheGroupMessage_When_APeerSendsToTheGroup()
+    private readonly HubConnection _connection;
+    private readonly TaskCompletionSource<ChatMessage> _received = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public ChatHubProbe(Uri hub)
     {
-        await using var connection = new HubConnectionBuilder()
-            .WithUrl($"{BaseUri}/hubs/chat")
-            .WithAutomaticReconnect()
-            .Build();
-        var received = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        connection.On<string, string>("ReceiveMessage", (user, text) => received.TrySetResult($"{user}:{text}"));
-        await connection.StartAsync();
-
-        await connection.InvokeAsync("SendToGroup", "general", "hi");
-
-        Assert.That(await received.Task.WaitAsync(TimeSpan.FromSeconds(5)), Is.EqualTo("alice:hi"));
+        _connection = new HubConnectionBuilder().WithUrl(hub).WithAutomaticReconnect().Build();
+        _connection.On<string, string>("ReceiveMessage", (from, text) => _received.TrySetResult(new ChatMessage(from, text)));
     }
+
+    public async Task JoinAsync(string room)
+    {
+        await _connection.StartAsync();
+        await _connection.InvokeAsync("Join", room);
+    }
+
+    public Task SayAsync(string room, string text) => _connection.InvokeAsync("Say", room, text);
+
+    public Task<ChatMessage> FirstMessageAsync() => _received.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+    public ValueTask DisposeAsync() => _connection.DisposeAsync();
 }
 ```
 
-`StartAsync()` *is* the condition-wait for "connected" — never sleep after it. Reconnect and keep-alive
+```csharp
+[Test]
+[Category("critical")]
+public async Task Should_ReachTheRoom_When_AMemberSpeaksInIt()
+{
+    await using ChatHubProbe ana = new(new Uri(BaseUri, "/hubs/chat?member=ana"));
+    await using ChatHubProbe boris = new(new Uri(BaseUri, "/hubs/chat?member=boris"));
+    await ana.JoinAsync("general");
+    await boris.JoinAsync("general");
+
+    await ana.SayAsync("general", "hi");
+
+    ChatMessage received = await boris.FirstMessageAsync();
+    Assert.That(received, Is.EqualTo(new ChatMessage("ana", "hi")), "message Boris received");
+}
+```
+
+Both members have joined before either speaks, or the message is sent to an empty room. `StartAsync()` *is* the condition-wait for "connected" — never sleep after it. Reconnect and keep-alive
 (`KeepAliveInterval` / `ServerTimeout`) are asserted as behaviour (`connection.State`, the next message after a
 drop), not re-implemented.
 
@@ -264,21 +304,34 @@ public sealed class SseProbe(HttpClient http) : IAsyncDisposable
     private readonly CancellationTokenSource _stop = new();
     private Task _pump = Task.CompletedTask;
 
-    public ChannelReader<SseEvent> Events => _events.Reader;
-
-    public async Task SubscribeAsync(string url)
+    public async Task SubscribeAsync(string url, string? lastEventId = null)
     {
-        var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, _stop.Token);
-        var mediaType = response.Content.Headers.ContentType?.MediaType;
+        using HttpRequestMessage request = new(HttpMethod.Get, url);
+        request.Headers.Add("Last-Event-ID", lastEventId);
+        HttpResponseMessage response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, _stop.Token);
+        string? mediaType = response.Content.Headers.ContentType?.MediaType;
         if (response.StatusCode != HttpStatusCode.OK || mediaType != "text/event-stream")
         {
             throw new InvalidOperationException(
                 $"GET {url} answered {(int)response.StatusCode} {mediaType}: {await response.Content.ReadAsStringAsync()}");
         }
-        var stream = await response.Content.ReadAsStreamAsync(_stop.Token);
+
+        Stream stream = await response.Content.ReadAsStreamAsync(_stop.Token);
         _pump = PumpAsync(stream).ContinueWith(
             pump => _events.Writer.TryComplete(pump.IsCanceled ? null : pump.Exception?.GetBaseException()),
             TaskScheduler.Default);
+    }
+
+    public async Task<IReadOnlyList<string>> EventTypesUntilTheEndAsync()
+    {
+        IReadOnlyList<SseEvent> events = await AwaitFrame.ReadToEndAsync(_events.Reader, TimeSpan.FromSeconds(5));
+        return events.Select(received => received.Type).ToList();
+    }
+
+    public async Task<string?> NextEventIdAsync()
+    {
+        SseEvent next = await AwaitFrame.NextAsync(_events.Reader, TimeSpan.FromSeconds(5));
+        return next.Id;
     }
 
     public async ValueTask DisposeAsync()
@@ -290,7 +343,7 @@ public sealed class SseProbe(HttpClient http) : IAsyncDisposable
 
     private async Task PumpAsync(Stream stream)
     {
-        await foreach (var item in SseParser.Create(stream).EnumerateAsync(_stop.Token))
+        await foreach (SseItem<string> item in SseParser.Create(stream).EnumerateAsync(_stop.Token))
         {
             _events.Writer.TryWrite(new SseEvent(item.EventType, item.Data, item.EventId));
         }
@@ -300,22 +353,35 @@ public sealed class SseProbe(HttpClient http) : IAsyncDisposable
 
 ```csharp
 [Test]
-public async Task Should_StreamThreeProgressEventsThenDone_When_AJobRuns()
+[Category("critical")]
+public async Task Should_ReportDoneLast_When_AnExportFinishes()
 {
-    await using var probe = new SseProbe(CreateClient());
-    await probe.SubscribeAsync("/sse/progress?job=42");
+    await using SseProbe progress = new(CreateClient());
 
-    var events = await AwaitFrame.TakeAsync(probe.Events, 4, TimeSpan.FromSeconds(5));
+    await progress.SubscribeAsync("/sse/exports/42");
 
-    Assert.That(events.Select(e => e.Type), Is.EqualTo(new[] { "progress", "progress", "progress", "done" }));
+    IReadOnlyList<string> eventTypes = await progress.EventTypesUntilTheEndAsync();
+    Assert.That(eventTypes, Is.EqualTo(new[] { "progress", "progress", "progress", "done" }), "events of export 42");
+}
+
+[Test]
+[Category("critical")]
+public async Task Should_SendOnlyTheMissedEvents_When_TheClientResumes()
+{
+    await using SseProbe progress = new(CreateClient());
+
+    await progress.SubscribeAsync("/sse/exports/42", lastEventId: "2");
+
+    string? firstEventId = await progress.NextEventIdAsync();
+    Assert.That(firstEventId, Is.EqualTo("3"), "first event after the resume");
 }
 ```
 
 - A wrong status or content type fails `SubscribeAsync` with the body, before any event is awaited.
 - Dispose cancels the read; the continuation completes the channel and never throws, so teardown is quiet
   and an earlier stream failure has already reached the test through the channel.
-- **Resume:** subscribe with `Last-Event-ID: <id>` on the request (`HttpRequestMessage` + `SendAsync`) and
-  assert the first event after it is the next id — the protocol's replay contract.
+- **Resume:** `lastEventId` goes out as `Last-Event-ID`, and the first event is the next id — the protocol's replay contract.
+- Export 42 is a finished export of three steps in the hosted app's seed.
 
 ## Browser page objects
 
@@ -323,40 +389,30 @@ The page objects `LiveFeedBrowserTests` builds in `[SetUp]` (SKILL.md, browser s
 
 ```csharp
 using Microsoft.Playwright;
+using static Microsoft.Playwright.Assertions;
 
 namespace Example.UiTests.Pages;
 
-public sealed class DashboardPage
+public sealed class TradingPage(IPage page)
 {
-    private readonly IPage _page;
-    private readonly ILocator _signOut;
+    public ILocator AcmePrice { get; } = page.GetByTestId("Ticker.AcmePrice").Describe("ACME price");
 
-    public DashboardPage(IPage page)
+    public ILocator BuyButton { get; } = page.GetByTestId("Trade.Buy").Describe("Buy button");
+
+    public async Task OpenAsync()
     {
-        _page = page;
-        AcmePrice = page.GetByTestId("Ticker.AcmePrice").Describe("ACME price");
-        _signOut = page.GetByTestId("Nav.SignOut");
+        await page.GotoAsync("/trading");
+        await Expect(page.GetByTestId("Ticker.Status"), "price feed status").ToHaveTextAsync("Live");
     }
 
-    public ILocator AcmePrice { get; }
-
-    public async Task OpenAsync() => await _page.GotoAsync("/dashboard");
-
-    public async Task SignOutAsync() => await _signOut.ClickAsync();
+    public async Task SignOutAsync() => await page.GetByTestId("Nav.SignOut").ClickAsync();
 }
 
-public sealed class StatusPage(IPage page)
+public sealed class AlertsPage(IPage page)
 {
-    public ILocator AlertBanner { get; } = page.GetByRole(AriaRole.Alert).Describe("Status alert banner");
+    public ILocator Items { get; } = page.GetByTestId("Alerts.Item").Describe("Alerts");
 
-    public async Task OpenAsync() => await page.GotoAsync("/status");
-}
-
-public sealed class NotificationsPage(IPage page)
-{
-    public ILocator Items { get; } = page.GetByTestId("Notifications.Item").Describe("Notification items");
-
-    public async Task OpenAsync() => await page.GotoAsync("/notifications");
+    public async Task OpenAsync() => await page.GotoAsync("/alerts");
 }
 ```
 
@@ -366,7 +422,7 @@ One type per file in a project; they share a block here only to keep the referen
 
 - **Lifecycle:** `ConnectAsync` throwing *is* the failed-handshake assertion; close in teardown (`await using`)
   and assert the close code where the contract specifies one.
-- **Server emits N then closes:** `AwaitFrame.TakeAsync(reader, N, timeout)`, then assert the close.
+- **Server emits N then closes:** `ReadUntilServerClosesAsync()`, then assert the count and the close status.
 - **Reconnection / backoff:** drop the server and assert the client reconnects with increasing intervals
   (SignalR `WithAutomaticReconnect`). SSE reconnects natively, honouring `retry:` and resending
   `Last-Event-ID` — assert the missed events are replayed from that id, against a real server.
@@ -395,13 +451,13 @@ One type per file in a project; they share a block here only to keep the referen
 **Auth via subprotocol (token on the handshake, from env, never logged):**
 
 ```csharp
-var token = await Tokens.TestUser.GetAccessTokenAsync();
-await probe.ConnectAsync(new Uri($"{BaseWsUri}/ws/secure"), options => options.AddSubProtocol(token));
+string token = await Tokens.TestUser.GetAccessTokenAsync();
+await probe.ConnectAsync(new Uri(BaseWsUri, "/ws/secure"), options => options.AddSubProtocol(token));
 ```
 
 **A builder for a 4+-field frame payload** (`qa-dotnet:test-data-builder`):
 
 ```csharp
-var payload = ChatMessages.Standard().WithText("hello").WithRoom("general").Build();
-await probe.SendAsync(JsonSerializer.Serialize(payload, JsonSerializerOptions.Web));
+ChatMessageDto message = ChatMessages.Standard().WithText("hello").WithRoom("general").Build();
+await probe.SendAsync(message);
 ```

@@ -19,6 +19,8 @@ the server, and gtag's `arguments` entries in the `dataLayer` read back by index
 
 ```csharp
 using System.Collections.Concurrent;
+using System.Collections.Specialized;
+using System.Net;
 using System.Text.RegularExpressions;
 using System.Web;
 using Microsoft.Playwright;
@@ -49,18 +51,18 @@ public sealed class Tracker(IPage page)
 
     public async Task<Hit> NextEventAsync(string eventName, Func<Task> action)
     {
-        var request = await page.RunAndWaitForRequestAsync(action, sent => HitsOf(sent).Any(hit => hit.EventName == eventName));
+        IRequest request = await page.RunAndWaitForRequestAsync(action, sent => HitsOf(sent).Any(hit => hit.EventName == eventName));
         return HitsOf(request).FirstOrDefault(hit => hit.EventName == eventName)
             ?? throw new InvalidOperationException($"No {eventName} event in {request.Method} {request.Url}; body: {request.PostData}");
     }
 
     private async Task RecordAndFulfillAsync(IRoute route)
     {
-        foreach (var hit in HitsOf(route.Request))
+        foreach (Hit hit in HitsOf(route.Request))
         {
             _captured.Enqueue(hit);
         }
-        await route.FulfillAsync(new() { Status = 204 });
+        await route.FulfillAsync(new() { Status = (int)HttpStatusCode.NoContent });
     }
 
     private static IReadOnlyList<Hit> HitsOf(IRequest request) =>
@@ -68,8 +70,8 @@ public sealed class Tracker(IPage page)
 
     private static IReadOnlyList<Hit> Ga4Hits(IRequest request)
     {
-        var shared = ParamsOf(new Uri(request.Url).Query);
-        var lines = (request.PostData ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        IReadOnlyDictionary<string, string> shared = ParamsOf(new Uri(request.Url).Query);
+        string[] lines = (request.PostData ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries);
         IEnumerable<IReadOnlyDictionary<string, string>> events = lines.Length == 0
             ? [shared]
             : lines.Select(line => Merge(shared, ParamsOf(line)));
@@ -78,13 +80,13 @@ public sealed class Tracker(IPage page)
 
     private static Hit PixelHit(IRequest request)
     {
-        var parameters = Merge(ParamsOf(new Uri(request.Url).Query), ParamsOf(request.PostData ?? ""));
+        IReadOnlyDictionary<string, string> parameters = Merge(ParamsOf(new Uri(request.Url).Query), ParamsOf(request.PostData ?? ""));
         return new Hit(MetaPixel, parameters.GetValueOrDefault("ev", ""), parameters);
     }
 
     private static IReadOnlyDictionary<string, string> ParamsOf(string encoded)
     {
-        var query = HttpUtility.ParseQueryString(encoded);
+        NameValueCollection query = HttpUtility.ParseQueryString(encoded);
         return query.AllKeys.OfType<string>().ToDictionary(key => key, key => query[key] ?? "");
     }
 
@@ -110,7 +112,7 @@ public sealed class DataLayer(IPage page)
     {
         await page.WaitForFunctionAsync(
             "command => (window.dataLayer ?? []).some(e => e[0] === 'consent' && e[1] === command)", command);
-        var json = await page.EvaluateAsync<string>(
+        string json = await page.EvaluateAsync<string>(
             "command => JSON.stringify(Object.fromEntries(Object.entries((window.dataLayer ?? [])"
             + ".filter(e => e[0] === 'consent' && e[1] === command).at(-1)[2]).map(([k, v]) => [k, String(v)])))",
             command);
@@ -121,7 +123,7 @@ public sealed class DataLayer(IPage page)
     public async Task<IReadOnlyList<T>> EventsNamedAsync<T>(string eventName)
     {
         await page.WaitForFunctionAsync("name => (window.dataLayer ?? []).some(e => e.event === name)", eventName);
-        var json = await page.EvaluateAsync<string>(
+        string json = await page.EvaluateAsync<string>(
             "name => JSON.stringify((window.dataLayer ?? []).filter(e => e.event === name))", eventName);
         return JsonSerializer.Deserialize<List<T>>(json, SnakeCase)
             ?? throw new InvalidOperationException($"dataLayer '{eventName}' entries did not deserialize: {json}");
@@ -197,7 +199,7 @@ public class ConsentGatingTests : BaseTest
     {
         await _shopPage.OpenHomeAsync();
 
-        var pageView = await _tracker.NextEventAsync("page_view", _consentBanner.AcceptAllAsync);
+        Hit pageView = await _tracker.NextEventAsync("page_view", _consentBanner.AcceptAllAsync);
 
         Assert.That(pageView.Params, Does.ContainKey("tid").WithValue(RequiredEnv("GA4_TEST_MEASUREMENT_ID")),
             $"page_view hit parameters: {string.Join("&", pageView.Params)}");
@@ -221,7 +223,7 @@ public class ConsentGatingTests : BaseTest
     {
         await _shopPage.OpenHomeAsync();
 
-        var defaults = await _dataLayer.ConsentStateAsync("default");
+        IReadOnlyDictionary<string, string> defaults = await _dataLayer.ConsentStateAsync("default");
 
         Assert.That(defaults, Is.SupersetOf(new Dictionary<string, string>
         {
@@ -255,7 +257,7 @@ private const string GcsAllGranted = "G111";
 [Test]
 public async Task Should_SendCookielessPing_When_ConsentIsDenied()
 {
-    var pageView = await _tracker.NextEventAsync("page_view", _shopPage.OpenHomeAsync);
+    Hit pageView = await _tracker.NextEventAsync("page_view", _shopPage.OpenHomeAsync);
 
     Assert.That(pageView.Params, Does.ContainKey("gcs").WithValue(GcsAllDenied), $"page_view hit: {string.Join("&", pageView.Params)}");
 }
@@ -265,7 +267,7 @@ public async Task Should_SendGrantedPing_When_VisitorAcceptsAll()
 {
     await _shopPage.OpenHomeAsync();
 
-    var engagement = await _tracker.NextEventAsync("user_engagement", _consentBanner.AcceptAllAsync);
+    Hit engagement = await _tracker.NextEventAsync("user_engagement", _consentBanner.AcceptAllAsync);
 
     Assert.That(engagement.Params, Does.ContainKey("gcs").WithValue(GcsAllGranted), $"hit after accept: {string.Join("&", engagement.Params)}");
 }
@@ -289,7 +291,7 @@ public async Task Should_SendPurchaseWithOrderTotal_When_OrderIsPlaced()
     await _checkoutPage.OpenAsync();
     await _consentBanner.AcceptAllAsync();
 
-    var purchase = await _tracker.NextEventAsync("purchase", _checkoutPage.PlaceOrderAsync);
+    Hit purchase = await _tracker.NextEventAsync("purchase", _checkoutPage.PlaceOrderAsync);
 
     Assert.That(purchase.Params, Is.SupersetOf(new Dictionary<string, string>
     {

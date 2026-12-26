@@ -20,8 +20,8 @@ public sealed class OrderSeeder : IDisposable
 
     public async Task<SeededOrder> CreateAsync(string title)
     {
-        using var response = await _http.PostAsJsonAsync("api/orders", new { title }, JsonOptions);
-        var body = await response.Content.ReadAsStringAsync();
+        using HttpResponseMessage response = await _http.PostAsJsonAsync("api/orders", new { title }, JsonOptions);
+        string body = await response.Content.ReadAsStringAsync();
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Created), body);
         return JsonSerializer.Deserialize<SeededOrder>(body, JsonOptions)
             ?? throw new InvalidOperationException($"POST api/orders returned no {nameof(SeededOrder)}: {body}");
@@ -29,11 +29,9 @@ public sealed class OrderSeeder : IDisposable
 
     public async Task DeleteAsync(SeededOrder order)
     {
-        using var response = await _http.DeleteAsync($"api/orders/{order.Id}");
+        using HttpResponseMessage response = await _http.DeleteAsync($"api/orders/{order.Id}");
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NoContent), await response.Content.ReadAsStringAsync());
     }
 
     public void Dispose() => _http.Dispose();
 }
-
-public sealed record SeededOrder(string Id, string Number, string Title);

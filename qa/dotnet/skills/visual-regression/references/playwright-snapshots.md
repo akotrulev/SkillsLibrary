@@ -165,23 +165,26 @@ public sealed class VisualCheck(string browserName, string actualPath, string di
             Mask = masked,
             Style = HideLiveWidgets,
         });
-        var baseline = Path.Combine(_baselineDirectory, $"{subject}.png");
+        string baseline = Path.Combine(_baselineDirectory, $"{subject}.png");
         if (UpdateBaselines)
         {
             Directory.CreateDirectory(_baselineDirectory);
             File.Copy(actualPath, baseline, overwrite: true);
         }
+
         if (!File.Exists(baseline))
         {
             throw new InvalidOperationException($"No baseline at {baseline}; this run's capture is {actualPath}. Baselines are written only in the pinned image (playwright-snapshots.md §7)");
         }
-        var diff = Measure(subject, baseline);
+
+        VisualDiff diff = Measure(subject, baseline);
         if (diff.DifferentPixelsPercent <= AllowedDifferentPixelsPercent)
         {
             File.Delete(actualPath);
             return diff;
         }
-        using var mask = ImageSharpCompare.CalcDiffMaskImage(actualPath, baseline, ResizeOption.Resize, PixelColorShiftTolerance);
+
+        using Image mask = ImageSharpCompare.CalcDiffMaskImage(actualPath, baseline, ResizeOption.Resize, PixelColorShiftTolerance);
         await mask.SaveAsPngAsync(diffPath);
         AllureApi.AddScreenDiff(baseline, actualPath, diffPath);
         TestContext.AddTestAttachment(actualPath, "actual");
@@ -189,14 +192,20 @@ public sealed class VisualCheck(string browserName, string actualPath, string di
         return diff;
     }
 
+    private static string OperatingSystemName() =>
+        OperatingSystem.IsLinux() ? "linux" : OperatingSystem.IsMacOS() ? "macos" : "windows";
+
     private VisualDiff Measure(string subject, string baseline) =>
         ImageSharpCompare.ImagesHaveEqualSize(actualPath, baseline)
             ? new VisualDiff(subject, true, ImageSharpCompare.CalcDiff(actualPath, baseline, ResizeOption.DontResize, PixelColorShiftTolerance).PixelErrorPercentage)
             : new VisualDiff(subject, false, 100);
-
-    private static string OperatingSystemName() =>
-        OperatingSystem.IsLinux() ? "linux" : OperatingSystem.IsMacOS() ? "macos" : "windows";
 }
+```
+
+What the test asserts on, `Support/VisualDiff.cs`:
+
+```csharp
+namespace Example.UiTests.Support;
 
 public sealed record VisualDiff(string Subject, bool SameSize, double DifferentPixelsPercent);
 ```
@@ -277,7 +286,7 @@ public class PricingVisualTests : BaseTest
 
     public override BrowserNewContextOptions ContextOptions()
     {
-        var options = base.ContextOptions();
+        BrowserNewContextOptions options = base.ContextOptions();
         options.ViewportSize = new() { Width = 1280, Height = 720 };
         options.TimezoneId = "UTC";
         options.ReducedMotion = ReducedMotion.Reduce;
@@ -297,7 +306,7 @@ public class PricingVisualTests : BaseTest
     {
         await _pricingPage.OpenAsync();
 
-        var diff = await _visual.CompareAsync(_pricingPage.PlanTable, _pricingPage.RotatingContent, "Pricing.PlanTable");
+        VisualDiff diff = await _visual.CompareAsync(_pricingPage.PlanTable, _pricingPage.RotatingContent, "Pricing.PlanTable");
 
         Assert.That(diff.DifferentPixelsPercent, Is.LessThanOrEqualTo(VisualCheck.AllowedDifferentPixelsPercent), $"{diff}; expected, actual and diff are attached");
     }

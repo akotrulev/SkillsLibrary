@@ -6,265 +6,165 @@ disable-model-invocation: true
 
 # qa-dotnet:api-client-writer
 
-Generator skill. Scaffolds a single `{Resource}Client.cs` file in the Accelerator `ApiTests` project, following the conventions below.
+Generator skill. Writes one `{Resource}Client.cs` in the project's `ApiTests/Clients/`, on the suite's `BaseApiClient`.
 
-## Folder & naming convention
+The finished form is in [`test-shapes`](../test-shapes/SKILL.md): [`BaseApiClient.cs`](../test-shapes/assets/Clients/BaseApiClient.cs) and
+[`OrderClient.cs`](../test-shapes/assets/Clients/OrderClient.cs). Read both first. A suite with no base client gets that file, with
+`ProblemDto`. A suite on Playwright's `APIRequest` takes the same methods over its context from
+`api-test-author/playwright/references/templates.md`.
 
-Clients are organized by API group. **No Public/Management subfolders, no `P`/`M` suffix** — one client per resource holds both user-facing and admin endpoints when both exist.
+## Folder and naming
 
 ```
 ApiTests/Clients/
 ├── BaseApiClient.cs
 ├── CachedTokenProvider.cs        ← token provider (qa-dotnet:test-login-tokens)
-├── AuthConfigClient.cs           ← root, no auth required
-└── {Api}/
-    └── {Resource}Client.cs       ← one file per resource
+├── OrderClient.cs                ← one client per resource
+├── AdminOrderClient.cs           ← its operator routes, when they are a surface of their own
+├── V1/OrderClient.cs             ← only while two versions of the API run side by side
+└── V2/OrderClient.cs
 ```
 
-**Exception:** `AuthConfigClient` lives at the root `Clients/` — it is unauthenticated and has no API group.
+- One client per resource, named `{Resource}Client`. Routes of another caller (`/admin/orders`) get a client of their own, because
+  they are called with another identity.
+- A suite that covers several APIs has one folder per API (`Clients/Billing/InvoiceClient.cs`). The namespace follows the folder.
 
-### API group reference
+## The template
 
-| API Group  | Clients                                                        |
-|------------|----------------------------------------------------------------|
-| User       | UserClient, KycClient, ConsentClient, PreferencesClient, WatchlistClient |
-| Assessment | AssessmentClient                                               |
-| Legal      | DocumentClient                                                 |
-| Reference  | ReferenceClient                                                |
-| Auth       | AuthConfigClient (root, no group — unauthenticated)            |
-
-When a resource has both user-facing (`/api/{resource}/...`) and admin (`/api/management/{resource}/...`) endpoints, both live in the same client. Distinguish them via the path constant names (e.g. `GetAllPath` vs `GetAllManagementPath`).
-
-## Dual-method pattern
-
-Every endpoint that returns a DTO gets **two overloads**:
-
-1. **Raw** — returns `RestResponse` (no assertion, no deserialization). Used when the test inspects the status code itself (negative tests).
-2. **Typed** — same signature plus a trailing `HttpStatusCode expected` parameter. Calls the raw overload, asserts the status, and returns the deserialized DTO. Used as a convenience in happy-path tests.
-
-```csharp
-// Raw — caller handles assertion and deserialization.
-public RestResponse GetById(string id) =>
-    Execute(new RestRequest(GetByIdPath).AddUrlSegment("id", id));
-
-// Typed — asserts status, returns deserialized DTO.
-public {Resource}Dto GetById(string id, HttpStatusCode expected)
-{
-    var response = GetById(id);
-    Assert.That(response.StatusCode, Is.EqualTo(expected));
-    return Deserialize<{Resource}Dto>(response);
-}
-```
-
-For collection responses:
-
-```csharp
-public RestResponse GetAll() =>
-    Execute(new RestRequest(GetAllPath));
-
-public List<{Resource}Dto> GetAll(HttpStatusCode expected)
-{
-    var response = GetAll();
-    Assert.That(response.StatusCode, Is.EqualTo(expected));
-    return Deserialize<List<{Resource}Dto>>(response);
-}
-```
-
-Endpoints with **no response body** (DELETE → 204, PATCH → 204) get only the raw method — there is no DTO to deserialize.
-
-## Template
+Every endpoint that answers with a body gets **two overloads**. The raw one returns the `RestResponse` unasserted: a refusal test reads
+it. The typed one adds `HttpStatusCode expected`, calls the raw one, asserts the status and returns the DTO.
 
 ```csharp
 using System.Net;
-using ApiTests.Config;
-using ApiTests.Models.{Api}.{Resource}Models;
-using NUnit.Framework;
+using Example.ApiTests.Models;
 using RestSharp;
 
-namespace ApiTests.Clients.{Api};
+namespace Example.ApiTests.Clients;
 
-public class {Resource}Client : BaseApiClient
+public sealed class {Resource}Client(string token) : BaseApiClient(token)
 {
-    // User-facing endpoints
-    private const string GetAllPath = "/api/{basePath}";
-    private const string GetByIdPath = "/api/{basePath}/{id}";
-    private const string PostPath = "/api/{basePath}";
+    private const string {Resource}sPath = "/{basePath}";
+    private const string {Resource}Path = "/{basePath}/{id}";
 
-    // Management endpoints (only if this resource exposes admin operations)
-    private const string GetAllManagementPath = "/api/management/{basePath}";
-    private const string PutManagementPath = "/api/management/{basePath}/{id}";
-    private const string PatchManagementPath = "/api/management/{basePath}/{id}";
-    private const string DeleteManagementPath = "/api/management/{basePath}/{id}";
+    public Task<RestResponse> CreateAsync(New{Resource}Dto body) =>
+        SendAsync(new RestRequest({Resource}sPath, Method.Post).AddJsonBody(body));
 
-    public {Resource}Client(string jwt)
-        : base(ConfigurationLoader.GetTestEnvironment().ApiUri)
-    {
-        SetDefaultHeader("Authorization", $"Bearer {jwt}");
-    }
+    public async Task<{Resource}Dto> CreateAsync(New{Resource}Dto body, HttpStatusCode expected) =>
+        Read<{Resource}Dto>(await CreateAsync(body), expected);
 
-    // Returns all {resource}s (user-facing).
-    public RestResponse GetAll() =>
-        Execute(new RestRequest(GetAllPath));
+    public Task<RestResponse> GetAsync(Guid id) =>
+        SendAsync(new RestRequest({Resource}Path).AddUrlSegment("id", id));
 
-    public List<{Resource}Dto> GetAll(HttpStatusCode expected)
-    {
-        var response = GetAll();
-        Assert.That(response.StatusCode, Is.EqualTo(expected));
-        return Deserialize<List<{Resource}Dto>>(response);
-    }
+    public async Task<{Resource}Dto> GetAsync(Guid id, HttpStatusCode expected) =>
+        Read<{Resource}Dto>(await GetAsync(id), expected);
 
-    // Returns a single {resource} by id.
-    public RestResponse GetById(string id) =>
-        Execute(new RestRequest(GetByIdPath).AddUrlSegment("id", id));
+    public Task<RestResponse> SearchAsync({Resource}Query query) =>
+        SendAsync(new RestRequest({Resource}sPath)
+            .AddQueryParameter("status", query.Status)
+            .AddQueryParameter("page", query.Page));
 
-    public {Resource}Dto GetById(string id, HttpStatusCode expected)
-    {
-        var response = GetById(id);
-        Assert.That(response.StatusCode, Is.EqualTo(expected));
-        return Deserialize<{Resource}Dto>(response);
-    }
+    public async Task<{Resource}ListDto> SearchAsync({Resource}Query query, HttpStatusCode expected) =>
+        Read<{Resource}ListDto>(await SearchAsync(query), expected);
 
-    // Creates a new {resource}.
-    public RestResponse Create({Resource}InDto body) =>
-        Execute(new RestRequest(PostPath, Method.Post).AddJsonBody(body));
-
-    public {Resource}Dto Create({Resource}InDto body, HttpStatusCode expected)
-    {
-        var response = Create(body);
-        Assert.That(response.StatusCode, Is.EqualTo(expected));
-        return Deserialize<{Resource}Dto>(response);
-    }
-
-    // --- Management operations (only if applicable) ---
-
-    // Returns all {resource}s (admin view).
-    public RestResponse GetAllManagement() =>
-        Execute(new RestRequest(GetAllManagementPath));
-
-    public List<{Resource}Dto> GetAllManagement(HttpStatusCode expected)
-    {
-        var response = GetAllManagement();
-        Assert.That(response.StatusCode, Is.EqualTo(expected));
-        return Deserialize<List<{Resource}Dto>>(response);
-    }
-
-    // Replaces the {resource} with the given id.
-    public RestResponse Update(string id, {Resource}InDto body) =>
-        Execute(new RestRequest(PutManagementPath, Method.Put)
-            .AddUrlSegment("id", id)
-            .AddJsonBody(body));
-
-    // Partially updates the {resource} with the given id.
-    public RestResponse PatchById(string id, {Resource}ModDto body) =>
-        Execute(new RestRequest(PatchManagementPath, Method.Patch)
-            .AddUrlSegment("id", id)
-            .AddJsonBody(body));
-
-    // Deletes the {resource} with the given id.
-    public RestResponse Remove(string id) =>
-        Execute(new RestRequest(DeleteManagementPath, Method.Delete).AddUrlSegment("id", id));
+    public async Task DeleteAsync(Guid id, HttpStatusCode expected) =>
+        AssertStatus(await SendAsync(new RestRequest({Resource}Path, Method.Delete).AddUrlSegment("id", id)), expected);
 }
 ```
 
-Omit any block that does not apply — e.g. a read-only reference client has no `Create`/`Update`/`Remove`; a public-only resource has no management section.
+Write only the operations a test calls. `BaseApiClient` owns the rest: `SendAsync`, `Read<T>` (status, then strict deserializing),
+`AssertStatus` and `ReadProblem`.
 
-### Requests with query parameters
+| Operation | Method |
+|---|---|
+| Create | `CreateAsync(New{Resource}Dto body)` |
+| Read one, or by another key | `GetAsync(Guid id)`, `GetBy{Key}Async(...)` |
+| Find with a filter | `SearchAsync({Resource}Query query)` |
+| Change one thing | `Change{Field}Async(id, value)` |
+| Replace or patch the whole record | `UpdateAsync(id, body)`, `PatchAsync(id, body)` |
+| A domain action | its name: `ShipAsync(id)`, `RefundAsync(id)` |
+| Delete | `DeleteAsync(id, expected)`; the raw overload too when a test expects a refusal |
+| A value a test asserts | what it returns: `GetCustomerTotalAsync(customerId, expected)`; the sum or query lives here, not in the test |
+
+- A path is a `private const string` at the top, named for what it addresses.
+- `AddUrlSegment` for a path value, `AddQueryParameter` for a query, `AddJsonBody` with a DTO for a body, never `object`.
+- The client holds one identity, given in the constructor. It never mints a token and never reads the environment: the fixture gets the
+  token from the token provider, builds the client in `[OneTimeSetUp]` and disposes it in `[OneTimeTearDown]`.
+- **A malformed body** is sent only for a rule that needs it, by one named method:
+  `SendAsync(new RestRequest(ImportsPath, Method.Post).AddStringBody(rawJson, DataFormat.Json))`. A missing or badly formed field is the
+  backend's unit test.
+
+## An API key or a custom header
+
+`BaseApiClient` takes the header's name and value; the bearer token is one case of it. A client of an API that authenticates with a key
+passes its header:
 
 ```csharp
-// Returns a paginated list of {resource}s.
-public RestResponse GetAll(int page, int resultsPerPage)
+public sealed class PartnerOrderClient(string apiKey) : BaseApiClient("X-Api-Key", apiKey)
 {
-    var request = new RestRequest(GetAllPath)
-        .AddQueryParameter("page", page)
-        .AddQueryParameter("per_page", resultsPerPage);
-    return Execute(request);
+    private const string OrdersPath = "/partner/orders";
+
+    public Task<RestResponse> CreateAsync(NewOrderDto order) =>
+        SendAsync(new RestRequest(OrdersPath, Method.Post).AddJsonBody(order));
+
+    public async Task<OrderDto> CreateAsync(NewOrderDto order, HttpStatusCode expected) =>
+        Read<OrderDto>(await CreateAsync(order), expected);
 }
 ```
+
+- **The key comes from the environment, one variable per identity**: `Env.PartnerApiKey` reads `PARTNER_API_KEY`, and
+  `Env.OtherPartnerApiKey` the second partner's, for the tests of whose data. The fixture passes it: `new PartnerOrderClient(Env.PartnerApiKey)`.
+  An empty string sends no header, which is the anonymous caller.
+- **It is never logged.** The base client's failure message carries the method, path and body, never the headers. Keep it so.
+- **The route walk sends the same header:** `RouteAccessProbe` passes the name and the key to its base instead of a token.
+- On Playwright the header goes into the context: `ExtraHTTPHeaders` holds `X-Api-Key` in place of `Authorization`.
+- A second fixed header (a tenant id, say) is added to the requests of the client that needs it, not to the base.
+
+## v1 beside v2
+
+While both versions run, each has a client class and a folder of its own, with the version in the path constant:
+
+```csharp
+namespace Example.ApiTests.Clients.V2;
+
+public sealed class OrderClient(string token) : BaseApiClient(token)
+{
+    private const string OrderPath = "/v2/orders/{id}";
+
+    public Task<RestResponse> GetAsync(Guid id) =>
+        SendAsync(new RestRequest(OrderPath).AddUrlSegment("id", id));
+
+    public async Task<OrderDto> GetAsync(Guid id, HttpStatusCode expected) =>
+        Read<OrderDto>(await GetAsync(id), expected);
+}
+```
+
+- Never a version argument or property on one client: two versions differ in more than the path sooner or later, and that is a branch.
+- **A DTO is copied only when its shape differs** (`Models/V2/OrderDto.cs`). One both versions answer with stays in `Models/`.
+- **v1 keeps the tests of the rules it still promises**, not a copy of v2's suite. A rule that lives behind both versions is tested on v2,
+  and on v1 only what differs there.
+- A test uses one version. The rare rule across both (an order made on v1 is readable on v2) names them by alias:
+  `using V1OrderClient = Example.ApiTests.Clients.V1.OrderClient;`.
+- An API that takes its version in a header or a query keeps the same two classes; the constant is the version, added to each request.
+- Each version with an OpenAPI document of its own gets its own route walk.
+- When v1 is switched off, its folder, its DTOs and its tests are deleted in one change.
 
 ## Trace context
 
 Every request a test sends carries a W3C `traceparent` header with one trace id per test, so a failed test
-links to the backend's trace and logs. `BaseApiClient` registers a RestSharp `TraceparentInterceptor` once, so every generated client inherits it and no client
-constructor changes; `BaseApiTest`'s `[TearDown]` reads the same trace id for the report link. The header goes to the API under
+links to the backend's trace and logs. `BaseApiClient` registers a RestSharp `TraceparentInterceptor` once, so every client inherits it;
+`BaseApiTest`'s `[TearDown]` reads the same trace id for the report link. The header goes to the API under
 test only, never to a third-party client. Code and the W3C format: [`references/trace-context.md`](references/trace-context.md).
 
 ## Rules
 
 The standards this skill's output must meet are the qa-dotnet rule files, not a list here: `automation.md` and `api.md`. Read the project's copy in `.claude/rules/qa-dotnet/`, or the plugin's in `qa/dotnet/skills/rules/` when the project has not installed them (`/qa-dotnet:rules` does). Where they and this skill's recipes disagree, the rule files win.
 
-## Conventions
-
-### Class structure
-
-- Class name: `{Resource}Client` — PascalCase resource noun + `Client`. **No `P`/`M` suffix.**
-- Always inherit from `BaseApiClient` (never from `RestClient` directly).
-- Namespace follows folder: `ApiTests.Clients.{Api}` (or root `ApiTests.Clients` for `AuthConfigClient`).
-- Usings: `ApiTests.Config` + `ApiTests.Models.{Api}.{Resource}Models` + `RestSharp` — typed overloads also require `System.Net` and `NUnit.Framework`. No other imports unless strictly required.
-
-### Constructor
-
-- Constructor takes `string jwt`.
-- Always calls `base(ConfigurationLoader.GetTestEnvironment().ApiUri)`.
-- Always calls `SetDefaultHeader("Authorization", $"Bearer {jwt}")` — pass `string.Empty` for unauthenticated calls.
-- Never call the token provider (`Tokens.TestUser.GetAccessTokenAsync()`) inside the client — the test obtains the token and passes it in.
-- Never hardcode a URI string or credentials.
-
-### Path constants
-
-- One `private const string` per distinct path pattern at the top of the class.
-- Name after purpose: `GetAllPath`, `GetByIdPath`, `PostPath`, `DeletePath`, etc.
-- For resources with both user-facing and admin endpoints, suffix the management variants: `GetAllManagementPath`, `PutManagementPath`, etc.
-- User-facing paths start with `/api/`; admin paths start with `/api/management/`.
-
-### Method signatures
-
-- Every endpoint that returns a DTO gets two overloads: raw `RestResponse` + typed (`HttpStatusCode expected`, asserts, returns DTO).
-- Endpoints with no response body get only the raw overload.
-- The typed overload calls the raw overload — do not duplicate request-building logic.
-- Build a `RestRequest` and call inherited `Execute(request)`.
-- Use `AddUrlSegment` for path params, `AddQueryParameter` for query strings, `AddJsonBody` for bodies.
-- Body parameters are strongly-typed DTOs (e.g. `{Resource}InDto body`), not `object`.
-- Deserialization uses inherited `Deserialize<T>(response)` — never `JsonSerializer.Deserialize` directly. Its options set `UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow` (.NET 8+), so a response field the DTO does not declare fails the parse (`api-models` § Strict deserialization).
-
-### Method naming
-
-| Operation             | Method name                              |
-|-----------------------|------------------------------------------|
-| Fetch collection      | `GetAll()`                               |
-| Fetch admin collection| `GetAllManagement()`                     |
-| Fetch by id           | `GetById(string id)`                     |
-| Fetch by other key    | `GetBy{Key}({type} key)`                 |
-| Create                | `Create({Resource}InDto body)`           |
-| Full replace          | `Update(string id, {Resource}InDto body)`|
-| Partial update        | `PatchById(string id, {Resource}ModDto body)` |
-| Delete                | `Remove(string id)`                      |
-
-### Raw body and object overloads (body manipulation tests only)
-
-When the test plan includes **malformed JSON** scenarios:
-
-```csharp
-// Sends a raw string body (for malformed JSON testing).
-public RestResponse CreateRaw(string rawJson) => PostRaw(PostPath, rawJson);
-```
-
-When the test plan includes **extra/missing property** scenarios, add an `object` overload for `Dictionary<string, object?>` bodies from a `RequestBodyBuilder`:
-
-```csharp
-// Accepts a pre-built body (e.g. from RequestBodyBuilder) for body manipulation tests.
-public RestResponse Create(object body) =>
-    Execute(new RestRequest(PostPath, Method.Post).AddJsonBody(body));
-```
-
-Only add these overloads when the test plan requires them — not by default.
-
 ## Generation steps
 
-0. If an **OpenAPI/Swagger spec** is supplied, derive the answers to steps 1–3 from it (API group from the path/tags, resource + base path segment from the paths, operations from the methods defined) — do not ask.
-1. Ask the user: which **API group** does this client belong to? (User / Assessment / Legal / Reference / Auth)
-2. Ask the user: resource name (noun) and base URL path segment (e.g. `users`).
-3. Ask which **operations** are needed, and whether they are user-facing, admin, or both. Default to full CRUD on the user-facing surface.
-4. Ensure the required DTOs exist in `Models/{Api}/{Resource}Models/`. If not, run the `api-models` skill first.
-5. Generate the file at `ApiTests/Clients/{Api}/{Resource}Client.cs`.
-6. Run `dotnet build ApiTests/ApiTests.csproj` — expect 0 errors.
-7. Confirm the base client sends `traceparent` (`references/trace-context.md`); add it once if it does not.
+1. Read the suite's `BaseApiClient` and one existing client, and match them. With an OpenAPI document, take the resource, paths, verbs,
+   security scheme and version from it and ask nothing.
+2. Without one, ask for the resource, its paths and the operations the tests need, and how the API authenticates.
+3. Make sure the DTOs exist in `Models/`; if not, run the `api-models` skill first.
+4. Write `ApiTests/Clients/{Resource}Client.cs`, in the version's folder when two versions run side by side.
+5. Run `dotnet build ApiTests/ApiTests.csproj`: 0 errors, 0 warnings.
+6. Confirm the base client sends `traceparent` (`references/trace-context.md`); add it once if it does not.

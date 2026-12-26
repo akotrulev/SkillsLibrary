@@ -52,8 +52,7 @@ It is *not*:
 
 **Rule of thumb:** *prefer CSV or JSON in git* (diffable, reviewable, mergeable). Reach for **Excel only**
 when the data's owner won't touch a CSV. Use **inline** when there are few enough rows that a separate file
-is more friction than it's worth. The format is an implementation detail behind a **typed row record** — the
-test body never knows which one fed it.
+is more friction than it's worth.
 
 ## Stack
 
@@ -61,7 +60,7 @@ test body never knows which one fed it.
 - `com.opencsv:opencsv` — CSV → bean binding (`CsvToBean`, `@CsvBindByName`); robust quoting/escaping
 - `com.fasterxml.jackson.core:jackson-databind` — JSON → typed list (`ObjectMapper`, `TypeReference`)
 - `org.apache.poi:poi-ooxml` — Excel `.xlsx` reading (`WorkbookFactory`, `XSSFWorkbook`)
-- `org.assertj:assertj-core` — fluent assertions (one logical assertion per row)
+- TestNG `Assert`, the actual value first and a message that names the row (one logical assertion per row)
 - Test data files under `src/test/resources/data/` — versioned with the tests they feed
 
 ```
@@ -87,24 +86,44 @@ package com.acme.tests.data;
 
 import com.opencsv.bean.CsvBindByName;
 
-/** One data-driven case. CSV binds by header name; Jackson binds by JSON key; POI sets fields per column. */
 public class TaxCase {
-    @CsvBindByName(column = "region")        private String region;
-    @CsvBindByName(column = "amount_cents")  private long amountCents;
-    @CsvBindByName(column = "expected_tax")  private long expectedTaxCents;
+    @CsvBindByName(column = "region")
+    private String region;
+    @CsvBindByName(column = "amount_cents")
+    private long amountCents;
+    @CsvBindByName(column = "expected_tax")
+    private long expectedTaxCents;
 
-    public String region()         { return region; }
-    public long amountCents()      { return amountCents; }
-    public long expectedTaxCents() { return expectedTaxCents; }
+    public TaxCase() {
+    }
 
-    @Override public String toString() {
+    public TaxCase(String region, long amountCents, long expectedTaxCents) {
+        this.region = region;
+        this.amountCents = amountCents;
+        this.expectedTaxCents = expectedTaxCents;
+    }
+
+    public String region() {
+        return region;
+    }
+
+    public long amountCents() {
+        return amountCents;
+    }
+
+    public long expectedTaxCents() {
+        return expectedTaxCents;
+    }
+
+    @Override
+    public String toString() {
         return "%s @ %d¢ → %d¢".formatted(region, amountCents, expectedTaxCents);
     }
 }
 ```
 
-> OpenCSV needs a no-arg constructor and setters; the test sees only the intent-named getters, and `toString()`
-> names the case so a failing row reports the **input** that broke it, not "row 7".
+> OpenCSV needs the empty constructor and fills the fields; the other constructor is for the inline and Excel sources. The test sees only the
+> intent-named getters, and `toString()` names the case so a failing row reports the **input** that broke it, not "row 7".
 >
 > Why a `record` isn't used here: OpenCSV's `@CsvBindByName` binding needs a mutable no-arg bean. For
 > **JSON** (Jackson) and **inline** rows you *can* use a `record TaxCase(String region, long amountCents,
@@ -128,17 +147,17 @@ public class TaxCalculatorTest {
     }
 
     @Test(dataProvider = "taxCases")
-    public void Should_ComputeRegionalTax_When_AmountIsGiven(String region, long amountCents, long expectedTaxCents) {
+    public void Should_ChargeTheRegionsTax_When_AnAmountIsTaxed(String region, long amountCents, long expectedTaxCents) {
         long tax = new TaxCalculator().taxFor(region, amountCents);
 
-        assertThat(tax).as("region=%s amount=%d", region, amountCents).isEqualTo(expectedTaxCents);
+        Assert.assertEquals(tax, expectedTaxCents, "tax of " + amountCents + " cents in " + region);
     }
 }
 ```
 
 The rows are 19% VAT (DE), no sales tax (US-OR) and 20% VAT (GB); one logical assertion per row.
 
-Each row is reported as a **separate** invocation in TestNG/Allure; the `.as(...)` description (or the
+Each row is reported as a **separate** invocation in TestNG/Allure; the message (or the
 typed `toString()` below) makes a failure say **which input** broke, not just "test failed".
 
 ## Source 2 — external CSV (OpenCSV bean binding)
@@ -160,37 +179,43 @@ GB,2000,400
 package com.acme.tests.data;
 
 import com.opencsv.bean.CsvToBeanBuilder;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
 import org.testng.annotations.DataProvider;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.Reader;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 public final class TaxCaseProviders {
 
     @DataProvider(name = "csvTaxCases")
-    public static Object[][] csvTaxCases() {
-        var stream = TaxCaseProviders.class.getResourceAsStream("/data/tax-cases.csv");
-        var reader = new InputStreamReader(stream, StandardCharsets.UTF_8);
-        var cases = new CsvToBeanBuilder<TaxCase>(reader)
-                .withType(TaxCase.class)
-                .withIgnoreLeadingWhiteSpace(true)
-                .build()
-                .parse();
-        return cases.stream().map(c -> new Object[]{ c }).toArray(Object[][]::new);
+    public static Object[][] csvTaxCases() throws IOException {
+        try (InputStream stream = TaxCaseProviders.class.getResourceAsStream("/data/tax-cases.csv");
+             Reader reader = new InputStreamReader(stream, StandardCharsets.UTF_8)) {
+            List<TaxCase> cases = new CsvToBeanBuilder<TaxCase>(reader)
+                    .withType(TaxCase.class)
+                    .withIgnoreLeadingWhiteSpace(true)
+                    .build()
+                    .parse();
+            return cases.stream().map(row -> new Object[] {row}).toArray(Object[][]::new);
+        }
     }
 }
 ```
 
 ```java
 @Test(dataProvider = "csvTaxCases", dataProviderClass = TaxCaseProviders.class)
-public void Should_ComputeTax_When_CaseComesFromCsv(TaxCase tc) {
-    long tax = new TaxCalculator().taxFor(tc.region(), tc.amountCents());
+public void Should_ChargeTheRowsTax_When_ItsAmountIsTaxed(TaxCase row) {
+    long tax = new TaxCalculator().taxFor(row.region(), row.amountCents());
 
-    assertThat(tax).as("case=%s", tc).isEqualTo(tc.expectedTaxCents());
+    Assert.assertEquals(tax, row.expectedTaxCents(), "tax of " + row);
 }
 ```
 
 `withType` binds header names to the `@CsvBindByName` fields and `parse()` returns a fully typed
-`List<TaxCase>`. The test takes one typed argument, not three loose columns, and `tc.toString()` names the row.
+`List<TaxCase>`. The test takes one typed argument, not three loose columns, and its `toString()` names the row.
 `dataProviderClass` lets a single provider class feed tests across many test classes — the data lives once.
 
 ## Source 3 — external JSON (Jackson, for nested cases)
@@ -212,11 +237,10 @@ whole file to a `List<Row>` with a `TypeReference`.
 
 ```java
 @DataProvider(name = "jsonCheckoutCases")
-public static Object[][] jsonCheckoutCases() throws Exception {
-    var mapper = new ObjectMapper();
-    try (var in = TaxCaseProviders.class.getResourceAsStream("/data/checkout-cases.json")) {
-        List<CheckoutCase> cases = mapper.readValue(in, new TypeReference<>() {});
-        return cases.stream().map(c -> new Object[]{ c }).toArray(Object[][]::new);
+public static Object[][] jsonCheckoutCases() throws IOException {
+    try (InputStream json = TaxCaseProviders.class.getResourceAsStream("/data/checkout-cases.json")) {
+        List<CheckoutCase> cases = new ObjectMapper().readValue(json, new TypeReference<>() {});
+        return cases.stream().map(row -> new Object[] {row}).toArray(Object[][]::new);
     }
 }
 ```
@@ -236,12 +260,17 @@ A `@DataProvider` returning `Object[][]` **materializes every row up front**. Fo
 ```java
 @DataProvider(name = "bigCsv")
 public static Iterator<Object[]> bigCsv() {
-    var reader = new InputStreamReader(
-        TaxCaseProviders.class.getResourceAsStream("/data/many-rows.csv"), StandardCharsets.UTF_8);
-    var beanIterator = new CsvToBeanBuilder<TaxCase>(reader).withType(TaxCase.class).build().iterator();
+    Reader reader = new InputStreamReader(
+            TaxCaseProviders.class.getResourceAsStream("/data/many-rows.csv"), StandardCharsets.UTF_8);
+    Iterator<TaxCase> rows = new CsvToBeanBuilder<TaxCase>(reader).withType(TaxCase.class).build().iterator();
     return new Iterator<>() {
-        public boolean hasNext() { return beanIterator.hasNext(); }
-        public Object[] next()   { return new Object[]{ beanIterator.next() }; }
+        public boolean hasNext() {
+            return rows.hasNext();
+        }
+
+        public Object[] next() {
+            return new Object[] {rows.next()};
+        }
     };
 }
 ```
@@ -253,7 +282,7 @@ device**, run them concurrently to cut wall time. TestNG fans the rows across it
 
 ```java
 @DataProvider(name = "csvTaxCasesInParallel", parallel = true)
-public static Object[][] csvTaxCasesInParallel() {
+public static Object[][] csvTaxCasesInParallel() throws IOException {
     return csvTaxCases();
 }
 ```
@@ -282,7 +311,7 @@ context options (a viewport, a locale) is a `@Factory` row instead — one insta
 - **Money as Excel/CSV floating-point.** `0.1 + 0.2` and POI `getNumericCellValue` round-off corrupt totals.
   *Fix:* store **integer cents** (or `BigDecimal`); assert on those.
 - **Unnamed rows.** A failure that says "iteration 12 failed" sends you counting lines. *Fix:* a meaningful
-  `toString()` / `.as(...)` description so the **input** is in the failure message.
+  `toString()` in the assertion's message so the **input** is in the failure message.
 - **Loading a 100k-row file into `Object[][]`.** Memory blows up at discovery. *Fix:* return
   `Iterator<Object[]>` and read lazily.
 - **Secrets or real PII in a committed data file.** It's in git history forever. *Fix:* synthetic data; real
@@ -295,12 +324,14 @@ context options (a viewport, a locale) is a `@Factory` row instead — one insta
 
 ```java
 @Test(dataProvider = "csvOrderCases", dataProviderClass = OrderCaseProviders.class)
-public void Should_ApplyDiscount_When_OrderMatchesTheRow(OrderCase row) {
-    var order = Orders.standard()
-        .withRegion(row.region())
-        .withSubtotalCents(row.subtotalCents())
+public void Should_GiveTheRowsDiscount_When_TheOrderMatchesIt(OrderCase row) {
+    TestOrder order = Orders.standard()
+        .region(row.region())
+        .subtotalCents(row.subtotalCents())
         .build();
 
-    assertThat(discountEngine.apply(order)).isEqualTo(row.expectedDiscountCents());
+    long discountCents = discountEngine.apply(order);
+
+    Assert.assertEquals(discountCents, row.expectedDiscountCents(), "discount of " + row);
 }
 ```

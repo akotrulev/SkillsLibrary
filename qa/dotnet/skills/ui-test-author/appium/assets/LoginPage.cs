@@ -9,7 +9,8 @@ public sealed class LoginPage : BaseAppiumPage
     private const string PasswordId = "Login.Password";
     private const string SubmitId = "Login.Submit";
 
-    public LoginPage(AppiumDriver driver) : base(driver)
+    public LoginPage(AppiumDriver driver)
+        : base(driver)
     {
     }
 

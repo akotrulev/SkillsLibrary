@@ -8,7 +8,7 @@
 - Decision matrix — the CDP calls
 - 1. The CDP controls — Support/CdpControls.cs
 - 2. Real throttling — Slow 3G
-- 3. Cache disabled — the reload goes to the network
+- 3. The HTTP cache — a reload goes to the network
 - 4. CPU throttling
 - 5. Performance budget
 - Rules
@@ -39,11 +39,10 @@ The .NET binding, checked against playwright-dotnet v1.63.0 (`ICDPSession.cs`, `
 
 ## When to use
 
-- A **real** slow connection (Slow or Fast 3G throughput and latency) to test loading, skeleton and timeout
-  states — when the page must load *slowly*, not merely *not yet* (a held request covers that,
-  `references/playwright-routes.md` §8).
-- Every request must **miss the HTTP cache** (`Network.setCacheDisabled`) so the cold-cache path is
-  deterministic.
+- A **real** slow connection (Slow or Fast 3G throughput and latency) to hold a page to its load budget: the page
+  must load *slowly*, not merely *not yet* (a held request covers that, `references/playwright-routes.md` §8).
+- Every request must **miss the HTTP cache** (`Network.setCacheDisabled`), or a test must know whether a response
+  **came from it** (`fromDiskCache`).
 - **CPU throttling** (4×, 6×) to surface jank and long tasks on low-end devices.
 - **Performance metrics** (`Performance.getMetrics` — `JSHeapUsedSize`, `LayoutCount`, `TaskDuration`) with a
   budget.
@@ -59,7 +58,7 @@ The .NET binding, checked against playwright-dotnet v1.63.0 (`ICDPSession.cs`, `
 
 1. **Which hook** — a throttle preset, cache disable, a CPU rate, or metrics.
 2. **Chromium-only is acceptable** for this class.
-3. **The signal** — the loading or ready state to assert.
+3. **The budget** — the ready signal to assert, and the time or count it has to stay within.
 
 ## Decision matrix — the CDP calls
 
@@ -97,7 +96,7 @@ public sealed class CdpControls
     public static async Task<CdpControls> AttachAsync(IPage page, string browserName)
     {
         Assume.That(browserName, Is.EqualTo("chromium"), "CDP is Chromium-only");
-        var session = await page.Context.NewCDPSessionAsync(page);
+        ICDPSession session = await page.Context.NewCDPSessionAsync(page);
         await session.SendAsync("Network.enable");
         return new CdpControls(session);
     }
@@ -120,17 +119,17 @@ public sealed class CdpControls
     public async Task<IReadOnlyDictionary<string, double>> MetricsAsync()
     {
         await _session.SendAsync("Performance.enable");
-        var result = await _session.SendAsync("Performance.getMetrics");
+        JsonElement? result = await _session.SendAsync("Performance.getMetrics");
         return result!.Value.GetProperty("metrics").EnumerateArray()
             .ToDictionary(metric => metric.GetProperty("name").GetString()!, metric => metric.GetProperty("value").GetDouble());
     }
 
     public Task<CapturedResponse> NextResponseAsync(Func<string, bool> url)
     {
-        var next = new TaskCompletionSource<CapturedResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<CapturedResponse> next = new(TaskCreationOptions.RunContinuationsAsynchronously);
         _session.Event("Network.responseReceived").OnEvent += (_, payload) =>
         {
-            var response = CapturedResponse.From(payload!.Value.GetProperty("response"));
+            CapturedResponse response = CapturedResponse.From(payload!.Value.GetProperty("response"));
             if (url(response.Url))
             {
                 next.TrySetResult(response);
@@ -145,7 +144,7 @@ public sealed record CapturedResponse(string Url, int Status, bool FromDiskCache
     public static CapturedResponse From(JsonElement response) => new(
         response.GetProperty("url").GetString()!,
         response.GetProperty("status").GetInt32(),
-        response.TryGetProperty("fromDiskCache", out var cached) && cached.GetBoolean());
+        response.TryGetProperty("fromDiskCache", out JsonElement cached) && cached.GetBoolean());
 }
 
 public sealed record NetworkPreset(double DownloadBytesPerSecond, double UploadBytesPerSecond, double LatencyMs)
@@ -170,17 +169,19 @@ public sealed record NetworkPreset(double DownloadBytesPerSecond, double UploadB
 ## 2. Real throttling — Slow 3G
 
 ```csharp
+using Allure.NUnit.Attributes;
 using Example.UiTests.Pages;
 using Example.UiTests.Support;
 using NUnit.Framework;
 
 namespace Example.UiTests.Tests;
 
-public class NetworkConditionsTests : BaseTest
+[AllureFeature("Slow devices")]
+public class SlowDeviceTests : BaseTest
 {
     private CdpControls _cdp = null!;
     private OrdersPage _ordersPage = null!;
-    private ProfilePage _profilePage = null!;
+    private CataloguePage _cataloguePage = null!;
     private DashboardPage _dashboardPage = null!;
 
     [SetUp]
@@ -188,50 +189,54 @@ public class NetworkConditionsTests : BaseTest
     {
         _cdp = await CdpControls.AttachAsync(Page, BrowserName);
         _ordersPage = new OrdersPage(Page);
-        _profilePage = new ProfilePage(Page);
+        _cataloguePage = new CataloguePage(Page);
         _dashboardPage = new DashboardPage(Page);
     }
 
     [Test]
-    public async Task Should_ShowSkeletonUntilOrdersArrive_When_NetworkIsSlow3G()
+    [Category("regression")]
+    public async Task Should_ListTheOrdersWithinItsBudget_When_TheNetworkIsSlow3G()
     {
+        await _cdp.DisableCacheAsync();
         await _cdp.ThrottleAsync(NetworkPreset.Slow3G);
 
         await _ordersPage.NavigateAsync();
 
-        await Expect(_ordersPage.Skeleton, "orders skeleton under Slow 3G").ToBeVisibleAsync();
-        await Expect(_ordersPage.List, "orders list after a Slow 3G load").ToBeVisibleAsync(new() { Timeout = 30_000 });
+        await Expect(_ordersPage.List, "orders list on Slow 3G").ToBeVisibleAsync(new() { Timeout = 30_000 });
     }
 }
 ```
 
-Apply the profile **before** the navigation that should feel it. `NavigateAsync()` only navigates, so the
-loading state is still observable. The longer `Timeout` is a deadline for a web-first assertion, not a sleep.
-The two assertions are one behaviour: the skeleton holds until the slow list arrives.
+Apply the profile **before** the navigation that should feel it. The `Timeout` is the budget the product agreed, as a
+deadline for a web-first assertion, not a sleep. `DisableCacheAsync()` makes the load a cold one: without it, scripts cached
+by a page opened earlier in the test make the slow network look fast. The skeleton shown meanwhile is one screen's
+rendering, which stays a manual case.
 
-§3–§5 are further methods of `NetworkConditionsTests`.
+§3–§5 are further methods of `SlowDeviceTests`.
 
-## 3. Cache disabled — the reload goes to the network
+## 3. The HTTP cache — a reload goes to the network
+
+The rule: a customer who reloads never sees a stale price. The cache stays **on** here, or the test could not fail.
 
 ```csharp
 [Test]
-public async Task Should_RefetchAvatarFromNetwork_When_CacheIsDisabled()
+[Category("regression")]
+public async Task Should_FetchThePricesAgain_When_TheCatalogueIsReloaded()
 {
-    await _cdp.DisableCacheAsync();
-    await _profilePage.OpenAsync();
-    var reloadedAvatar = _cdp.NextResponseAsync(url => url.Contains("/avatars/"));
+    await _cataloguePage.OpenAsync();
+    Task<CapturedResponse> nextPrices = _cdp.NextResponseAsync(url => url.EndsWith("/api/prices", StringComparison.Ordinal));
 
-    await _profilePage.ReloadProfileAsync();
+    await _cataloguePage.ReloadAsync();
 
-    var avatar = await reloadedAvatar.WaitAsync(TimeSpan.FromSeconds(10));
-    Assert.That(avatar.FromDiskCache, Is.False, $"reloaded avatar {avatar.Url} (status {avatar.Status}) came from the disk cache");
+    CapturedResponse prices = await nextPrices.WaitAsync(TimeSpan.FromSeconds(10));
+    Assert.That(prices.FromDiskCache, Is.False, $"{prices.Url} (status {prices.Status}) came from the browser's cache");
 }
 ```
 
 - The listener starts **after** the first load and **before** the reload, so the response it returns is the
-  reload's — the one the test is about. Reading the first captured avatar instead would read the response from
+  reload's — the one the test is about. Reading the first captured prices instead would read the response from
   before the reload, and the test could never fail.
-- `WaitAsync(TimeSpan)` is a deadline: if no avatar response arrives, it throws `TimeoutException` at that line
+- `WaitAsync(TimeSpan)` is a deadline: if no prices response arrives, it throws `TimeoutException` at that line
   and the test fails.
 - The message carries the URL and status of the response it judged.
 
@@ -239,13 +244,14 @@ public async Task Should_RefetchAvatarFromNetwork_When_CacheIsDisabled()
 
 ```csharp
 [Test]
-public async Task Should_RenderDashboardWithinDeadline_When_CpuIsThrottled4x()
+[Category("regression")]
+public async Task Should_ShowTheDashboardWithinItsBudget_When_TheCpuIs4xSlower()
 {
     await _cdp.CpuThrottleAsync(4);
 
     await _dashboardPage.NavigateAsync();
 
-    await Expect(_dashboardPage.Ready, "dashboard ready marker at 4× CPU slowdown").ToBeVisibleAsync(new() { Timeout = 15_000 });
+    await Expect(_dashboardPage.Ready, "dashboard ready marker at 4x CPU slowdown").ToBeVisibleAsync(new() { Timeout = 15_000 });
 }
 ```
 
@@ -255,16 +261,17 @@ Each test gets a fresh session on a fresh page, so the rate never needs resettin
 
 ```csharp
 [Test]
+[Category("regression")]
 public async Task Should_StayWithinLayoutAndHeapBudget_When_DashboardRenders()
 {
     await _dashboardPage.OpenAsync();
 
-    var metrics = await _cdp.MetricsAsync();
+    IReadOnlyDictionary<string, double> metrics = await _cdp.MetricsAsync();
 
     Assert.Multiple(() =>
     {
         Assert.That(metrics["LayoutCount"], Is.LessThan(60), "layout count");
-        Assert.That(metrics["JSHeapUsedSize"], Is.LessThan(50 * 1024 * 1024), "JS heap bytes");
+        Assert.That(metrics["JSHeapUsedSize"], Is.LessThan(50_000_000), "JS heap bytes");
     });
 }
 ```

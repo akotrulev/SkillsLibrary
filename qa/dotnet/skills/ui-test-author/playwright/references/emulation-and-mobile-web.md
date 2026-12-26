@@ -16,8 +16,8 @@ public class CheckoutOnPixel5Tests : CheckoutTests
 {
     public override BrowserNewContextOptions ContextOptions()
     {
-        var options = base.ContextOptions();
-        var pixel5 = Playwright.Devices["Pixel 5"];
+        BrowserNewContextOptions options = base.ContextOptions();
+        BrowserNewContextOptions pixel5 = Playwright.Devices["Pixel 5"];
         options.UserAgent = pixel5.UserAgent;
         options.ViewportSize = pixel5.ViewportSize;
         options.ScreenSize = pixel5.ScreenSize;
@@ -32,7 +32,9 @@ public class CheckoutOnPixel5Tests : CheckoutTests
 - Returning `Playwright.Devices["Pixel 5"]` itself would drop `BaseURL` and the video folder — the
   `new()` defect in another form.
 - **To run an existing fixture on a device, derive from it** and override `ContextOptions()`; NUnit runs the
-  inherited tests again in the derived fixture, which runs in parallel with the original.
+  inherited tests again in the derived fixture, which runs in parallel with the original. `NUnit1034` warns about exactly
+  that (a base fixture that is not abstract), so the base says it is meant:
+  `[SuppressMessage("Structure", "NUnit1034", Justification = "Rerun on a phone by CheckoutOnPixel5Tests")]`.
 - `Playwright` is the `PlaywrightTest` property, set before `ContextOptions()` is called.
 - A descriptor's browser is not an option: `iPhone 13` is a WebKit device in Playwright's list, but
   the options carry no browser. The browser comes from the runsettings `BrowserName` (or `BROWSER`), so an

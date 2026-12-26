@@ -20,11 +20,16 @@ public abstract class BaseApiClient : IDisposable
     private readonly RestClient _restClient;
 
     protected BaseApiClient(string token)
+        : this("Authorization", token.Length > 0 ? $"Bearer {token}" : string.Empty)
+    {
+    }
+
+    protected BaseApiClient(string headerName, string headerValue)
     {
         _restClient = new RestClient(new RestClientOptions(Env.ApiBaseUrl) { FollowRedirects = false });
-        if (token.Length > 0)
+        if (headerValue.Length > 0)
         {
-            _restClient.AddDefaultHeader("Authorization", $"Bearer {token}");
+            _restClient.AddDefaultHeader(headerName, headerValue);
         }
     }
 

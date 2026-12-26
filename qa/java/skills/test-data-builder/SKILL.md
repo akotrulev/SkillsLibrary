@@ -46,7 +46,7 @@ import java.util.UUID;
 
 @Builder(toBuilder = true)
 public record TestOrder(
-    String id,
+    UUID id,
     String customerId,
     String status,
     long totalMinor,
@@ -56,7 +56,7 @@ public record TestOrder(
 ) {
     public static TestOrderBuilder pending() {
         return TestOrder.builder()
-            .id(UUID.randomUUID().toString())
+            .id(UUID.randomUUID())
             .customerId(TestCustomers.ALICE_ID)
             .status("PENDING")
             .totalMinor(9_999L)
@@ -77,10 +77,8 @@ Lombok `@Builder` on a record generates the fluent setter API for free. Static f
 
 ```kotlin
 dependencies {
-    compileOnly("org.projectlombok:lombok:1.18.32")
-    annotationProcessor("org.projectlombok:lombok:1.18.32")
-    testCompileOnly("org.projectlombok:lombok:1.18.32")
-    testAnnotationProcessor("org.projectlombok:lombok:1.18.32")
+    testCompileOnly("org.projectlombok:lombok:1.18.48")
+    testAnnotationProcessor("org.projectlombok:lombok:1.18.48")
 }
 ```
 
@@ -92,11 +90,16 @@ package com.example.orders.mothers;
 import com.example.orders.builders.TestOrder;
 
 public final class Orders {
-    private Orders() {}
+    private Orders() {
+    }
 
-    public static TestOrder.TestOrderBuilder pending()   { return TestOrder.pending(); }
-    public static TestOrder.TestOrderBuilder paid()      { return TestOrder.paid(); }
-    public static TestOrder                  refunded() { return TestOrder.pending().status("REFUNDED").build(); }
+    public static TestOrder.TestOrderBuilder pending() {
+        return TestOrder.pending();
+    }
+
+    public static TestOrder.TestOrderBuilder paid() {
+        return TestOrder.paid();
+    }
 }
 ```
 
@@ -104,17 +107,27 @@ public final class Orders {
 
 ```java
 @Test
-public void cancellingPendingOrderSucceeds() {
-    TestOrder order = Orders.pending().build();
-    // arrange / act / assert
+public void Should_RefundTheTotal_When_APaidOrderIsCancelled() {
+    OrderDto order = orderClient.create(Orders.paid().totalMinor(15_000L).build(), HttpStatus.SC_CREATED);
+
+    orderClient.cancel(order.id(), HttpStatus.SC_NO_CONTENT);
+
+    OrderDto cancelled = orderClient.getById(order.id(), HttpStatus.SC_OK);
+    Assert.assertEquals(cancelled.refundedMinor(), 15_000L, "refund of order " + order.id());
 }
 
 @Test
-public void cancellingPaidOrderRefundsToCard() {
-    TestOrder order = Orders.paid().totalMinor(15_000L).build();
-    // ...
+public void Should_RefundNothing_When_APendingOrderIsCancelled() {
+    OrderDto order = orderClient.create(Orders.pending().build(), HttpStatus.SC_CREATED);
+
+    orderClient.cancel(order.id(), HttpStatus.SC_NO_CONTENT);
+
+    OrderDto cancelled = orderClient.getById(order.id(), HttpStatus.SC_OK);
+    Assert.assertEquals(cancelled.refundedMinor(), 0L, "refund of order " + order.id());
 }
 ```
+
+Each test names only what its rule turns on: the status, and the total where the refund is asserted. The mother and the builder fill in the rest.
 
 Same shape works under JUnit 5; the runner doesn't care.
 
@@ -126,7 +139,6 @@ Same shape works under JUnit 5; the runner doesn't care.
 - **Records** for produced test types.
 - **`Test*` prefix** on every test-only type to make accidental leakage to production code visible in PRs.
 - **`final` ObjectMother classes** with private constructors and `static` methods — never instantiate a mother.
-- **AssertJ** (`assertThat(...)`) is preferred when writing follow-on assertions on built objects.
 
 ## Random vs deterministic data
 
@@ -214,19 +226,18 @@ TestOrder order = Orders.paid()
 
 ## Persistence-aware builders
 
-Separate **shape building** from **persistence**:
+Keep **shape building** and **persistence** apart:
 
 ```java
-// Shape only — pure.
 TestOrder order = Orders.pending().build();
-
-// Persistence — through the same client production uses.
-OrderDto created = ordersClient.create(toDto(order), 201);
+OrderDto created = orderClient.create(order, HttpStatus.SC_CREATED);
 ```
+
+The first line only makes the shape, and is pure. The second persists it, through the suite's typed client.
 
 Don't build "an order in the DB" inside the builder — that couples the builder to a particular persistence path and hides the API call dependency. Persistence is the test's job; the builder is shape.
 
-To vary one field of a record that already exists (an update test per changed field), copy it into a builder: `seeded.toBuilder().status("PAID").build()` with Lombok's `toBuilder = true`, or a mother method `Orders.from(seeded)` where the builder is hand-written.
+To vary one field of a record that already exists, copy it into a builder: `seeded.toBuilder().status("PAID").build()` with Lombok's `toBuilder = true`, or a mother method `Orders.from(seeded)` where the builder is hand-written.
 
 ## Data a test uses: the default and three sanctioned patterns
 
@@ -245,7 +256,7 @@ A builder serves all three: its defaults carry the unique id, and the pre-clean 
 A list or search endpoint's query parameters are a request model with one fluent method per documented parameter, never positional strings (`search("active", null, 20)`) or an untyped `Map` in the test:
 
 ```java
-package com.example.apitests.models.user.users;
+package com.example.apitests.models;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -254,18 +265,19 @@ import lombok.Builder;
 @Builder
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record UserQuery(
-    @JsonProperty("status") String status,
-    @JsonProperty("page") Integer page,
-    @JsonProperty("page_size") Integer pageSize,
-    @JsonProperty("sort") String sort
-) { }
+        @JsonProperty("status") String status,
+        @JsonProperty("page") Integer page,
+        @JsonProperty("page_size") Integer pageSize,
+        @JsonProperty("sort") String sort
+) {
+}
 ```
 
 ```java
-List<UserDto> users = userClient.search(UserQuery.builder().status("active").pageSize(20).build(), HttpStatus.SC_OK);
+UserListDto users = userClient.search(UserQuery.builder().status("active").pageSize(20).build(), HttpStatus.SC_OK);
 ```
 
-- It sits beside the DTOs (`models/{api}/{resource}/`), one component per parameter the spec documents, boxed so an unset one is left out (`NON_NULL`).
+- It sits beside the DTOs in `models`, one component per parameter the spec documents, boxed so an unset one is left out (`NON_NULL`).
 - The client turns it into query parameters in one place (`spec().queryParams(toQueryParams(query))`, the base client converting it with the suite's `ObjectMapper`); the test never sees the map.
 - Without Lombok, the same record gets a hand-written builder with the same fluent methods.
 

@@ -20,7 +20,7 @@ on 2026-11-14. SDK surface checked in the `Stripe.net` 53.1.0 source (`StripeCli
 | Package | Version | Note |
 |---|---|---|
 | `Stripe.net` | **53.1.0** | Each major pins one Stripe API version (`StripeConfiguration.ApiVersion`); match the SUT's major, never up-level it as a side effect |
-| `RestSharp` | 112.1.0 | The lane's pin (`api-project-setup`); clients come from `api-client-writer` |
+| `RestSharp` | 114.1.0 | The lane's pin (`api-project-setup`); clients come from `api-client-writer` |
 | Stripe CLI | 1.55.11 | `stripe listen` / `stripe trigger` — see `webhooks.md` |
 
 ## 1. The guard and the sandbox client
@@ -33,7 +33,7 @@ using NUnit.Framework;
 using Stripe;
 using Stripe.TestHelpers;
 
-namespace ApiTests.Support;
+namespace Example.ApiTests.Support;
 
 public sealed class StripeSandbox
 {
@@ -49,16 +49,18 @@ public sealed class StripeSandbox
 
     public static StripeSandbox FromEnvironment()
     {
-        var key = Environment.GetEnvironmentVariable("STRIPE_SECRET_KEY");
+        string? key = Environment.GetEnvironmentVariable("STRIPE_SECRET_KEY");
         if (string.IsNullOrWhiteSpace(key))
         {
             throw new InvalidOperationException("STRIPE_SECRET_KEY is not set");
         }
-        if (!TestModePrefixes.Any(key.StartsWith))
+
+        if (!TestModePrefixes.Any(prefix => key.StartsWith(prefix, StringComparison.Ordinal)))
         {
             throw new InvalidOperationException(
                 $"Refusing to run payment tests: STRIPE_SECRET_KEY starts with '{key[..Math.Min(8, key.Length)]}', not a test-mode prefix");
         }
+
         return new StripeSandbox(new StripeClient(key));
     }
 
@@ -66,20 +68,29 @@ public sealed class StripeSandbox
 
     public async Task<PaymentIntent> PaymentIntentAsync(string id)
     {
-        var intent = await _client.V1.PaymentIntents.GetAsync(id);
+        PaymentIntent intent = await _client.V1.PaymentIntents.GetAsync(id);
         if (intent.Livemode)
         {
             throw new InvalidOperationException($"PaymentIntent {id} is live-mode: the SUT is not on a sandbox key");
         }
+
         return intent;
     }
 
-    public async Task<IReadOnlyList<Refund>> RefundsForAsync(string paymentIntentId) =>
-        (await _client.V1.Refunds.ListAsync(new RefundListOptions { PaymentIntent = paymentIntentId })).Data;
+    public async Task<Refund> OnlyRefundOfAsync(string paymentIntentId)
+    {
+        StripeList<Refund> refunds = await _client.V1.Refunds.ListAsync(new RefundListOptions { PaymentIntent = paymentIntentId });
+        if (refunds.Data.Count != 1)
+        {
+            throw new InvalidOperationException($"PaymentIntent {paymentIntentId} has {refunds.Data.Count} refunds, expected one");
+        }
+
+        return refunds.Data[0];
+    }
 
     public async Task<TestClock> StartClockAsync(DateTime frozenTime)
     {
-        var clock = await _client.V1.TestHelpers.TestClocks.CreateAsync(
+        TestClock clock = await _client.V1.TestHelpers.TestClocks.CreateAsync(
             new TestClockCreateOptions { FrozenTime = frozenTime, Name = TestContext.CurrentContext.Test.Name });
         _clockIds.Add(clock.Id);
         return clock;
@@ -87,12 +98,12 @@ public sealed class StripeSandbox
 
     public async Task<Customer> CustomerOnClockAsync(string clockId, string paymentMethodToken)
     {
-        var customer = await _client.V1.Customers.CreateAsync(new CustomerCreateOptions
+        Customer customer = await _client.V1.Customers.CreateAsync(new CustomerCreateOptions
         {
             TestClock = clockId,
             Email = $"qa.{Guid.NewGuid():N}@example.test",
         });
-        var method = await _client.V1.PaymentMethods.AttachAsync(
+        PaymentMethod method = await _client.V1.PaymentMethods.AttachAsync(
             paymentMethodToken, new PaymentMethodAttachOptions { Customer = customer.Id });
         return await _client.V1.Customers.UpdateAsync(customer.Id, new CustomerUpdateOptions
         {
@@ -103,7 +114,7 @@ public sealed class StripeSandbox
     public async Task AdvanceClockAsync(string clockId, DateTime frozenTime)
     {
         await _client.V1.TestHelpers.TestClocks.AdvanceAsync(clockId, new TestClockAdvanceOptions { FrozenTime = frozenTime });
-        var settled = await Polling.WaitForAsync<TestClock>(
+        TestClock settled = await WaitFor.Async<TestClock>(
             async ct => await _client.V1.TestHelpers.TestClocks.GetAsync(clockId, cancellationToken: ct),
             clock => clock.Status != "advancing",
             timeout: TimeSpan.FromSeconds(90),
@@ -116,26 +127,28 @@ public sealed class StripeSandbox
 
     public async Task CleanUpAsync()
     {
-        foreach (var id in _paymentIntentIds)
+        foreach (string id in _paymentIntentIds)
         {
-            var intent = await _client.V1.PaymentIntents.GetAsync(id);
+            PaymentIntent intent = await _client.V1.PaymentIntents.GetAsync(id);
             if (CancellableStatuses.Contains(intent.Status))
             {
                 await _client.V1.PaymentIntents.CancelAsync(id);
             }
         }
-        foreach (var clockId in _clockIds)
+
+        foreach (string clockId in _clockIds)
         {
             await _client.V1.TestHelpers.TestClocks.DeleteAsync(clockId);
         }
+
         _paymentIntentIds.Clear();
         _clockIds.Clear();
     }
 }
 ```
 
-- `Polling.WaitForAsync` is the bounded poll from `qa/dotnet/skills/db-testing/connection`, kept once in a static
-  `Polling` class in `Support`.
+- `WaitFor.Async` is the bounded poll of `qa/dotnet/skills/db-testing/connection`, kept once in `Support`.
+- `OnlyRefundOfAsync` throws unless there is exactly one refund, so a refund sent twice fails the test.
 - The guard covers the test's key. The SUT holds its own: a PaymentIntent the SUT created under another account or
   a live key cannot be read with the test key (`resource_missing`), and the `Livemode` check catches the rest.
 - Deleting a clock deletes its customers and cancels their subscriptions. Succeeded payments stay in the sandbox;
@@ -146,7 +159,7 @@ public sealed class StripeSandbox
 `ApiTests/Support/TestCards.cs` — `const` so they can feed `[TestCase]`.
 
 ```csharp
-namespace ApiTests.Support;
+namespace Example.ApiTests.Support;
 
 public static class TestCards
 {
@@ -184,145 +197,173 @@ In the UI, any future expiry (`12/34`) and any three-digit CVC work. Expired and
 
 ## 3. The SUT contract used in the samples
 
-The samples assume `POST /api/checkout/orders` (creates an order), `POST /api/checkout/orders/{id}/payments`
-(body `PayOrderDto(PaymentMethodId)`, header `Idempotency-Key`; `200 PaymentDto` or `402` problem with
-`declineCode` and `paymentIntentId`), `POST /api/checkout/orders/{id}/refunds` and `GET /api/checkout/orders/{id}`.
-Take yours from the contract. `CheckoutClient` comes from `api-client-writer` with the lane's raw and typed
-overloads; `Orders.TwoMugsIn("EUR")` is an ObjectMother over a seeded catalog where a mug costs EUR 34.00 / JPY 500.
+The samples assume these routes. Take yours from the contract.
+
+| Route | `CheckoutClient` method | Answers |
+|---|---|---|
+| `POST /api/checkout/orders` | `CreateOrderAsync` | `201` and the order |
+| `GET /api/checkout/orders/{id}` | `GetOrderAsync` | `200` and the order |
+| `POST /api/checkout/orders/{id}/payments`, header `Idempotency-Key` | `PayAsync(orderId, paymentMethodId, idempotencyKey)` | `200` and the payment, or a `402` problem with `declineCode` and `paymentIntentId` |
+| `POST /api/checkout/orders/{id}/refunds` | `RefundAsync` | `201` and the order |
+| `GET /api/checkout/orders/{id}/shipments` | `GetShipmentsAsync` | `200` and the shipments |
+
+`CheckoutClient` is written by `api-client-writer` on the suite's `BaseApiClient`: the overload without a status is raw,
+the one with it is typed. `ReadPaymentProblem` is `ReadProblem` for the `402`'s own DTO.
+`CheckoutOrders.TwoMugsIn("EUR")` is an ObjectMother over a seeded catalog where a mug costs EUR 34.00 / JPY 500.
 
 ## 4. Payment outcomes
 
 ```csharp
 using System.Net;
-using ApiTests.Clients.Checkout;
-using ApiTests.Models.Checkout;
-using ApiTests.Support;
+using Allure.NUnit.Attributes;
+using Example.ApiTests.Clients;
+using Example.ApiTests.Models;
+using Example.ApiTests.Support;
 using NUnit.Framework;
+using RestSharp;
+using Stripe;
 
-namespace ApiTests.Tests;
+namespace Example.ApiTests.Tests;
 
-[TestFixture]
-public class PayOrderTests : BaseApiTest
+[AllureFeature("Checkout")]
+public sealed class PayOrderTests : BaseApiTest
 {
+    private CheckoutClient _checkoutClient = null!;
     private StripeSandbox _stripe = null!;
+    private CheckoutOrderDto _order = null!;
+
+    [OneTimeSetUp]
+    public async Task SignIn()
+    {
+        using TokenProvider tokens = new();
+        _checkoutClient = new CheckoutClient(await tokens.GetTokenAsync(TokenProvider.Ana));
+    }
+
+    [OneTimeTearDown]
+    public void SignOut() => _checkoutClient.Dispose();
 
     [SetUp]
-    public void ConnectToSandbox() => _stripe = StripeSandbox.FromEnvironment();
+    public async Task ConnectToSandboxAndOrderTwoMugs()
+    {
+        _stripe = StripeSandbox.FromEnvironment();
+        _order = await _checkoutClient.CreateOrderAsync(CheckoutOrders.TwoMugsIn("EUR"), HttpStatusCode.Created);
+    }
 
     [TearDown]
     public Task ReleaseSandboxObjects() => _stripe.CleanUpAsync();
 
     [Test]
-    public async Task Should_MarkOrderPaid_When_CardSucceeds()
+    [Category("critical")]
+    public async Task Should_MarkTheOrderPaid_When_TheCardSucceeds()
     {
-        var checkout = new CheckoutClient(AuthToken);
-        var order = checkout.CreateOrder(Orders.TwoMugsIn("EUR"), HttpStatusCode.Created);
-
-        var payment = checkout.Pay(order.Id, new PayOrderDto(TestCards.Visa), IdempotencyKey.New(), HttpStatusCode.OK);
+        PaymentDto payment = await _checkoutClient.PayAsync(_order.Id, TestCards.Visa, Guid.NewGuid(), HttpStatusCode.OK);
         _stripe.Track(payment.PaymentIntentId);
 
-        var intent = await _stripe.PaymentIntentAsync(payment.PaymentIntentId);
+        CheckoutOrderDto paidOrder = await _checkoutClient.GetOrderAsync(_order.Id, HttpStatusCode.OK);
+        PaymentIntent intent = await _stripe.PaymentIntentAsync(payment.PaymentIntentId);
         Assert.Multiple(() =>
         {
-            Assert.That(checkout.GetOrder(order.Id, HttpStatusCode.OK).Status, Is.EqualTo("Paid"));
-            Assert.That(intent.Status, Is.EqualTo("succeeded"));
-            Assert.That(intent.Amount, Is.EqualTo(order.TotalMinor));
+            Assert.That(paidOrder.Status, Is.EqualTo("Paid"), "order status");
+            Assert.That(intent.Status, Is.EqualTo("succeeded"), "PaymentIntent status");
+            Assert.That(intent.Amount, Is.EqualTo(6800), "amount charged, in cents");
         });
     }
 
     [TestCase(TestCards.GenericDecline, "generic_decline")]
     [TestCase(TestCards.InsufficientFunds, "insufficient_funds")]
     [TestCase(TestCards.LostCard, "lost_card")]
-    public async Task Should_Return402WithDeclineCode_When_CardIsDeclined(string paymentMethod, string declineCode)
+    [Category("critical")]
+    public async Task Should_LeaveTheOrderUnpaid_When_TheCardIsDeclined(string card, string expectedDeclineCode)
     {
-        var checkout = new CheckoutClient(AuthToken);
-        var order = checkout.CreateOrder(Orders.TwoMugsIn("EUR"), HttpStatusCode.Created);
+        RestResponse refusal = await _checkoutClient.PayAsync(_order.Id, card, Guid.NewGuid());
 
-        var response = checkout.Pay(order.Id, new PayOrderDto(paymentMethod), IdempotencyKey.New());
-
-        AttachBody(response);
-        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.PaymentRequired));
-        var problem = Deserialize<PaymentProblemDto>(response);
+        PaymentProblemDto problem = _checkoutClient.ReadPaymentProblem(refusal, HttpStatusCode.PaymentRequired);
         _stripe.Track(problem.PaymentIntentId);
-        var intent = await _stripe.PaymentIntentAsync(problem.PaymentIntentId);
+        CheckoutOrderDto unpaidOrder = await _checkoutClient.GetOrderAsync(_order.Id, HttpStatusCode.OK);
+        PaymentIntent intent = await _stripe.PaymentIntentAsync(problem.PaymentIntentId);
         Assert.Multiple(() =>
         {
-            Assert.That(problem.DeclineCode, Is.EqualTo(declineCode));
-            Assert.That(checkout.GetOrder(order.Id, HttpStatusCode.OK).Status, Is.EqualTo("PaymentFailed"));
-            Assert.That(intent.Status, Is.EqualTo("requires_payment_method"));
-            Assert.That(intent.LastPaymentError.DeclineCode, Is.EqualTo(declineCode));
+            Assert.That(problem.DeclineCode, Is.EqualTo(expectedDeclineCode), "decline code in the response");
+            Assert.That(unpaidOrder.Status, Is.EqualTo("PaymentFailed"), "order status");
+            Assert.That(intent.Status, Is.EqualTo("requires_payment_method"), "PaymentIntent status");
+            Assert.That(intent.LastPaymentError.DeclineCode, Is.EqualTo(expectedDeclineCode), "decline code at Stripe");
         });
     }
 
     [Test]
-    public async Task Should_LeaveOrderAwaitingAuthentication_When_CardRequires3DSecure()
+    [Category("critical")]
+    public async Task Should_HoldTheOrder_When_TheCardRequiresAuthentication()
     {
-        var checkout = new CheckoutClient(AuthToken);
-        var order = checkout.CreateOrder(Orders.TwoMugsIn("EUR"), HttpStatusCode.Created);
-
-        var payment = checkout.Pay(order.Id, new PayOrderDto(TestCards.AuthenticationAlways), IdempotencyKey.New(), HttpStatusCode.OK);
+        PaymentDto payment = await _checkoutClient.PayAsync(_order.Id, TestCards.AuthenticationAlways, Guid.NewGuid(), HttpStatusCode.OK);
         _stripe.Track(payment.PaymentIntentId);
 
-        var intent = await _stripe.PaymentIntentAsync(payment.PaymentIntentId);
+        CheckoutOrderDto heldOrder = await _checkoutClient.GetOrderAsync(_order.Id, HttpStatusCode.OK);
+        PaymentIntent intent = await _stripe.PaymentIntentAsync(payment.PaymentIntentId);
         Assert.Multiple(() =>
         {
-            Assert.That(checkout.GetOrder(order.Id, HttpStatusCode.OK).Status, Is.EqualTo("AwaitingAuthentication"));
-            Assert.That(intent.Status, Is.EqualTo("requires_action"));
+            Assert.That(heldOrder.Status, Is.EqualTo("AwaitingAuthentication"), "order status");
+            Assert.That(intent.Status, Is.EqualTo("requires_action"), "PaymentIntent status");
         });
     }
 }
 ```
 
-`IdempotencyKey.New()` returns a fresh GUID string. The 3DS test stops at `requires_action`: answering the
-challenge needs a browser (`checkout-ui.md`), and teardown cancels the open intent.
+Every payment sends an idempotency key of its own. The amount is the literal the catalog gives, not the order's own total: a
+total computed wrong would match itself. The 3DS test stops at `requires_action`: answering the challenge needs a
+browser (`checkout-ui.md`), and teardown cancels the open intent.
 
 ## 5. Minor units, idempotency, refunds
 
-```csharp
-[TestCase("EUR", 6800L)]
-[TestCase("JPY", 1000L)]
-public async Task Should_ChargeTotalInMinorUnits_When_OrderIsPaid(string currency, long expectedMinor)
-{
-    var checkout = new CheckoutClient(AuthToken);
-    var order = checkout.CreateOrder(Orders.TwoMugsIn(currency), HttpStatusCode.Created);
+Further methods of `PayOrderTests`.
 
-    var payment = checkout.Pay(order.Id, new PayOrderDto(TestCards.Visa), IdempotencyKey.New(), HttpStatusCode.OK);
+```csharp
+[TestCase("EUR", 6800L, "eur")]
+[TestCase("JPY", 1000L, "jpy")]
+[Category("critical")]
+public async Task Should_ChargeTheTotalInMinorUnits_When_TheOrderIsPaid(string currency, long expectedAmount, string expectedCurrency)
+{
+    CheckoutOrderDto order = await _checkoutClient.CreateOrderAsync(CheckoutOrders.TwoMugsIn(currency), HttpStatusCode.Created);
+
+    PaymentDto payment = await _checkoutClient.PayAsync(order.Id, TestCards.Visa, Guid.NewGuid(), HttpStatusCode.OK);
     _stripe.Track(payment.PaymentIntentId);
 
-    var intent = await _stripe.PaymentIntentAsync(payment.PaymentIntentId);
-    Assert.That((intent.Amount, intent.Currency), Is.EqualTo((expectedMinor, currency.ToLowerInvariant())));
+    PaymentIntent intent = await _stripe.PaymentIntentAsync(payment.PaymentIntentId);
+    Assert.Multiple(() =>
+    {
+        Assert.That(intent.Amount, Is.EqualTo(expectedAmount), "amount in the currency's minor unit");
+        Assert.That(intent.Currency, Is.EqualTo(expectedCurrency), "currency");
+    });
 }
 
 [Test]
-public void Should_ReuseOnePaymentIntent_When_PayIsRetriedWithSameIdempotencyKey()
+[Category("critical")]
+public async Task Should_ReuseOnePayment_When_PayIsRetriedWithTheSameKey()
 {
-    var checkout = new CheckoutClient(AuthToken);
-    var order = checkout.CreateOrder(Orders.TwoMugsIn("EUR"), HttpStatusCode.Created);
-    var key = IdempotencyKey.New();
-    var first = checkout.Pay(order.Id, new PayOrderDto(TestCards.Visa), key, HttpStatusCode.OK);
+    Guid idempotencyKey = Guid.NewGuid();
+    PaymentDto first = await _checkoutClient.PayAsync(_order.Id, TestCards.Visa, idempotencyKey, HttpStatusCode.OK);
     _stripe.Track(first.PaymentIntentId);
 
-    var retried = checkout.Pay(order.Id, new PayOrderDto(TestCards.Visa), key, HttpStatusCode.OK);
+    PaymentDto retried = await _checkoutClient.PayAsync(_order.Id, TestCards.Visa, idempotencyKey, HttpStatusCode.OK);
 
-    Assert.That(retried.PaymentIntentId, Is.EqualTo(first.PaymentIntentId));
+    Assert.That(retried.PaymentIntentId, Is.EqualTo(first.PaymentIntentId), "PaymentIntent of the retried payment");
 }
 
 [TestCase(6800L, "Refunded")]
 [TestCase(1500L, "PartiallyRefunded")]
-public async Task Should_RefundRequestedAmount_When_RefundIsIssued(long refundMinor, string orderStatus)
+[Category("critical")]
+public async Task Should_RefundTheRequestedAmount_When_ARefundIsIssued(long refundMinor, string expectedOrderStatus)
 {
-    var checkout = new CheckoutClient(AuthToken);
-    var order = checkout.CreateOrder(Orders.TwoMugsIn("EUR"), HttpStatusCode.Created);
-    var payment = checkout.Pay(order.Id, new PayOrderDto(TestCards.Visa), IdempotencyKey.New(), HttpStatusCode.OK);
+    PaymentDto payment = await _checkoutClient.PayAsync(_order.Id, TestCards.Visa, Guid.NewGuid(), HttpStatusCode.OK);
     _stripe.Track(payment.PaymentIntentId);
 
-    checkout.Refund(order.Id, new RefundOrderDto(refundMinor), HttpStatusCode.Created);
+    CheckoutOrderDto refundedOrder = await _checkoutClient.RefundAsync(_order.Id, refundMinor, HttpStatusCode.Created);
 
-    var refunds = await _stripe.RefundsForAsync(payment.PaymentIntentId);
+    Refund refund = await _stripe.OnlyRefundOfAsync(payment.PaymentIntentId);
     Assert.Multiple(() =>
     {
-        Assert.That(checkout.GetOrder(order.Id, HttpStatusCode.OK).Status, Is.EqualTo(orderStatus));
-        Assert.That(refunds.Select(refund => (refund.Amount, refund.Status)), Is.EqualTo(new[] { (refundMinor, "succeeded") }));
+        Assert.That(refundedOrder.Status, Is.EqualTo(expectedOrderStatus), "order status");
+        Assert.That(refund.Amount, Is.EqualTo(refundMinor), "amount refunded at Stripe");
+        Assert.That(refund.Status, Is.EqualTo("succeeded"), "refund status");
     });
 }
 ```
@@ -337,29 +378,34 @@ public async Task Should_RefundRequestedAmount_When_RefundIsIssued(long refundMi
 ## 6. Subscriptions with a test clock
 
 The SUT must accept an existing Stripe customer in its test environment (a documented seam), and `stripe listen`
-must forward `invoice.*` events to it (`webhooks.md` §3).
+must forward `invoice.*` events to it (`webhooks.md` §3). The class is shaped like `PayOrderTests`, with a
+`SubscriptionClient` in `[OneTimeSetUp]`.
 
 ```csharp
 [Test]
-public async Task Should_RecordSecondPaidInvoice_When_MonthlySubscriptionRenews()
+[Category("critical")]
+public async Task Should_StayActive_When_TheMonthlyRenewalIsPaid()
 {
-    var start = new DateTime(2026, 1, 1, 9, 0, 0, DateTimeKind.Utc);
-    var clock = await _stripe.StartClockAsync(start);
-    var customer = await _stripe.CustomerOnClockAsync(clock.Id, TestCards.Visa);
-    var subscriptions = new SubscriptionClient(AuthToken);
-    var subscription = subscriptions.Subscribe(new SubscribeDto(customer.Id, Plans.MonthlyPriceId), HttpStatusCode.Created);
+    TestClock clock = await _stripe.StartClockAsync(new DateTime(2026, 1, 1, 9, 0, 0, DateTimeKind.Utc));
+    Customer customer = await _stripe.CustomerOnClockAsync(clock.Id, TestCards.Visa);
+    SubscriptionDto subscription = await _subscriptionClient.SubscribeAsync(customer.Id, Plans.MonthlyPriceId, HttpStatusCode.Created);
 
-    await _stripe.AdvanceClockAsync(clock.Id, start.AddMonths(1).AddHours(2));
+    await _stripe.AdvanceClockAsync(clock.Id, new DateTime(2026, 2, 1, 11, 0, 0, DateTimeKind.Utc));
 
-    var renewed = await Polling.WaitForAsync<SubscriptionDto>(
-        _ => Task.FromResult<SubscriptionDto?>(subscriptions.Get(subscription.Id, HttpStatusCode.OK)),
-        current => current.PaidInvoices == 2,
+    SubscriptionDto renewed = await WaitFor.Async<SubscriptionDto>(
+        async _ => await _subscriptionClient.GetAsync(subscription.Id, HttpStatusCode.OK),
+        current => current.PaidInvoices > 1,
         timeout: TimeSpan.FromSeconds(60),
         interval: TimeSpan.FromSeconds(2));
-    Assert.That(renewed.Status, Is.EqualTo("Active"));
+    Assert.Multiple(() =>
+    {
+        Assert.That(renewed.PaidInvoices, Is.EqualTo(2), "paid invoices after one month");
+        Assert.That(renewed.Status, Is.EqualTo("Active"), "subscription status");
+    });
 }
 ```
 
+- The poll ends at any second paid invoice and the assertion says how many: two charges for one month fail with the count.
 - A clock can only move forward, at most two billing intervals per advance; a renewal invoice stays `draft` for
   about an hour, so advance past that window.
 - Up to three customers per clock. A clock is deleted automatically after 30 days; `CleanUpAsync` deletes it now.

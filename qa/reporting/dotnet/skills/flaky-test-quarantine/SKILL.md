@@ -87,16 +87,16 @@ quarantine.
 ## Move 2 — The documented hotspot
 
 `ci-conventions` allows a per-test retry only for a documented network-flake hotspot. It goes on that
-`[Test]`, never on a fixture, an assembly or the pipeline:
+`[Test]`, never on a fixture, an assembly or the pipeline. The `Description` carries the date and the
+reason, `[AllureIssue]` the ticket:
 
 ```csharp
-[Test]
+[Test(Description = "Retried since 2026-10-10: the payment sandbox cold-starts")]
 [Retry(2)]
 [AllureIssue("PAY-1188")]
-[AllureDescription("Retry: payment sandbox cold starts, 2026-10-10, PAY-1188")]
 public async Task Should_AuthorizePayment_When_CardIsValid()
 {
-    var result = await _gateway.AuthorizeAsync(Cards.Valid().WithAmount(1999).Build());
+    PaymentAuthorization result = await _gateway.AuthorizeAsync(Cards.Valid().WithAmount(1999).Build());
 
     Assert.That(result.Status, Is.EqualTo(AuthStatus.Approved));
 }

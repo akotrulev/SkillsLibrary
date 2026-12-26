@@ -43,14 +43,16 @@ public static class TelemetryLinks
 {
     public static string? UriList(string traceId)
     {
-        var grafana = Environment.GetEnvironmentVariable("GRAFANA_URL");
+        string? grafana = Environment.GetEnvironmentVariable("GRAFANA_URL");
         if (string.IsNullOrWhiteSpace(grafana))
         {
             return null;
         }
-        var tempo = Environment.GetEnvironmentVariable("GRAFANA_TEMPO_UID") ?? "tempo";
-        var loki = Environment.GetEnvironmentVariable("GRAFANA_LOKI_UID") ?? "loki";
-        return string.Join("\r\n",
+
+        string tempo = Environment.GetEnvironmentVariable("GRAFANA_TEMPO_UID") ?? "tempo";
+        string loki = Environment.GetEnvironmentVariable("GRAFANA_LOKI_UID") ?? "loki";
+        return string.Join(
+            "\r\n",
             $"# trace-id {traceId}",
             Explore(grafana, tempo, new { refId = "A", datasource = new { type = "tempo", uid = tempo }, queryType = "traceql", query = traceId }),
             Explore(grafana, loki, new { refId = "A", datasource = new { type = "loki", uid = loki }, expr = $"{{service_name=~\".+\"}} |= \"{traceId}\"" }));
@@ -58,7 +60,7 @@ public static class TelemetryLinks
 
     private static string Explore(string grafana, string datasourceUid, object query)
     {
-        var panes = JsonSerializer.Serialize(new
+        string panes = JsonSerializer.Serialize(new
         {
             a = new { datasource = datasourceUid, queries = new[] { query }, range = new { from = "now-1h", to = "now" } },
         });
@@ -77,13 +79,14 @@ failure:
 [TearDown]
 public void LinkTelemetryOnFailure()
 {
-    var traceId = TestTrace.CurrentTraceId();
+    string traceId = TestTrace.CurrentTraceId();
     TestContext.Out.WriteLine($"trace-id {traceId}");
-    var links = TelemetryLinks.UriList(traceId);
+    string? links = TelemetryLinks.UriList(traceId);
     if (TestContext.CurrentContext.Result.Outcome.Status != TestStatus.Failed || links is null)
     {
         return;
     }
+
     AllureApi.AddAttachment("telemetry", "text/uri-list", Encoding.UTF8.GetBytes(links), ".uri");
 }
 ```

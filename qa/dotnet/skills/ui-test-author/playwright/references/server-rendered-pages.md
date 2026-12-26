@@ -29,32 +29,25 @@ public async Task AddToCartAsync()
 
 ## 2. Assert server-rendered content on the raw HTML
 
-For each route the `rendering_plan` marks `ssg`, `isr`, `ssr` or `ssr-streaming`, a test fetches the route's HTML through `PageHtmlClient` and asserts each `server_rendered_content` item and the `cache` value. A test never calls `Page.APIRequest.GetAsync` itself.
+For each route the `rendering_plan` marks `ssg`, `isr`, `ssr` or `ssr-streaming`, a test fetches the route's HTML through `PageHtmlClient` and asserts each `server_rendered_content` item and the `cache` value. A test never calls `Page.APIRequest.GetAsync` itself. The client is
+[`assets/PageHtmlClient.cs`](../assets/PageHtmlClient.cs), and [`assets/RenderingTests.cs`](../assets/RenderingTests.cs)
+is the finished class for a personalised route. For a public one:
 
 ```csharp
-public sealed class PageHtmlClient(IAPIRequestContext request)
-{
-    public async Task<PageHtml> GetAsync(string route)
-    {
-        var response = await request.GetAsync(route);
-        var body = await response.TextAsync();
-        var markup = Regex.Replace(body, "<script[\\s\\S]*?</script>", string.Empty, RegexOptions.IgnoreCase);
-        return new PageHtml(response.Status, response.Headers.GetValueOrDefault("cache-control", string.Empty), markup);
-    }
-}
-
 [Test]
 public async Task Should_ContainProductName_When_ProductPageIsServerRendered()
 {
-    var html = await _pageHtml.GetAsync("/products/trail-shoe");
+    PageHtml html = await _pageHtmlClient.GetAsync("/products/trail-shoe");
+
     Assert.That(html.Markup, Does.Contain("Trail Shoe"), "raw HTML of /products/trail-shoe");
 }
 
 [Test]
 public async Task Should_BeSharedCacheable_When_ProductPageIsCdnPublic()
 {
-    var html = await _pageHtml.GetAsync("/products/trail-shoe");
-    Assert.That(html.CacheControl, Does.Match(@"s-maxage=\d+"));
+    PageHtml html = await _pageHtmlClient.GetAsync("/products/trail-shoe");
+
+    Assert.That(html.CacheControl, Does.Match(@"s-maxage=\d+"), "Cache-Control of /products/trail-shoe");
 }
 ```
 

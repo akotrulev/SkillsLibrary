@@ -87,7 +87,7 @@ public class PriceCalculatorBenchmarks
     [GlobalSetup]
     public void CreateLines()
     {
-        var random = new Random(Seed);
+        Random random = new(Seed);
         _lines = Enumerable.Range(0, LineCount)
             .Select(_ => new OrderLineBuilder().WithQuantity(random.Next(1, 20)).WithUnitPrice(random.Next(1, 500)).Build())
             .ToList();

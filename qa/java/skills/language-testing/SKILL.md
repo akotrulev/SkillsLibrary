@@ -51,7 +51,7 @@ hardcoded literal.**
 
 - Java 21 + Gradle (Kotlin DSL); Playwright for Java and TestNG at the pins in the **Versions** table of
   `qa/java/skills/ui-test-author/playwright/SKILL.md` (this skill pins nothing)
-- Every browser class **extends J1's `BaseTest`**: a context per **test method**, failure evidence, `BASE_URL`,
+- Every browser class **extends the suite's `BaseTest`**: a context per **test method**, failure evidence, `BASE_URL`,
   `parallel="classes"`. The locale and time zone go in the class's **`contextOptions()`** override
   (`setLocale` / `setTimezoneId`), so every test gets a fresh context in its locale — never a context opened once
   per class and shared by its tests
@@ -114,51 +114,57 @@ public record LocaleUnderTest(Locale locale, String timezoneId) {
   (`localStorage`, a `?lng=` query, a cookie) is told in the class's `@BeforeMethod` — e.g.
   `page.addInitScript("localStorage.setItem('lng', '" + tag + "')")` before the page object navigates.
 - One `@BeforeMethod` per class builds the page objects; tests never call `page` directly.
+- The rule under test is "the shop speaks the visitor's language", proven on one page (`references/details.md` §1), not once per
+  string: whether every string is translated is the static diff's job (§4b), and one screen's look is a manual case.
 
 ## 2. Date / number / currency — assert via ICU4J, zone pinned, clock frozen (idea #2)
 
 ```java
+@Feature("Languages")
 public class FormattingI18nTest extends BaseTest {
-    private static final Instant ORDER_PLACED = Instant.parse("2026-03-14T09:00:00Z");
-    private final LocaleUnderTest lut = LocaleUnderTest.GERMAN;
+    private static final LocaleUnderTest GERMAN = LocaleUnderTest.GERMAN;
+    private static final Instant PLACED_AT = Instant.parse("2026-03-14T23:30:00Z");
     private CartPage cartPage;
     private OrderPage orderPage;
 
     @Override
     protected Browser.NewContextOptions contextOptions() {
-        return lut.contextOptions();
+        return GERMAN.contextOptions();
     }
 
     @BeforeMethod(alwaysRun = true)
-    public void createPages() {
-        page.clock().setFixedTime(ORDER_PLACED.plus(Duration.ofDays(2)).toString());
+    public void freezeTimeAndCreatePages() {
+        page.clock().setFixedTime(PLACED_AT.toString());
         cartPage = new CartPage(page);
         orderPage = new OrderPage(page);
     }
 
-    @Test
-    public void Should_FormatCartTotalAsLocaleCurrency_When_LocaleIsGerman() {
+    @Test(groups = {"i18n", "regression"})
+    public void Should_NameTheMissingAmount_When_TheCartIsBelowFreeDelivery() {
+        String missingAmount = LocalFormats.euros(new BigDecimal("1234.50"), GERMAN);
+
         cartPage.open();
 
-        NumberFormat currency = NumberFormat.getCurrencyInstance(lut.locale());
-        currency.setCurrency(Currency.getInstance("EUR"));
-        assertThat(cartPage.total()).hasText(currency.format(CartFixtures.TOTAL_EUR));
+        assertThat(cartPage.deliveryNote())
+                .hasText(Catalog.t("cart.untilFreeDelivery", GERMAN.locale(), Map.of("amount", missingAmount)));
     }
 
-    @Test
-    public void Should_FormatOrderDateForLocaleAndZone_When_LocaleIsGerman() {
-        orderPage.open(OrderFixtures.PLACED_ORDER_ID);
+    @Test(groups = {"i18n", "regression"})
+    public void Should_ShowTheCustomersOwnDate_When_TheOrderIsPlacedNearMidnight() {
+        String placedOn = LocalFormats.longDate(PLACED_AT, GERMAN);
 
-        DateFormat date = DateFormat.getDateInstance(DateFormat.LONG, lut.locale());
-        date.setTimeZone(TimeZone.getTimeZone(lut.timezoneId()));
-        assertThat(orderPage.placedOn()).hasText(date.format(Date.from(ORDER_PLACED)));
+        orderPage.open("ord-1");
+
+        assertThat(orderPage.placedOn()).hasText(placedOn);
     }
 }
 ```
 
+- The amount missing from the cart (EUR 1,234.50) and the order's placement instant come from the test's data seed. 23:30 UTC
+  on the 14th is the 15th in Berlin, so a page that prints the server's date fails.
+- `LocalFormats` (`references/details.md`) formats with ICU4J for the locale and time zone under test.
 - `page.clock().setFixedTime(...)` runs **before** the page loads, so "2 days ago", "today" and expiry banners
-  render against a known instant (`emulation-and-mobile-web.md` §6). The seeded order and cart come from
-  fixtures, never literals in the test.
+  render against a known instant (`emulation-and-mobile-web.md` §6).
 - Many locales use **non-breaking** / **narrow-no-break** spaces inside formatted numbers — a copy-pasted
   literal uses a normal space and fails. Asserting against ICU means an icu4j upgrade updates both sides
   together. There is no test that compares ICU output to a typed string: that would test ICU, not the app.
@@ -168,44 +174,41 @@ public class FormattingI18nTest extends BaseTest {
 A **real RTL locale** (`ar`), not a `direction: rtl` CSS toggle. Two behaviours, two tests:
 
 ```java
+@Feature("Languages")
 public class RtlI18nTest extends BaseTest {
-    private AppShell appShell;
-    private Geometry geometry;
+    private AppShellPage appShellPage;
 
     @Override
     protected Browser.NewContextOptions contextOptions() {
-        return LocaleUnderTest.ARABIC.contextOptions().setViewportSize(1280, 720);
+        return LocaleUnderTest.ARABIC.contextOptions();
     }
 
     @BeforeMethod(alwaysRun = true)
-    public void createPages() {
-        appShell = new AppShell(page);
-        geometry = new Geometry(page);
+    public void openShell() {
+        appShellPage = new AppShellPage(page);
+        appShellPage.open();
     }
 
-    @Test
-    public void Should_DeclareRtlDirection_When_LocaleIsArabic() {
-        appShell.open();
-
-        assertThat(appShell.document()).hasAttribute("dir", "rtl");
+    @Test(groups = {"i18n", "regression"})
+    public void Should_DeclareRightToLeft_When_TheLocaleIsArabic() {
+        assertThat(appShellPage.document()).hasAttribute("dir", "rtl");
     }
 
-    @Test
-    public void Should_PlaceNavigationOnTheRight_When_LocaleIsArabic() {
-        appShell.open();
-        assertThat(appShell.navigation()).isVisible();
+    @Test(groups = {"i18n", "regression"})
+    public void Should_PlaceNavigationOnTheRight_When_TheLocaleIsArabic() {
+        ScreenSide side = appShellPage.navigationSide();
 
-        assertThat(geometry.centerX(appShell.navigation())).as("navigation centre x").isGreaterThan(640.0);
+        Assert.assertEquals(side, ScreenSide.RIGHT, "side of the main navigation");
     }
 }
 ```
 
-`Geometry.centerX(locator)` returns `box.x + box.width / 2` from `boundingBox()`; it measures, the test asserts.
-The viewport is fixed in `contextOptions()`, so half its width is a known number.
+`navigationSide()` waits for the navigation, then says on which half of the viewport its centre is (`references/details.md`);
+it measures, the test asserts.
 
 ## Deep-dive reference
 
-`references/details.md` — **read it when the task touches them**: **1. Locale-pinned UI text** (a locale class
+`references/details.md` — **read it when the task touches them**: **the page objects and `LocalFormats`**; **1. Locale-pinned UI text** (a locale class
 and a `@Factory` locale matrix); **3. Pseudo-localization**; **4b. Translation-key coverage**; **ICU plurals**.
 
 ## Anti-patterns
@@ -220,7 +223,7 @@ and a `@Factory` locale matrix); **3. Pseudo-localization**; **4b. Translation-k
   `I18nBaseTest`). State leaks between tests and the order matters. *Fix:* extend `BaseTest`; locale in
   `contextOptions()`; a context per test.
 - **A vacuous layout assertion** (`hasCSS("margin-inline-start", ".+")` matches any value). *Fix:* assert where
-  the element is (`Geometry`), or the attribute that drives it (`dir="rtl"`).
+  the element is (`navigationSide()`), or the attribute that drives it (`dir="rtl"`).
 - **Faking RTL with a CSS toggle.** *Fix:* a real RTL locale.
 - **Only checking that keys *exist*.** *Fix:* presence **and** non-empty **and** no orphans **and** identical
   `{placeholders}`.

@@ -21,7 +21,7 @@ domain. The rules behind it are `automation.md`, `api.md`, `bdd.md` and `db-veri
 | UI, one screen's rule | [`OrdersTests.cs`](../ui-test-author/playwright/assets/OrdersTests.cs) | A page object with control components, data seeded through a client, web-first assertions. |
 | Journey | [`BookingJourneyTests.cs`](../ui-test-author/playwright/assets/BookingJourneyTests.cs) | A goal across screens, its steps in the body, the effect read back through the client. |
 
-The API shapes share [`BaseApiClient`](assets/Clients/BaseApiClient.cs) (exact status, strict deserializing),
+The API shapes share [`BaseApiClient`](assets/Clients/BaseApiClient.cs) (the identity's header, exact status, strict deserializing),
 [`OrderClient`](assets/Clients/OrderClient.cs) (raw and typed overloads) and
 [`BaseApiTest`](assets/Support/BaseApiTest.cs) (what a test registers is deleted after it).
 

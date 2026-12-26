@@ -20,7 +20,6 @@ dependencies {
     testImplementation("com.fasterxml.jackson.core:jackson-databind:2.22.4")
     testImplementation("com.fasterxml.jackson.datatype:jackson-datatype-jsr310:2.22.4")
     testImplementation("org.testng:testng:7.12.0")
-    testImplementation("org.assertj:assertj-core:3.27.7")
     testImplementation("io.qameta.allure:allure-testng:3.0.0")
     testImplementation("io.qameta.allure:allure-rest-assured:3.0.0")
 }
@@ -36,10 +35,19 @@ val envKeys: Set<String> = Properties()
     .apply { file("src/test/resources/env.properties").inputStream().use { load(it) } }
     .stringPropertyNames()
 
+val tiersLeftOut = mapOf(
+    "smoke" to listOf("critical", "regression"),
+    "critical" to listOf("regression"),
+    "regression" to emptyList(),
+)
+val tier = providers.gradleProperty("tier").getOrElse("regression")
+
 tasks.test {
     useTestNG {
         suites("testng.xml")
+        excludeGroups("flaky", *tiersLeftOut.getValue(tier).toTypedArray())
     }
+    outputs.upToDateWhen { false }
     envKeys.forEach { key -> System.getProperty(key)?.let { systemProperty(key, it) } }
 }
 

@@ -29,11 +29,11 @@ a test body. Read the reference for the layer you are writing before any code.
 | To prove | Drive | Assert |
 |---|---|---|
 | A good card pays the order | the SUT's pay endpoint with `pm_card_visa` | `200`, order `Paid`, PaymentIntent `succeeded`, amount = order total in minor units |
-| A decline is surfaced, not swallowed | one `@DataProvider` row per decline token | `402`, the decline code, order `PaymentFailed`, PaymentIntent `last_payment_error.decline_code` |
+| A declined card leaves the order unpaid | one `@DataProvider` row per decline token | `402`, the decline code, order `PaymentFailed`, PaymentIntent `last_payment_error.decline_code` |
 | SCA is requested | `pm_card_authenticationRequired` | PaymentIntent `requires_action`; the challenge itself in the UI suite |
 | The 3DS challenge completes or fails | the checkout page with `4000002760003184` | confirmation or the app's error, then the PaymentIntent status |
 | A retried request does not double-charge | the same `Idempotency-Key` twice | one PaymentIntent id |
-| Refund / partial refund | the SUT's refund endpoint | order status, the Refund objects' amounts and status |
+| Refund / partial refund | the SUT's refund endpoint | order status, the one Refund object's amount and status |
 | The webhook applies once | a signed event delivered twice | `200` twice, one side effect |
 | A forged webhook is rejected | an event signed with the wrong secret | `400`, no side effect |
 | A subscription renews | a test clock advanced one period | the SUT's subscription state after the clock is `ready` |

@@ -16,7 +16,7 @@ Severity tags, explicit types and "the codebase wins" as in `automation.md`. Ele
 - `AutomationId` is unique among siblings only: containers carry their own id, rows are found inside them and re-resolved on each call, never from `GetDesktop()`. *major*
 - Every window overrides `VerifyWindowLoaded()` on one landmark id, its only assertion; elements stay private, never exposed as an `AppiumElement` or `AutomationElement`. *major*
 - Platform differences live in a locator map, not an `if` on `PLATFORM`. *major*
-- Waits are `BaseWindow.Wait` or FlaUI's `Retry.WhileNull`, implicit wait zero; no `UntilInputIsProcessed`. *blocker*
+- Waits are `BaseWindow.Wait` or FlaUI's `Retry.Find`, implicit wait zero; no `UntilInputIsProcessed`. *blocker*
 - A window is a scope: switch to it before finding an id (`desktop-window-objects`). *major*
 - One driver (or one `UIA3Automation` and `Application`) per fixture, an instance field made in `[OneTimeSetUp]` and released in `[OneTimeTearDown]`; `NumberOfTestWorkers` is 1 (one Mac2 session, exclusive Windows focus). *major*
 - Options come from `Env.Required`, `appium:`-prefixed for additional options; no credentials or app paths in source. *blocker*

@@ -88,7 +88,7 @@ Start from the assets: copy them, rename the root namespace, and keep their shap
 
 ## Rules
 
-The standards this skill's output must meet are the qa-dotnet rule files, not a list here: `automation.md`, `page-objects.md`, `web-ui.md` and `test-data.md` for seeded and reference data. Read the project's copy in `.claude/rules/qa-dotnet/`, or the plugin's in `qa/dotnet/skills/rules/` when the project has not installed them (`/qa-dotnet:rules` does). Where they and this skill's recipes disagree, the rule files win.
+The standards this skill's output must meet are the qa-dotnet rule files, not a list here: `automation.md`, `page-objects.md`, `web-ui.md` and `test-data.md` for seeded and reference data. Read the project's copy in `.claude/rules/qa-dotnet/`, or the plugin's in `qa/dotnet/skills/rules/` when the project has not installed them (`/qa-dotnet:rules` does). Where they and this skill's recipes disagree, the rule files win. A finished example of each shape is in [`test-shapes`](../../test-shapes/SKILL.md): read it before the first test.
 
 ## Mechanics the rules rely on
 
@@ -98,7 +98,31 @@ The standards this skill's output must meet are the qa-dotnet rule files, not a 
 - The `Visible` property (1.63) instead of `:visible`; `FrameLocator` / `ContentFrame` for iframes; `AddLocatorHandlerAsync` for overlays that may appear; `Expect(locator, "message")` (1.60) where the record or user matters. `ILocator` has no `.Text`; that is Selenium's `IWebElement`.
 - A slow state raises the matcher's timeout (`ToBeVisibleAsync(new() { Timeout = 15_000 })`) or sets `ExpectTimeout` once in the runsettings.
 - Categories tag the area and the one tier (`[Category("login")]`, then `smoke`, `critical` or `regression` per `qa/manual/suite-tiers`), `[AllureFeature]` on the class; a journey is one test shaped by `references/journey-tests.md`.
-- An API call inside a UI test asserts the exact status with the body as the message: `Assert.That(created.Status, Is.EqualTo(201), await created.TextAsync())`, never `res.Ok` or `ToBeOKAsync()`.
+- An API call inside a UI test goes through a client that asserts the exact `HttpStatusCode` with the body as the message (`assets/BaseApiClient.cs`), never `res.Ok` or `ToBeOKAsync()`.
+
+## A link that opens a new tab
+
+The page method that clicks also waits for the tab, and returns the page object of the new one. The click runs inside the wait, so the
+tab cannot open before anyone listens:
+
+```csharp
+public async Task<InvoicePage> OpenInvoiceAsync()
+{
+    IPage invoiceTab = await _page.RunAndWaitForPopupAsync(() => _invoiceLink.ClickAsync());
+    return new InvoicePage(invoiceTab);
+}
+```
+
+```csharp
+InvoicePage invoicePage = await _orderPage.OpenInvoiceAsync();
+
+await Expect(invoicePage.Number, "number of the invoice").ToHaveTextAsync("INV-2026-0042");
+```
+
+- The test never holds an `IPage` of its own and never reads `Context.Pages[1]`.
+- Both tabs stay usable: Playwright acts on a page without switching to it. The new tab is in the same context, so it is signed in and
+  sees `Context.RouteAsync` mocks; a `Page.RouteAsync` mock belongs to the first tab only.
+- On a failure the trace holds both tabs. `BaseTest`'s screenshot and video show the first one only.
 
 ## Generation steps
 

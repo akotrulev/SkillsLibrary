@@ -65,7 +65,7 @@ Ask at most 2–3; infer the rest from the build file and existing fixtures.
 
 ## Deep-dive reference
 
-These sections live in `references/details.md` — **read it when the task touches them**: **Templates** — config, the cached providers, `Tokens`, the RestAssured client, **signed-in browser state from a token** (`TokenAuthSetup`), device-code, and the TestNG tests.
+These sections live in `references/details.md` — **read it when the task touches them**: **Templates** — config, the cached providers, `Tokens`, the API client, **signed-in browser state from a token** (`TokenAuthSetup`), and device-code.
 
 ## Rules
 
@@ -79,7 +79,7 @@ These sections live in `references/details.md` — **read it when the task touch
 
 ### Caching & expiry
 - Fetch a token **once per suite** and cache it for `getExpiresIn()`. Refresh ~60s early (skew). Never fetch per test.
-- **Never sleep-poll.** For device-code, `Thread.sleep(interval)` at the server-dictated cadence and back off on `slow_down`; for the other grants there's nothing to poll.
+- **Never sleep-poll.** The device-code poll is Awaitility with the server-dictated `interval`, longer after each `slow_down`; for the other grants there's nothing to poll.
 - Guard the refresh with `synchronized` so TestNG parallel tests don't stampede the token endpoint.
 
 ### Secrets
@@ -87,13 +87,14 @@ These sections live in `references/details.md` — **read it when the task touch
 - Never log a token. Treat the access token as a secret in flight.
 
 ### Stashing
-- API tests: inject the provider into the client; add the `Authorization: Bearer <token>` header (RestAssured `.header(...)`).
+- API tests: the test class takes the token from `Tokens.M2M` or `Tokens.TEST_USER` and gives it to the client's constructor. A client never mints one.
+- A test proves what the identity may do, never that the token works: a `200` with a valid token is no test.
 - UI tests: the signed-in state follows `qa/java/skills/ui-test-author/playwright/references/lifecycle.md` §6 — a `@BeforeSuite` `TokenAuthSetup` mints the token once, writes it where the SPA reads it at the `BASE_URL` origin, checks the app accepted it, and saves **one state file per role** under `build/.auth/`; each signed-in class picks its role with `setStorageStatePath(...)` in its `contextOptions()` override of `BaseTest`. Never a login or a token seed per test, never a second base class.
 - Storage state carries cookies and `localStorage` (IndexedDB only with `setIndexedDB(true)` [1.51]) — never `sessionStorage` or an in-memory token cache.
 
 ### What NOT to do
 - No token fetch per test, no uncached `requestToken`/`login` in a loop.
-- No fixed `Thread.sleep` except the *server-dictated* device-code interval.
+- No `Thread.sleep`, for the device-code interval either.
 - No ROPG against a production tenant or with real user credentials.
 - No secret or token in source, logs, or committed fixtures.
 - No reading secrets in a static initializer — it breaks tests that don't need them.
@@ -102,6 +103,6 @@ These sections live in `references/details.md` — **read it when the task touch
 
 1. Read the build file (`build.gradle.kts`) and existing test fixtures for house style and TestNG conventions.
 2. Confirm `com.auth0:auth0` is a test dependency (and `com.microsoft.playwright:playwright` if seeding UI state).
-3. Confirm the env vars are wired into the test environment (CI secret store / run config), **not** committed: `AUTH0_DOMAIN`, `AUTH0_AUDIENCE`, `AUTH0_M2M_CLIENT_ID/SECRET`, and for ROPG `AUTH0_ROPG_CLIENT_ID`, `AUTH0_TEST_USERNAME/PASSWORD`, `AUTH0_REALM`.
-4. Generate `Auth0Config.java`, `CachedTokenProvider.java` + the two providers, `Tokens.java`, plus the consumer wiring (API client header and/or `TokenAuthSetup` listed in `testng.xml`, and the `contextOptions()` override on each signed-in class).
-5. Run the cache unit tests anywhere (offline); run the live token tests with the secrets present.
+3. Confirm the env vars are wired into the test environment (CI secret store / run config), **not** committed: `AUTH0_DOMAIN`, `AUTH0_AUDIENCE`, `AUTH0_M2M_CLIENT_ID/SECRET`, and for ROPG `AUTH0_ROPG_CLIENT_ID`, `AUTH0_TEST_USERNAME/PASSWORD`, `AUTH0_REALM`; for the device flow `AUTH0_DEVICE_CLIENT_ID`.
+4. Generate `Auth0Config.java`, `CachedTokenProvider.java` + the two providers, `Tokens.java`, plus the consumer wiring (the test class's sign-in and/or `TokenAuthSetup` listed in `testng.xml`, and the `contextOptions()` override on each signed-in class).
+5. Run one test per grant with the secrets present. The plumbing gets no tests of its own.

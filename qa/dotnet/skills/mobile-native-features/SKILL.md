@@ -57,9 +57,16 @@ namespace AppiumTests.Support.Native;
 
 public sealed class NativeFeatures(AppiumDriver driver)
 {
-    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
     private const int UnenrolledFingerprintId = 99;
     private const string PermissionDenyButtonId = "com.android.permissioncontroller:id/permission_deny_button";
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
+
+    public ScreenOrientation Orientation
+    {
+        set => driver.Orientation = value;
+    }
+
+    private bool IsIos => driver is IOSDriver;
 
     public void OpenDeepLink(string url, string appIdentifier) =>
         driver.ExecuteScript("mobile: deepLink", new Dictionary<string, object>
@@ -107,7 +114,7 @@ public sealed class NativeFeatures(AppiumDriver driver)
 
     public string Clipboard()
     {
-        var base64 = (string?)driver.ExecuteScript("mobile: getClipboard", new Dictionary<string, object> { ["contentType"] = "plaintext" });
+        string? base64 = (string?)driver.ExecuteScript("mobile: getClipboard", new Dictionary<string, object> { ["contentType"] = "plaintext" });
         return Encoding.UTF8.GetString(Convert.FromBase64String(base64 ?? string.Empty));
     }
 
@@ -125,13 +132,6 @@ public sealed class NativeFeatures(AppiumDriver driver)
             .Until(_ => driver.FindElements(By.XPath($"//*[contains(@text, '{text}')]")).FirstOrDefault(row => row.Displayed))!
             .Click();
     }
-
-    public ScreenOrientation Orientation
-    {
-        set => driver.Orientation = value;
-    }
-
-    private bool IsIos => driver is IOSDriver;
 }
 ```
 
@@ -147,7 +147,7 @@ public void Should_OpenOrderDetails_When_OrderLinkIsOpened()
 {
     new NativeFeatures(Driver).OpenDeepLink("myapp://orders/A-1001", "com.example.shop");
 
-    var details = new OrderDetailsPage(Driver);
+    OrderDetailsPage details = new(Driver);
     details.VerifyPageLoaded();
     Assert.That(details.OrderNumber(), Is.EqualTo("A-1001"), "order shown by the deep link");
 }
@@ -168,7 +168,7 @@ public void Should_OpenOrderDetails_When_OrderLinkIsOpened()
 [Test]
 public void Should_ShowManualLocationPrompt_When_LocationIsDenied()
 {
-    var map = new MapPage(Driver);
+    MapPage map = new(Driver);
     map.TapUseMyLocation();
 
     new NativeFeatures(Driver).DismissIosAlert();
@@ -187,7 +187,7 @@ There is no sensor in CI. Enroll on the device, trigger the prompt from your scr
 [Test]
 public void Should_ReachDashboard_When_FingerprintIsApproved()
 {
-    var login = new LoginPage(Driver);
+    LoginPage login = new(Driver);
     login.TapBiometricSignIn();
 
     new NativeFeatures(Driver).ApproveFingerprint(1);
@@ -198,7 +198,7 @@ public void Should_ReachDashboard_When_FingerprintIsApproved()
 [Test]
 public void Should_ShowPinFallback_When_FingerprintIsRejected()
 {
-    var login = new LoginPage(Driver);
+    LoginPage login = new(Driver);
     login.TapBiometricSignIn();
 
     new NativeFeatures(Driver).RejectFingerprint();

@@ -13,12 +13,14 @@ Skill paths below resolve against `${CLAUDE_PLUGIN_ROOT}` in an installed plugin
 
 ## Every run, before writing anything
 
-1. **Read the rules.** `.claude/rules/qa-java/` in the project: the core file `qa-java.md`, plus each path-scoped file the task touches. When the project has none, read `qa/java/skills/rules/` and tell the user `/qa-java:rules` installs them. They also auto-load, but only with the result of the first Read/Write/Edit of a matching file. Where a skill and a rule file disagree, the rule file wins.
+1. **Read the rules.** `.claude/rules/qa-java/` in the project: the core file `qa-java.md`, plus each path-scoped file the task touches (`qa-java-suite.md` and `qa-java-lint.md` for `testng.xml` and the build). When the project has none, read `qa/java/skills/rules/` and tell the user `/qa-java:rules` installs them. They also auto-load, but only with the result of the first Read/Write/Edit of a matching file. Where a skill and a rule file disagree, the rule file wins.
 2. **Orient.** Load `engineering/agent-orientation-cache` and run its gate on `docs/agent-context/qa-ui-java.md` (TRUST / DELTA / FULL, one line). Derive only what it leaves open: the JDK, Playwright Java or Selenium and its version, Gradle or Maven; the seams to reuse (page objects and the base-page convention, `data-testid` coverage and the `missing-testids.md` state, auth and storage-state setup, fixtures, network-stub and tagging conventions); how the suite is run and against which environment. `data-testid` coverage is never trusted from the cache: the app can add or drop one with no commit in this repo.
 3. **Confirm the suite is green** (`./gradlew build`, then the suite) before you change anything. Red on arrival is a finding to report, not yours to absorb.
 4. **Read two or three representative files** (a page object, the base test, the build) and match the project's conventions over the skills' defaults.
 
 Ask as many clarifying questions as needed. A test-first `Q` task loads `qa/_shared/test-first`: red on the placeholder screen is the expected result.
+
+**What gets a test.** A supplied case, one to one, unless its `Type` says ` · manual`. What you propose yourself is a rule or a journey (`qa-java.md`, "What is automated"), never one screen's rendering or a field's message, or paging and sorting; name what you left out.
 
 ## A URL or an HTML page as input
 
@@ -37,7 +39,7 @@ The Playwright MCP server must be registered as `page-objects-from-url` "Prerequ
 |---|---|---|---|
 | 0 | Scaffold *(only when no project exists)* | `ui-project-setup` | Build clean on JDK 21; browsers installed; build, `testng.xml` and `BaseTest` from `ui-test-author/playwright/assets/`; `Env` and `env.properties` in place; the login smoke green |
 | 1 | Foundations | `page-object-design`, `evidence-capture` + `references/playwright.md`, `page-objects-from-url` (URL or HTML input), `test-data-builder`, `test-login-tokens` (if auth: seed sessions by API), `browser-cloud-setup` (on a cloud grid) | Build clean, no warnings; one smoke journey green through the page objects |
-| 2 | Author | `ui-test-author/playwright` (or `ui-test-author/selenium` on a Selenium suite), `network-mocking`, `data-driven-testing` | Suite green; every planned journey or TC-ID maps to a tagged test or is deferred with a reason |
+| 2 | Author | `test-shapes` *(first: what a finished test looks like)*; `ui-test-author/playwright` (or `ui-test-author/selenium` on a Selenium suite), `network-mocking`, `data-driven-testing` · a journey: `ui-test-author/playwright/references/journey-tests.md` | Suite green; every planned journey or TC-ID maps to a tagged test or is deferred with a reason |
 | 3 | Specialized layers (each only if in scope) | visual: `visual-regression` (or its `percy` / `applitools` references) · breakpoints: `responsive-testing` · a11y: `accessibility-testing` · locales: `language-testing` · DB state: `db-testing/connection` · email flows: `email-testing` · throttling and offline: `network-mocking` · analytics and consent: `analytics-testing` · checkout: `payment-testing` · WebMCP tools: `qa/_shared/webmcp-testing` + `references/java.md` | Suite green with the new layers; visual baselines committed knowingly |
 | 4 | Review | `ui-test-author/review`; `qa/_shared/change-coverage-review` *(when the input is a PR or diff)* | No blocker or major left |
 
@@ -61,7 +63,7 @@ Mode: BUILD | FIX | EXTEND — <one line>
 Stack: Java <release> / TestNG + <Playwright <version> | Selenium <version>> / <Gradle | Maven>   Rules: project | plugin copy (not installed)
 Orientation: <cache verdict>
 Changed: <path> — <one line each>
-Journeys: <n automated, n deferred and why>; missing-testids.md: <rows added or upgraded>
+Journeys: <n automated, n deferred and why>; left out: <what — where it is proven instead>; missing-testids.md: <rows added or upgraded>
 Failure class and sweep (fix): <product defect | test defect | flake — root cause; siblings fixed or listed>
 Gate evidence: <the Gate: line's commands and results, including coverage>
 Orientation cache: created | updated

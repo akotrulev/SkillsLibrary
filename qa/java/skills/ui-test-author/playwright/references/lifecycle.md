@@ -38,13 +38,12 @@ class is one thread, so split a large class by feature.
 |---|---|
 | `@BeforeClass launchBrowser` | `Playwright.create()`, the test-id attribute, then `newBrowser(playwright)` — by default `chromium().launch(launchOptions())` headless unless `HEADED=1` |
 | `@BeforeMethod openContext` | A new context from `contextOptions()` plus `BASE_URL` and the raw-video folder; tracing started; a new page |
-| `@AfterMethod closeContext` | Failure evidence, then `context.close()`, then the video (§5) |
+| `@AfterMethod closeContext` | Failure evidence, the registered records deleted or kept (§7), then `context.close()`, then the video (§5) |
 | `@AfterClass closeBrowser` | `playwright.close()`, which closes the browser |
 
 - **Inheritance order is guaranteed.** TestNG runs `@Before…` methods from the highest superclass down and
   `@After…` methods in reverse. A test class's own `@BeforeMethod` (building page objects, seeding data)
-  therefore sees an open page, and its own `@AfterMethod` (deleting seeded data) runs before `BaseTest`
-  closes the context.
+  therefore sees an open page, and an `@AfterMethod` of its own runs before `BaseTest` closes the context.
 - **Every configuration method is `alwaysRun = true`.** Without it, a run filtered by group
   (`useTestNG { includeGroups("smoke") }`) skips the ungrouped `BaseTest` hooks and every test fails on a
   null `page`.
@@ -114,7 +113,9 @@ removes the raw recording from `build/playwright-videos/`. Each kept file is als
 **The order inside `closeContext` is fixed:**
 
 1. Read `page.video()` and keep the reference — the page is gone after step 3.
-2. On failure, the screenshot (needs the live page) and `tracing().stop(setPath)` (needs the context).
+2. On failure, the screenshot (needs the live page) and `tracing().stop(setPath)` (needs the context), then the
+   kept records are logged. On a pass the records the test registered are deleted, through `page.request()`,
+   which needs the context too.
 3. `context.close()`. The video is written only when the context closes.
 4. On failure, `video.saveAs(path)`. **Java's `saveAs` throws until the page or context is closed**, unlike
    Node.
@@ -138,61 +139,55 @@ Screencasts, HAR, aria snapshots in traces and deliberate recordings belong to
 Sign in once per suite run and reuse the state in every signed-in class. The file is rewritten on every run,
 so it never goes stale, and it lives under `build/`, so it is never committed.
 
-```java
-public class AuthSetup {
-    public static final Path USER_STATE = Path.of("build", ".auth", "user.json");
+The class is [`../assets/AuthSetup.java`](../assets/AuthSetup.java): it signs in through `LoginPage`, asserts the
+greeting, and writes `AuthSetup.USER_STATE`. A signed-in class points at the file:
 
-    @BeforeSuite(alwaysRun = true)
-    public void saveSignedInState() {
-        try (Playwright playwright = Playwright.create()) {
-            BrowserContext context = playwright.chromium().launch()
-                    .newContext(new Browser.NewContextOptions().setBaseURL(BaseTest.requiredEnv("BASE_URL")));
-            Page page = context.newPage();
-            new LoginPage(page).signIn(new Credentials(BaseTest.requiredEnv("E2E_USER"), BaseTest.requiredEnv("E2E_PASSWORD")));
-            assertThat(new HomePage(page).greeting()).isVisible();
-            context.storageState(new BrowserContext.StorageStateOptions().setPath(USER_STATE));
-        }
-    }
+```java
+@Override
+protected Browser.NewContextOptions contextOptions() {
+    return new Browser.NewContextOptions().setStorageStatePath(AuthSetup.USER_STATE);
 }
 ```
 
 - It sits in the `support` package beside `BaseTest` and is listed in `testng.xml` as a `<class>` next to
   the `<packages>` entry.
-- Its `Playwright` is created and closed inside the one method, so the thread rule holds even though
-  `@BeforeSuite` runs on its own thread.
+- `saveSignedInState` creates and closes its own `Playwright`, so the thread rule holds even though
+  `@BeforeSuite` runs on its own thread. The `try` sits there because the style check allows none in a hook.
 - The assertion before `storageState` waits for the sign-in to finish; saving straight after the click
   saves a signed-out state.
-- A second role is a second state file written by the same method, chosen in that class's
+- A second role is a second call of that method with its account and state file, chosen in that class's
   `contextOptions()`. A signed-out class does not override `contextOptions()`.
 
 ## 7. API-seeded data
 
-A record a test needs is created through the API in the test class's own `@BeforeMethod` and deleted in its
-`@AfterMethod`, which run inside the `BaseTest` hooks (§2). `page.request()` shares the context's base URL
-and cookies.
+A record a test needs is created in the test class's own `@BeforeMethod`, through a client in the `clients`
+package, and registered for deletion with `BaseTest`'s `cleanup`. The client is built on `page.request()`,
+which shares the context's base URL and cookies.
 
 ```java
-private String orderLocation;
-
 @BeforeMethod(alwaysRun = true)
-public void seedOrder() {
-    APIResponse created = page.request().post("/api/orders",
-            RequestOptions.create().setData(Map.of("sku", "SKU-" + UUID.randomUUID(), "qty", 1)));
-    assertThat(created.status()).as(created.text()).isEqualTo(201);
-    orderLocation = created.headers().get("location");
-}
+public void seedOrderAndOpenOrders() {
+    OrdersClient ordersClient = new OrdersClient(page.request());
+    orderNumber = "ORD-" + UUID.randomUUID();
+    String orderLocation = ordersClient.create(new NewOrder(orderNumber, PLACED_ON, "Pending"));
+    cleanup.register("order " + orderNumber, () -> ordersClient.delete(orderLocation));
 
-@AfterMethod(alwaysRun = true)
-public void deleteOrder() {
-    APIResponse deleted = page.request().delete(orderLocation);
-    assertThat(deleted.status()).as(deleted.text()).isEqualTo(204);
+    ordersPage = new OrdersPage(page);
+    ordersPage.goTo();
 }
 ```
 
-The status is asserted exactly with AssertJ, the body as the description. Never
-`assertThat(response).isOK()`, which accepts any 2xx and prints nothing useful.
+- **The status is asserted in the client**, exactly and with the body in the message
+  (`assets/BaseApiClient.java`). Never `assertThat(response).isOK()`, which accepts any 2xx and prints nothing
+  useful.
+- **Deleted on a pass, kept on a failure.** `closeContext` calls `cleanup.deleteAll()` after a pass; after a
+  failure `cleanup.keepAll()` logs what was left, for investigation. Names are unique per run (the UUID above), so
+  kept records never collide.
+- **A deletion that fails is a configuration failure**: TestNG reports it and skips the rest of the class.
+- **A request body is written by Playwright's own Gson**, from the record's component names. It ignores
+  `@JsonProperty`, so the component is named as the API names the field. A `LocalDate` goes out as an ISO date.
 
-Three patterns sit beside create-and-delete (`qa-java-data.md`):
+Two patterns sit beside create-and-delete (`qa-java-data.md`):
 
 - **Read-only reference data.** A search or filter test may read curated records the environment already
   holds. The test (or its feature) names them, never changes them, and asserts the result is not empty before
@@ -200,21 +195,6 @@ Three patterns sit beside create-and-delete (`qa-java-data.md`):
 - **Pre-clean.** A record with a fixed name (a promotion code, a unique email) may be left over by a crashed
   run. The class's `@BeforeMethod` removes it first through a seeder that deletes every match it finds
   (`promotionSeeder.deleteAllNamed("SPRING-SALE")`), not through a UI sequence; teardown still deletes it.
-- **Keep on failure.** Teardown deletes what a passing test created and logs what a failed one left, for
-  investigation. Names must be unique per run (the UUID above) so kept records never collide. The pass/fail
-  check is the teardown registry's legal branch, not a test-body branch:
-
-```java
-@AfterMethod(alwaysRun = true)
-public void deleteOrderWhenPassed(ITestResult result) {
-    if (result.isSuccess()) {
-        APIResponse deleted = page.request().delete(orderLocation);
-        assertThat(deleted.status()).as(deleted.text()).isEqualTo(204);
-    } else {
-        LOG.log(System.Logger.Level.WARNING, "Kept order {0} from failed {1}", orderLocation, result.getName());
-    }
-}
-```
 
 ## 8. Commands
 

@@ -32,7 +32,7 @@ the SDK surface changes.
 >    (`qa-java:data-driven-testing` mechanics), not copy-pasted test methods.
 > 3. **Targeting rules are tested via the evaluation context.** "Beta users get the new checkout" is a *rule*,
 >    not a constant — so the test feeds **user/segment attributes** through the `EvaluationContext` (OpenFeature)
->    / `LDContext` (LaunchDarkly) and asserts the right variation lands for a matching context, a non-matching
+>    / `LDContext` (LaunchDarkly) and asserts the right behaviour lands for a matching context, a non-matching
 >    context, **and the fallthrough/default** (the forgotten third case). With `TestData` the *real* LaunchDarkly
 >    evaluation engine runs your rule — you're testing the targeting semantics, not a hand-rolled stub of them.
 > 4. **Flag lifecycle is part of the discipline.** A kill-switch only earns its name if flipping it **mid-flight**
@@ -56,7 +56,7 @@ the SDK surface changes.
 
 ## Stack
 
-- Java 21, Gradle (Kotlin DSL), **TestNG** (the global default Java runner) + **AssertJ** + **Allure TestNG**
+- Java 21, Gradle (Kotlin DSL), **TestNG** (the global default Java runner) + **Allure TestNG**
 - **OpenFeature** — `dev.openfeature:sdk` — the vendor-neutral API the *production code* talks
   (`Client.getBooleanValue/getStringValue/...`), plus the built-in test spine:
   `dev.openfeature.sdk.providers.memory.InMemoryProvider` + `Flag.builder()`
@@ -67,13 +67,11 @@ the SDK surface changes.
 - Layout: `src/test/java/flags/` (the flag tests), `src/test/java/support/flags/` (the `FlagFixture`)
 
 ```kotlin
-// build.gradle.kts (excerpt)
 dependencies {
-    testImplementation("dev.openfeature:sdk:1.20.2")                                   // includes InMemoryProvider
-    testImplementation("com.launchdarkly:launchdarkly-java-server-sdk:7.4.1")          // includes TestData
+    testImplementation("dev.openfeature:sdk:1.20.2")
+    testImplementation("com.launchdarkly:launchdarkly-java-server-sdk:7.4.1")
     testImplementation("com.launchdarkly:launchdarkly-openfeature-serverprovider:1.1.1")
-    testImplementation("org.testng:testng:7.10.2")
-    testImplementation("org.assertj:assertj-core:3.26.3")
+    testImplementation("org.testng:testng:7.12.0")
     testImplementation("io.qameta.allure:allure-testng:3.0.0")
 }
 ```
@@ -95,14 +93,13 @@ when the flag is missing or the provider isn't ready. That default is a *contrac
 branch. Test it by evaluating a key the fixture never defined.
 
 ```java
-@Test
-public void shouldFallBackToTheSafeLegacyPathWhenTheFlagIsUnknown() {
-    Client flags = new FlagFixture("checkout").client();         // NO flags pinned at all
+@Test(groups = {"checkout", "critical"})
+public void Should_UseTheClassicCheckout_When_TheFlagIsUnknown() {
+    CheckoutService checkoutService = new CheckoutService(new FlagFixture().client());
 
-    CheckoutService checkout = new CheckoutService(flags);
+    Checkout checkout = checkoutService.start("sku-1", Customers.FREE);
 
-    // The code default (false → classic) drives the behavior — the safe branch, asserted explicitly.
-    assertThat(checkout.startCheckout("sku-1").flow()).isEqualTo("classic-checkout");
+    Assert.assertEquals(checkout.flow(), "classic-checkout", "flow when no flag is defined");
 }
 ```
 
@@ -128,14 +125,16 @@ behavior* (this skill) vs a *dependency fault* behind it (`qa-java:failure-injec
 - **Asserting only "no error" on the off-row.** The legacy branch has its *own* contract. *Fix:* the off-row
   asserts the legacy behavior as specifically as the on-row asserts the new one.
 - **Hand-rolling a targeting stub instead of testing the rule.** `when(flags.isEnabled(any())).thenReturn(true)`
-  bypasses the targeting semantics entirely. *Fix:* feed attributes through the `EvaluationContext` / `LDContext`
-  and let the (in-memory or real-LD) engine evaluate; assert matching, non-matching, **and fallthrough** (idea #3).
+  bypasses the targeting semantics entirely. *Fix:* pin the rule, call the code under test as a
+  customer of each kind, and assert what each gets: matching, non-matching, **and fallthrough** (idea #3).
+- **Evaluating the flag in the test itself.** `flags.getBooleanValue("new-checkout", …)` against a rule the test
+  wrote proves the fixture. *Fix:* the application evaluates; the test asserts its behaviour.
 - **Forgetting the fallthrough/default cases.** Targeting bugs live where no rule matches — and the *code default*
   is a separate, third state. *Fix:* one assertion per case: match / no-match / fallthrough; plus the
   unknown-flag test for the code default.
 - **Flag state leaking between tests.** A `@Test` that pins `new-checkout=on` in a shared singleton poisons every
-  test after it — order-dependent failures. *Fix:* fresh fixture per test (`@BeforeMethod`), domain-scoped
-  OpenFeature clients (the global `OpenFeatureAPI` is shared state — scope it), close `LDClient`s in teardown.
+  test after it — order-dependent failures. *Fix:* fresh fixture per test, each with a domain of its own
+  (the global `OpenFeatureAPI` is shared state), close `LDClient`s in teardown.
 - **`if (flagEnabled) { assert A } else { assert B }` inside one test.** Conditional logic in tests is banned —
   and it means the test passes no matter which branch ran. *Fix:* the parameterized matrix: one row per state,
   each with its own expected value.
@@ -171,7 +170,7 @@ degradation assertion borders `qa-java:failure-injection-testing` (flag flip vs 
   dependencies that lack one.
 - **Kill-switches get a lifecycle test**: on → flip via `td.update(...)` (or `updateFlags`) mid-flight → assert
   the degradation path engages without a restart.
-- **Flag state never leaks between tests**: fresh fixture per test, domain-scoped OpenFeature clients (the
+- **Flag state never leaks between tests**: fresh fixture per test, an OpenFeature domain per fixture (the
   `OpenFeatureAPI` singleton is shared state), `LDClient.close()` in teardown. Tests run alone, in any order.
-- **The flag client is constructor-injected** into the code under test — never a static lookup. TestNG +
-  AssertJ; `setProviderAndWait` (not the non-blocking set) so the first evaluation never races initialization.
+- **The flag client is constructor-injected** into the code under test — never a static lookup.
+  `setProviderAndWait` (not the non-blocking set) so the first evaluation never races initialization.
