@@ -1,0 +1,5 @@
+M:System.Threading.Thread.Sleep(System.Int32);Advance a FakeTimeProvider
+M:System.Threading.Thread.Sleep(System.TimeSpan);Advance a FakeTimeProvider
+M:System.Threading.Tasks.Task.Delay(System.Int32);Advance a FakeTimeProvider
+M:System.Threading.Tasks.Task.Delay(System.TimeSpan);Advance a FakeTimeProvider
+T:Microsoft.EntityFrameworkCore.InMemoryDbContextOptionsExtensions;Use the real engine in the integration lane

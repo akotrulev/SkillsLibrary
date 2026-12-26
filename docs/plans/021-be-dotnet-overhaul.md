@@ -9,7 +9,8 @@
 - **The agent decides on facts** (volume, read/write ratio, latency, staleness), can read official documentation, says
   what it assumed and what it did not verify, and has an eval suite that shows whether the plugin helps.
 
-**Status:** Nothing is built. Next: `S1`. Every finding in §1 marked "run" was reproduced on 2026-12-26 with SDK
+**Status:** `S1` is built: the sample guard and the persistence samples. Next: `S2`. The guard covers `database-code` only;
+41 fences of the other skills still have no source until `S3`. Every finding in §1 marked "run" was reproduced on 2026-12-26 with SDK
 10.0.405, EF Core 10.0.16, Npgsql EF 10.0.4 and PostgreSQL 18; the others are readings of the files.
 
 **Test design:** none. The plan serves no stories: it changes skill text, one agent, manifest entries and repo tools.
@@ -455,6 +456,16 @@ second file to read in the cases that need it.
 **D10 — No feature flags, SignalR or gRPC.** No project using the plugin is known to need them, and each is a skill to
 keep current. They are added when a project does.
 
+**D11 (2026-12-26, S1) — SQL Server has its own reference file, and `query-shapes.md` starts in S1.** §4.1 asked for both
+engines side by side; that did not fit in `SKILL.md`, and a task needs one engine only. `SKILL.md` shows PostgreSQL and
+sends a SQL Server project to `references/sql-server.md`, whose samples use their own small context. The N+1 and
+compiled-query samples moved to `references/query-shapes.md`, which P1 was to create and now extends. Cost: a SQL Server
+project reads two files.
+
+**D12 (2026-12-26, S1) — `OnModelCreating` filters configurations by namespace.** One sample assembly holds several
+contexts, and `ApplyConfigurationsFromAssembly` alone would pull each one's entities into all the others. The filter is
+in the shown sample too, with its reason. Cost: one more line for a project with one context.
+
 ---
 
 ## Answered questions (2026-12-26)
@@ -492,6 +503,14 @@ Every task works in this repo, in `docs`, and runs alone: all of them add to the
 - Database tests: a lost update throws; a transaction commits under the retry policy; a decimal keeps its digits; keyset pages have no gap or repeat; `ExecuteUpdate` with a stale version changes no row.
 
 **Not in S1:** new index guidance (P1); the other skills' samples (S2, S3).
+
+**As built (2026-12-26):**
+- **The guard:** `tools/dotnet-sample-check.py` and `tools/test_dotnet_sample_check.py` (42 passed). It also treats `cs` and `c#` fences as C#. With no `--file` it found all 54 fences of the scope before the rewrite.
+- **The solution:** `tools/dotnet-samples/Samples.slnx`, 0 warnings, on EF Core 10.0.16, Npgsql EF 10.0.4, NUnit 5.0.0, Testcontainers 4.17.0. `BannedSymbols*.txt` are the two blocks of `dotnet-lint.md`, copied.
+- **The skill:** `database-code/SKILL.md` body is 13,767 characters (13,842 in §1). New: `references/sql-server.md` (`rowversion`, ids, keyset) and `references/query-shapes.md` (children, compiled queries), see D11. CHECK prints `OK` for the three.
+- **Tests:** 5 unit and 11 database tests pass in `tests/Samples.Tests/Persistence/`. The database tests asked for are in `OrdersDatabaseTests.cs`. Broken on purpose in a scratch copy, these made a test fail: the precision, the keyset's second column, the execution strategy, the version in the `Where`, and a column name on `xmin`.
+- **SQL Server, measured once and not kept as a test:** SQL Server 2022, 200,000 rows, page at row 75,000: 3 logical reads with the bounded form, 6 with the plain `OR`. An older version 7 id can sort after a newer one in `uniqueidentifier`.
+- **Unverified:** no test fails when `ChangeTracker.Clear()` is removed, because `ReplaceAsync` adds its entity again on each attempt; the reason given in the text is EF's documented behaviour. The `dotnet ef` commands were read in Microsoft's documentation, not run. The plan of the order list is not asserted (P1).
 
 ### S2 — Pattern and unit-test samples, plain handlers, supported versions
 
@@ -721,46 +740,7 @@ start.
 | user, after E1 | — | the user | E1 | G1 | the metered eval run (D7): one case first, then all |
 | user, after G1 | — | the user | G1 | none | update the plugin, restart, rerun `/be-dotnet:rules` in each project |
 
-Landed: none. Live below: S1, S2, S3, P1, P2, P3, A1, A2, A3, R1, R2, E1, G1.
-
-### S1 — The sample guard, and persistence samples that work (general-purpose, docs)
-
-````
-Depends on: none
-Agent: general-purpose · Stack: docs
-
-You are improving the be-dotnet plugin of this repo, from docs/plans/021-be-dotnet-overhaul.md ("this plan").
-
-Deliverable: `python3 tools/dotnet-sample-check.py --file backend/dotnet/skills/database-code/SKILL.md` exits 0 against a solution that builds without warnings, and its database tests pass on PostgreSQL.
-
-Read, in this order:
-1. this plan's §1.1, §3, §4.1, D4, D5
-2. `backend/dotnet/skills/database-code/SKILL.md`, whole
-3. `backend/dotnet/skills/rules/dotnet-persistence.md`, `dotnet-lint.md`, `dotnet.md`
-4. `tools/test_skill_lint.py`, its first 60 lines, for the house form of a tool test
-
-Build:
-- Create `tools/dotnet-samples/` and `tools/dotnet-sample-check.py` with its pytest file, as in §3.
-- Rewrite every sample of `backend/dotnet/skills/database-code/SKILL.md` per §4.1 (gaps 1, 2, 7, 9, 10, 11, 15, 16, 31, 43, 51).
-- Database tests: a lost update throws; a transaction commits under the retry policy; a decimal keeps its digits; keyset pages have no gap or repeat; `ExecuteUpdate` with a stale version changes no row.
-
-Traps:
-- `database-code/SKILL.md` is 13,842 of 16,000 characters and P1 adds to it: move what does not fit to `references/`, do not grow it.
-- Eliding with `// ...` fails the check by design. Shorten the compiled file instead.
-- `ValueTuple.Create` in the keyset sample is needed: a tuple literal does not compile in an expression tree.
-- A `BannedSymbols.txt` built from the lint table will reject samples of S2 and S3 later. That is wanted.
-- Testcontainers starts its own PostgreSQL. Never stop or reuse a container you did not start; others run on this machine.
-
-Not in this task: new index guidance (P1); the other skills' samples (S2, S3).
-
-Gate (own tests only, never the unfiltered suite): `python3 -m pytest tools/test_dotnet_sample_check.py -q`; CHECK on `database-code/SKILL.md`; BUILD; UNIT and DB for `Persistence`; LINT.
-CHECK, BUILD, UNIT, DB and LINT are the commands defined in this plan's §3.
-Work that no check covers is reported as unverified. Look up any API, version or limit on its official page before you write it.
-
-Commit message: be-dotnet: persistence samples that compile, and a check that keeps them so
-
-Close out per the plan's "Close-out — every task" before you stop.
-````
+Landed: S1. Live below: S2, S3, P1, P2, P3, A1, A2, A3, R1, R2, E1, G1.
 
 ### S2 — Pattern and unit-test samples, plain handlers, supported versions (general-purpose, docs)
 
@@ -787,7 +767,9 @@ Traps:
 - `unit-testing/SKILL.md` is over 16,000 characters with its frontmatter: cut before you add.
 - The Windows line in `CLAUDE.md` is already right. So is `[PersistentState]` (net8/9) under Blazor: leave both.
 - Say `out of support`, never `unsupported by this plugin`: a net8 project is still served.
-- Look package versions up on NuGet; the numbers in your memory are old.
+- Look package versions up on NuGet; the numbers in your memory are old. S1 found NUnit 5.0.0 current, working with NUnit3TestAdapter 6.4.0 and NUnit.Analyzers 4.16.0 in `tools/dotnet-samples`.
+- In NUnit 5 `Assert.ThrowsAsync` returns a `Task`: without `await` the build fails (CS4014, NUnit2059). In NUnit 4 it returns the exception. The text must fit both majors.
+- `Samples.Persistence` already has `Order.Place(customerId, currency, exchangeRate, lines, now)`, `OrdersDbContext` and `NewOrderLine`. Reuse them or keep yours in a namespace of their own; `OrdersDbContext` loads only configurations of its own namespace (D12).
 
 Not in this task: auth and telemetry files (S3); the checklist (R2); the agent file (R1); any other plugin (§6).
 
@@ -849,17 +831,20 @@ Deliverable: `database-code` tells the agent to name a supporting index for each
 
 Read, in this order:
 1. this plan's §1.1 rows 10 and 11, §4.4, D5, D8, D9
-2. `backend/dotnet/skills/database-code/SKILL.md`, whole
+2. `backend/dotnet/skills/database-code/SKILL.md` and its `references/query-shapes.md` and `references/sql-server.md`, whole
 3. `backend/dotnet/skills/rules/dotnet-persistence.md`
 4. `data/postgresql/references/indexing.md` and `data/sqlserver/references/indexing.md`, to point to and not repeat
 5. `backend/go/skills/database-code/references/query-shapes.md`, for the form of such a file
 
 Build:
-- Add the five-step procedure to `database-code/SKILL.md` and the samples to `references/query-shapes.md` (gaps 12–14, 16, 17).
+- Add the five-step procedure to `database-code/SKILL.md` and extend `references/query-shapes.md` with the missing samples (gaps 12–14, 16, 17). S1 created that file with child projection and compiled queries; keep both (D11).
 - Add the two rules of §4.4 to `rules/dotnet-persistence.md`.
-- Database test: the plan of the order list uses the composite index; unit tests assert the `ToQueryString()` text of the keyset query.
+- Database test: the plan of the order list uses the composite index; a unit test asserts the `ToQueryString()` text of the PostgreSQL keyset query (`InvoicesModelTests` has the SQL Server one).
 
 Traps:
+- The body of `database-code/SKILL.md` is 13,767 of 16,000 characters. The composite index is in `OrderConfiguration` and explained there: do not repeat it.
+- `OrdersDatabase` in `tests/Samples.Tests/Persistence/` starts the PostgreSQL container; reuse it.
+- `SKILL.md` recommends an idempotent script and, below it, `CREATE INDEX CONCURRENTLY`. Npgsql may wrap idempotent statements in a `DO` block, where `CONCURRENTLY` is refused. Check it, and say which of script or bundle carries such a migration.
 - A planner ignores an index on a small table. Seed enough rows and run `ANALYZE` before asserting on a plan.
 - `CREATE INDEX CONCURRENTLY` fails inside the transaction EF opens for a migration.
 - `dotnet-persistence.md` has about 430 characters left.
