@@ -9,18 +9,20 @@
 - **The agent decides on facts** (volume, read/write ratio, latency, staleness), can read official documentation, says
   what it assumed and what it did not verify, and has an eval suite that shows whether the plugin helps.
 
-**Status:** `S1`, `S2`, `S3`, `P1`, `P2`, `P3`, `A1`, `A2`, `A3`, `R1`, `R2` and `E1` are built: the sample guard, every sample the plugin had, auth and
-telemetry included, from code that compiles, the index procedure with the missing query shapes, the `caching` skill with
-its rule file, the `performance` skill with six analyzer rules, the `api` skill with a whole service host and the
-secure-coding samples, the `concurrency` skill with a tested outbox, the `money-and-time` skill with the tenant and
-audit samples, the agent that decides on facts, with a read-only reviewer beside it, and an audit checklist, a manifest text, a catalog and a
-`README.md` that match all of it, and an eval suite of eight cases that has not run. Next: `G1`, and the metered eval run, which the user starts (D7). Built but unverified: whether the plugin helps, and whether the graders judge real answers correctly, because no eval has run; that an audit with the new rows finds what they describe,
-because none was run; that the agent behaves as its text says and can start the reviewer, because no session has loaded either; that a request passes the `api` host's pipeline as its text
-says, because no kept test sends one (seen once, `A1`); the text's claims about .NET 8, 9 and 11, because the samples are compiled on .NET 10 only; what the text says about brokers
-and schedulers, because no test runs one; that signals and log lines arrive in Tempo, Prometheus and Loki,
-because no test runs a Collector; and what the text says about container images without time zone data and about
-PgBouncer, because neither was run. Every finding in §1 marked "run" was reproduced on 2026-12-26 with SDK
-10.0.405, EF Core 10.0.16, Npgsql EF 10.0.4 and PostgreSQL 18; the others are readings of the files.
+**Status:** Landed 2026-12-26: S1, S2, S3, P1, P2, P3, A1, A2, A3, R1, R2, E1 and G1. Every C# sample of `be-dotnet` and its two telemetry skills is an
+excerpt of code that compiles (`tools/dotnet-samples`, 471 tests), and `tools/dotnet-sample-check.py` fails when one is not. The plugin has five new
+skills (`caching`, `performance`, `api`, `concurrency`, `money-and-time`), an index procedure, tenant and audit samples, an agent that decides on facts, a
+read-only reviewer, an audit checklist that matches the rules, and an eval suite. All 64 rows of §1 are closed: 63 by a change, row 64 left out on purpose (D10). §5 passes on the tree merged with `master`.
+**Two plans have the number 021:** this one and `021-fe-react-overhaul.md`. Both are cited by number in commits and files, so both keep it; cite them by file name.
+**Unverified:**
+- **Whether the plugin helps.** The eval suite has not run, so there are no scores, and nothing shows that its graders judge a real answer correctly (D7).
+- **The two agents.** No session has loaded `be-dotnet` in its new form or `be-dotnet-reviewer`: neither routing, nor the start of the reviewer, nor the rules for unattended runs and for stopping was seen. No audit has run with the new checklist.
+- **Other frameworks and engines.** The samples are compiled on .NET 10 only; what the text says about .NET 8, 9 and 11 was read. No kept test runs on SQL Server.
+- **What no test runs:** a request through the pipeline of the `api` host (seen once, A1), a real Auth0 tenant, Cognito pool, Collector, Tempo, Prometheus or Loki, a message broker, Quartz, Hangfire, PgBouncer, and a container image without time zone data.
+- Each As built note lists its own smaller items under **Unverified**.
+
+**For the owner:** start the metered eval run, one case first (`backend/dotnet/evals/README.md`, "Run it"); push, update the plugin, restart, and run `/be-dotnet:rules` again in each project. What was left for later is §6.
+**Evidence for §1:** the findings marked "run" were reproduced on 2026-12-26 with SDK 10.0.405, EF Core 10.0.16, Npgsql EF 10.0.4 and PostgreSQL 18; the others are readings of the files.
 
 **Test design:** none. The plan serves no stories: it changes skill text, one agent, manifest entries and repo tools.
 The checks are the sample project (§3), the repo's lint scripts and the sweep in §5.
@@ -645,6 +647,10 @@ the plugin, so both are `with-only`. `net8-project` has only the first: its rule
 The other prompts say that there is no shell. The other reading grants it everywhere; without network each build would fail and cost turns. Cost: seven
 cases never show the agent building or testing.
 
+**D48 (2026-12-26, G1) — The merge with `master` is left uncommitted for the queue.** The close-out asks for three commits: the work, the merge and the
+deleted prompt. The queue forbids a task to commit and commits everything once, so the merge was made with `--no-commit` and its commit carries all
+three, as in the fe-react plan. Cost: the sweep's own changes stand inside a merge commit.
+
 ---
 
 ## Answered questions (2026-12-26)
@@ -962,6 +968,24 @@ Every task works in this repo, in `docs`, and runs alone: all of them add to the
 
 **Not in G1:** new guidance; the follow-ups of §6.
 
+**As built (2026-12-26):**
+- **§5 ran whole twice**, before the merge with `master` and on the merged tree. No check failed in either run, and no test moved between them. Second run: CHECK with no `--file` prints `OK`; BUILD from scratch has 0 warnings; 471 sample tests pass, `Database` included, in 41 s; `plugin-surface-check` and `qa-version-check` print `OK`; `skill-lint` has 0 findings; `pytest tools/` passes 150 (137 before the merge).
+- **`token-audit` is down to three violations** (`qa-java`, `product`, `be-java`): the merge removed `fe-react`'s.
+- **Text sweeps, no hit:** `8/9 supported`, `8-9 supported`, `IClock`, `SetDbStatementForText`, `What NOT to do`.
+- **Text sweeps, each hit right:**
+  - `DateTime.UtcNow` and `Guid.NewGuid`: the text that forbids them (`rules/dotnet.md:51`, `rules/dotnet-lint.md:28,59,62`, `unit-testing/SKILL.md:96-97`, checklist G31 and M2), and `evals/net8-project/fixture.sh:72`, the code that case asks to change.
+  - `RecordException`: the option of the ASP.NET Core, HTTP and SqlClient instrumentations, which is current (`opentelemetry-dotnet/SKILL.md:44,47,71,82`), and the net8 form of the call (checklist L9, `standards-audit/SKILL.md:50`).
+  - `smoke`: a unit test that the container resolves the root (`unit-testing/SKILL.md:62`), not a check by hand.
+- **§1, row by row.** No row lacked its evidence. Under `backend/dotnet/skills/` unless a longer path is given:
+  - 1 `database-code/SKILL.md:122` and `references/sql-server.md:15` · 2 `database-code/SKILL.md:244` · 3 `cognito/SKILL.md:74` · 4 `pattern-writer/SKILL.md:142` · 5 `auth0/SKILL.md:211` · 6 and 39 `observability/opentelemetry-dotnet/SKILL.md:48,77` · 7 `database-code/SKILL.md:118` · 8 `pattern-writer/SKILL.md:91` · 9 `database-code/SKILL.md:112` and `opentelemetry-dotnet/SKILL.md:106` · 10 `database-code/SKILL.md:127` · 11 `database-code/SKILL.md:177`, measured in `query-shapes.md:66-69`
+  - 12–14 `database-code/SKILL.md:154`, `query-shapes.md:14,33,45`, `rules/dotnet-persistence.md:20-21` · 15 `database-code/SKILL.md:72` · 16–17 `query-shapes.md:77-250` · 18–21 `caching/SKILL.md`, `rules/dotnet-caching.md:13-28`, checklist O1–O16 · 22 `auth0/SKILL.md:139-140` and the same in `cognito` · 23–24 `performance/SKILL.md:46-86` · 25–27 `performance/SKILL.md:120-229`, `rules/dotnet-lint.md:23,30-33`
+  - 28, 30 `concurrency/SKILL.md:34-221` · 29 `concurrency/references/outbox-and-messaging.md:17-261`, `concurrency/SKILL.md:139,182,230` · 31 `database-code/SKILL.md:221` · 32–33, 63 `api/SKILL.md:77-201` and `service-skeleton.md:205-320` · 34 `auth0/SKILL.md:72`, `cognito/SKILL.md:103` · 35 `service-skeleton.md:34,57-58` · 57 `service-skeleton.md` · 58 `outbox-and-messaging.md:214-294`, `concurrency/SKILL.md:160` · 59, 62 `database-code/references/tenancy-and-audit.md:67,109,149,197` · 60 `money-and-time/SKILL.md:33-248` · 61 `secure-coding.md:16-224`
+  - 36–37 `backend/dotnet/agents/be-dotnet.md:34` and `pattern-guide/references/decision-guides.md:14-61` · 38 be-dotnet's `description` in `marketplace.json` and the table that ends `pattern-guide/SKILL.md` · 45 `backend/dotnet/evals/` · 46 `be-dotnet.md:36`, `be-dotnet-reviewer.md` · 47 `be-dotnet.md:25` · 48 `be-dotnet.md:4,38` · 49 `be-dotnet.md:52` · 50 its `## Report` block · 51 `be-dotnet.md:51` and `database-code/SKILL.md:273` · 52 `be-dotnet.md:53` · 53 `decision-guides.md:73,108` · 54 the rule files · 55 `be-dotnet.md:3` · 56 `be-dotnet.md:12`
+  - 40 checklist A3 and the version line of each skill · 41 `pattern-guide/SKILL.md:138` · 42 `unit-testing/SKILL.md:33-39` · 43 the empty sweeps above and `BannedSymbols` in the sample solution · 44 `structured-logging-dotnet/SKILL.md:48-50`, checklist L6 · 64 left out (D10)
+- **The merge** (`92bbcd1c`) conflicted in `CLAUDE.md` and `README.md` only; both sides' lines are kept. `tools/plugin-eval.py` is there. It is not committed here (D48).
+- **Changed by this task:** `CONTRIBUTING.md`, "Evals", names both suites; `evals/README.md` names this plan by its file, since two have the number; the Windows line of `CLAUDE.md` lost "(this deviates from the .NET 10 / 8–9 line above for desktop apps)", which `S2` had made untrue.
+- **Not re-checked:** the `As built` notes' own measurements, and the 83 command files and 95 registrations of §6, which still differ from the numbers in `CLAUDE.md` and the catalog.
+
 ---
 
 ## Close-out — every task
@@ -1021,42 +1045,4 @@ start.
 | user, after E1 | — | the user | E1 | G1 | the metered eval run (D7): one case first, then all; the commands are in `backend/dotnet/evals/README.md` |
 | user, after G1 | — | the user | G1 | none | update the plugin, restart, rerun `/be-dotnet:rules` in each project |
 
-Landed: S1, S2, S3, P1, P2, P3, A1, A2, A3, R1, R2, E1. Live below: G1.
-
-### G1 — The whole sweep, and filing the plan (general-purpose, docs)
-
-````
-Depends on: E1
-Agent: general-purpose · Stack: docs
-
-You are improving the be-dotnet plugin of this repo, from docs/plans/021-be-dotnet-overhaul.md ("this plan").
-
-Deliverable: Every check of §5 is green in one run, every row of §1 has its evidence, and this plan is in `docs/plans/implemented/`.
-
-Read, in this order:
-1. this plan's §1, §5, §6 and every `As built` note
-2. the files each row of §1 names, at the lines its task's note gives
-
-Build:
-- Run §5 whole, fix each failure with the narrowest command, rerun what failed, then run §5 whole once more.
-- Write the final `Status:` with what stays unverified: no session has loaded the two agents, the evals have not run.
-- File the plan per the close-out.
-
-Traps:
-- A failure that moves between runs is an isolation defect in the sample tests: fix it, do not retry it.
-- A text-sweep hit may be right (a `csharp bad` fence, a note on an old project, the `RecordException` option of the OpenTelemetry instrumentations, which is current). Explain it, do not delete it to be green.
-- `standards-audit/references/conformance-checklist.md` names forbidden forms on purpose, in its columns "Violation looks like" and "Find it with": `DateTime.UtcNow` and `Guid.NewGuid` (M2, G31), `RecordException` for net8 (L9). Those hits are explained, not removed.
-- `backend/dotnet/evals/` is inside the text sweeps: `Guid.NewGuid` in `net8-project/fixture.sh` is the code that case asks to change. Explain it, do not remove it. No eval is started here (D7); if `backend/dotnet/evals/RESULTS.md` exists by then, take its scores into the final `Status:`.
-- `master` moved on 2026-12-26: it holds another plan 021, `docs/plans/implemented/021-fe-react-overhaul.md`, and `022-how-tests-are-written.md`. Both 021 are cited by number in commits and files, so keep this name and say in the final `Status:` that two plans have it. On that day a trial merge conflicted in `CLAUDE.md` and `README.md` only.
-- The merge brings `tools/plugin-eval.py` and its tests, on which `backend/dotnet/evals/README.md` relies: check that the script is there. It also brings `CONTRIBUTING.md` "Evals", which says that only `fe-react` has a suite: add be-dotnet's. `fe-react`'s `token-audit` violation should be gone after it.
-- `README.md` and `docs/skills-catalog.md` are outside the text sweeps of §5 item 4; `8-9 supported` in them belongs to `qa-dotnet` (§6).
-
-Not in this task: new guidance; the follow-ups of §6.
-
-Gate (the whole set, twice at most in full): §5, items 1 to 5.
-Work that no check covers is reported as unverified. Look up any API, version or limit on its official page before you write it.
-
-Commit message: docs: 021 swept and filed
-
-Close out per the plan's "Close-out — every task" before you stop.
-````
+All thirteen tasks have landed; no prompt blocks remain.

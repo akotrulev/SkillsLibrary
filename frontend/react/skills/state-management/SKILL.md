@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # React — State Management
 
-Picks the right state primitive for the job. House style: **local first, lift only when shared, Context for cross-cutting non-frequent client state, TanStack Query (or RSC/Server Actions) for server state, Zustand for global client state when needed, Redux Toolkit only when the team's already on it.** React 19 + TypeScript strict; Next.js App Router primary (RSC changes *where* state lives), Vite SPA fallback.
+Picks the right state primitive for the job. House style: **local first, lift only when shared, Context for cross-cutting non-frequent client state, TanStack Query (or RSC/Server Actions) for server state, Zustand for global client state when needed, Redux Toolkit only when the team's already on it.** React 19 + TypeScript strict; Next.js App Router primary (RSC changes *where* state lives), Vite SPA fallback. On React 18, `use(Context)` is `useContext(Context)` and `<Context value>` is `<Context.Provider value>`.
 
 ## Inputs needed
 
@@ -53,34 +53,30 @@ Stale unless refreshed Always current
 Needs caching          Doesn't need caching
 ```
 
-**Don't store server data in Redux / Zustand / Context.** That re-invents caching, refetch, invalidation, and optimistic updates — and always loses against the tools built for it. On the App Router, the *first* answer for server state is **not a client library at all**: fetch in a Server Component and pass props; mutate with a Server Action and `revalidate`. Reach for TanStack Query when a **Client Component** needs client-side caching/refetch/optimism. [`data-fetching`](../data-fetching/SKILL.md) owns the fetch mechanics; this skill owns *which bucket the state belongs in*.
+**Don't store server data in Redux / Zustand / Context.** That re-invents caching, refetch and invalidation. On the App Router, the *first* answer for server state is **not a client library at all**: fetch in a Server Component and pass props; mutate with a Server Action that invalidates the read. Reach for TanStack Query when a **Client Component** needs client-side caching/refetch/optimism. [`data-fetching`](../data-fetching/SKILL.md) owns the fetch mechanics; this skill owns *which bucket the state belongs in*.
 
-```tsx
-// ✅ Client-side server state via TanStack Query (a Client Component that needs caching)
-'use client';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-
-export function useOrders(customerId: string) {
-  return useQuery({
-    queryKey: ['orders', customerId],
-    queryFn: () => api.get(`/orders?customerId=${customerId}`),
-    staleTime: 30_000,
-  });
-}
+```ts
+// src/features/orders/useCreateOrder.ts
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { requestJson } from '@/lib/request-json';
+import { OrderSchema, type CreateOrderInput } from './order.schema';
+import { ordersQueries } from './orders.queries';
 
 export function useCreateOrder() {
-  const qc = useQueryClient();
+  const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (cmd: CreateOrder) => api.post('/orders', cmd),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['orders'] }),
+    mutationFn: (order: CreateOrderInput) =>
+      requestJson('/api/orders', OrderSchema, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(order),
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ordersQueries.all }),
   });
 }
 ```
 
-```tsx
-// ✅ Client state via useState / Zustand / Context — never server data
-const [isMenuOpen, setMenuOpen] = useState(false);
-```
+The matching read, its key factory and the request helper are in `data-fetching`. The new order never passes through a client store: the list is invalidated and refetched.
 
 ## useState / useReducer
 
@@ -92,10 +88,10 @@ type CartAction =
   | { type: 'remove'; id: string }
   | { type: 'clear' };
 
-function cartReducer(state: CartItem[], action: CartAction): CartItem[] {
+function cartReducer(items: CartItem[], action: CartAction): CartItem[] {
   switch (action.type) {
-    case 'add':    return [...state, action.item];
-    case 'remove': return state.filter(i => i.id !== action.id);
+    case 'add':    return [...items, action.item];
+    case 'remove': return items.filter((item) => item.id !== action.id);
     case 'clear':  return [];
   }
 }
@@ -106,102 +102,94 @@ function cartReducer(state: CartItem[], action: CartAction): CartItem[] {
 
 ## Context — for cross-cutting client state
 
-Use for state that's read by many components, written rarely (theme, current user, locale, feature flags), and app- or feature-wide.
+Use for state that's read by many components, written rarely (theme, density, locale, feature flags), and app- or feature-wide. The hook throws outside its provider, so a missing provider fails with its name instead of as an `undefined` further down.
 
-```tsx
-'use client';
-import { createContext, use, useMemo, useState, type ReactNode } from 'react';
+```ts
+// src/lib/use-required-context.ts
+import { use, type Context } from 'react';
 
-type AuthValue = { user: User | null; setUser: (u: User | null) => void };
-const AuthContext = createContext<AuthValue | null>(null);
-
-export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
-  const value = useMemo<AuthValue>(() => ({ user, setUser }), [user]);
-  return <AuthContext value={value}>{children}</AuthContext>; // React 19 provider shorthand
-}
-
-export function useAuth() {
-  const ctx = use(AuthContext);            // React 19 use(); React 18: useContext
-  if (!ctx) throw new Error('useAuth must be used within <AuthProvider>');
-  return ctx;
+export function useRequiredContext<T>(context: Context<T | null>, hook: string): T {
+  const value = use(context);
+  if (value === null) throw new Error(`${hook} must be used within its provider`);
+  return value;
 }
 ```
 
-Rules: **memoize the value**, **throw on use-outside-provider**, and **split read/write** if consumers differ.
+```tsx
+// src/components/DensityProvider.tsx
+'use client';
+import { createContext, useState, type ReactNode } from 'react';
+import { useRequiredContext } from '@/lib/use-required-context';
+
+type Density = 'comfortable' | 'compact';
+type DensityValue = { density: Density; setDensity: (density: Density) => void };
+const DensityContext = createContext<DensityValue | null>(null);
+
+export function DensityProvider({ children }: { children: ReactNode }) {
+  const [density, setDensity] = useState<Density>('comfortable');
+  return <DensityContext value={{ density, setDensity }}>{children}</DensityContext>;
+}
+
+export const useDensity = () => useRequiredContext(DensityContext, 'useDensity');
+```
+
+This is the form with the React Compiler on: it memoizes the value. **With the Compiler off**, wrap the value in `useMemo`, or every consumer re-renders with the provider.
 
 ### Split read/write contexts
 
-When a frequently-changing value would re-render readers that only care about actions:
+When a value changes often, components that only write should not re-render with it. `dispatch` never changes, so it gets a context of its own:
 
 ```tsx
-const StateCtx   = createContext<State | null>(null);
-const ActionsCtx = createContext<Actions | null>(null);
+const CartItemsContext = createContext<CartItem[] | null>(null);
+const CartDispatchContext = createContext<((action: CartAction) => void) | null>(null);
 
 export function CartProvider({ children }: { children: ReactNode }) {
-  const [state, dispatch] = useReducer(cartReducer, []);
-  const actions = useMemo(() => ({
-    add:    (i: CartItem) => dispatch({ type: 'add', item: i }),
-    remove: (id: string)  => dispatch({ type: 'remove', id }),
-    clear:  ()            => dispatch({ type: 'clear' }),
-  }), []);
+  const [items, dispatch] = useReducer(cartReducer, []);
   return (
-    <ActionsCtx value={actions}>
-      <StateCtx value={state}>{children}</StateCtx>
-    </ActionsCtx>
+    <CartDispatchContext value={dispatch}>
+      <CartItemsContext value={items}>{children}</CartItemsContext>
+    </CartDispatchContext>
   );
 }
-export const useCartState   = () => use(StateCtx)!;
-export const useCartActions = () => use(ActionsCtx)!;
+
+export const useCartItems = () => useRequiredContext(CartItemsContext, 'useCartItems');
+export const useCartDispatch = () => useRequiredContext(CartDispatchContext, 'useCartDispatch');
 ```
 
-A component using only `useCartActions` no longer re-renders on every state change.
+A component that uses only `useCartDispatch` no longer re-renders when the items change.
 
 ## Zustand — when Context isn't enough
 
-The right choice when a store must be reachable across non-overlapping trees, many components subscribe to specific slices (selector-based subscriptions), or you want `persist`/`devtools` middleware without Redux ceremony:
+The right choice when a store must be reachable across non-overlapping trees, many components subscribe to specific slices, or you want `persist`/`devtools` without Redux ceremony. **Adding or changing a store, or persisting client state: read [`references/zustand-store.md`](references/zustand-store.md).** It has the store, the provider and the guarded storage.
+
+- **App Router: a store per request, through a provider.** `'use client'` files also run on the server, where a module-level store is one object shared by every user's request.
+- **Vite SPA: a module-level store.** The browser is the only place it runs.
+- **Subscribe through a selector that returns one stable value.** One that builds an object or an array needs `useShallow`; without it the component loops:
 
 ```tsx
-// src/stores/cart.ts
-import { create } from 'zustand';
-import { devtools, persist } from 'zustand/middleware';
+import { useShallow } from 'zustand/react/shallow';
+import { useCartStore } from './CartStoreProvider';
 
-type CartState = {
-  items: CartItem[];
-  add: (item: CartItem) => void;
-  remove: (id: string) => void;
-  totalMinor: () => number;
-};
-
-export const useCart = create<CartState>()(
-  devtools(persist((set, get) => ({
-    items: [],
-    add:    (item) => set({ items: [...get().items, item] }, false, 'cart/add'),
-    remove: (id)   => set({ items: get().items.filter(i => i.id !== id) }, false, 'cart/remove'),
-    totalMinor: () => get().items.reduce((s, i) => s + i.priceMinor * i.qty, 0),
-  }), { name: 'cart' })),
-);
-
-// Selector-based subscription — re-renders only when items.length changes
-function CartBadge() {
-  const count = useCart(s => s.items.length);
-  return <span>{count}</span>;
+export function CartSummary() {
+  const { count, totalMinor } = useCartStore(useShallow((state) => ({
+    count: state.items.length,
+    totalMinor: state.items.reduce((sum, item) => sum + item.priceMinor * item.qty, 0),
+  })));
+  return <output data-testid="Cart.Summary">{count} items, {totalMinor}</output>;
 }
 ```
 
-**App Router caveat:** a module-level store is shared process-wide on the server, which leaks state between requests. Create per-request stores via a provider (the `createStore` + Context pattern) for anything that renders on the server, or keep the store strictly inside `'use client'` components that only run in the browser. Never read/write a global store during a Server Component render.
-
 ## Redux Toolkit — when the team's already on it
 
-RTK is fine; the modern setup (`createSlice`, `createAsyncThunk`, RTK Query) removes classic-Redux ceremony. **RTK Query** handles server state inside Redux — reasonable when the team wants one store. For new projects without Redux, **TanStack Query + Zustand** is lighter and tends to win.
+RTK (`createSlice`, RTK Query for server state) is fine where the team wants one store. A new project uses TanStack Query and Zustand.
 
-```tsx
+```ts
 const cartSlice = createSlice({
   name: 'cart',
   initialState: { items: [] as CartItem[] },
   reducers: {
-    added(state, a: PayloadAction<CartItem>) { state.items.push(a.payload); },
-    removed(state, a: PayloadAction<string>)  { state.items = state.items.filter(i => i.id !== a.payload); },
+    added(state, action: PayloadAction<CartItem>) { state.items.push(action.payload); },
+    removed(state, action: PayloadAction<string>) { state.items = state.items.filter((item) => item.id !== action.payload); },
   },
 });
 export const { added, removed } = cartSlice.actions;
@@ -217,16 +205,17 @@ Atom-based primitives for fine-grained reactive UI (complex calculators, canvas 
 |---|---|
 | **memory (`useState`/store)** | default — survives a render, not a reload |
 | **`sessionStorage`** | per-tab, cleared on close (in-progress wizard step) |
-| **`localStorage`** | cross-tab, persistent (theme, recently-viewed) — wrap in a `useLocalStorage` hook, never touch in render (hydration) |
+| **`localStorage`** | cross-tab, persistent (theme, recently-viewed); never read in render (hydration) |
 | **URL search params** | shareable/deep-linkable state (filter, page, tab) |
 | **Cookie** | server-readable (auth/session — see `auth/auth0-react`) |
 
 ### Storage can fail — degrade, never crash
 
-`localStorage` is not a reliable dependency. It **throws** on quota exceeded (`QuotaExceededError`), in Safari private mode, and where the browser blocks storage for embedded/third-party contexts; IndexedDB can be blocked outright. Every one of those throws is a *write* — which means a Zustand `persist` store, a persisted TanStack Query cache, or a `useLocalStorage` hook can take down a render that had nothing to do with persistence.
+`localStorage` **throws** when the quota is full (`QuotaExceededError`) and where the browser blocks storage, for example in an embedded third-party frame. A `persist` store or a persisted query cache can then take down a render that had nothing to do with persistence.
 
-- **Route all storage access through one guarded wrapper** (`try/catch` on read, write, *and* `JSON.parse`) that **falls back to in-memory** and logs once. Persistence is an optimization; losing it degrades the session, it must never break it.
-- **A parse failure is a corrupt entry** — discard the key and continue with defaults, rather than throwing on every subsequent read.
+- **Route all storage access through one guarded wrapper** that falls back to memory ([`references/zustand-store.md`](references/zustand-store.md) has it). Losing persistence degrades the session, it must never break it.
+- **A corrupt or outdated entry means defaults**: parse what was stored with a schema.
+- **Name a key that belongs to the signed-in user `user:…`**, so logout removes it and keeps the device's own settings (density, theme). [`data-fetching`](../data-fetching/SKILL.md) has the whole logout.
 - **Don't persist what you can't afford to lose or leak.** No tokens, no PII, no server data (that's the query cache's job). Prune what you do persist — an unbounded "recently viewed" list is how you hit quota in the first place.
 - **Storage is shared across tabs** — see multi-tab below.
 
@@ -238,21 +227,35 @@ Broadcast the transitions that matter — `BroadcastChannel` (or the `storage` e
 
 **URL state is underused.** Encode filters/pagination/selected-tab in the URL so pages are shareable and the back button works:
 
-```tsx
+```ts
 'use client';
-import { useRouter, useSearchParams, usePathname } from 'next/navigation'; // App Router
-// SPA lane: useSearchParams from react-router-dom
-const params = useSearchParams();
-const page = Number(params.get('page') ?? 1);
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { z } from 'zod';
+
+const PageSchema = z.coerce.number().int().min(1).catch(1);
+
+export function usePageParam() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const params = useSearchParams();
+  const setPage = (page: number) => {
+    const next = new URLSearchParams(params);
+    next.set('page', String(page));
+    router.push(`${pathname}?${next}`);
+  };
+  return [PageSchema.parse(params.get('page')), setPage] as const;
+}
 ```
 
-On the App Router, URL state also lets a **Server Component** read `searchParams` and render the filtered result server-side — no client store needed.
+A value from the URL is input, so it is parsed. In a Vite SPA `useSearchParams` comes from `react-router` and returns `[params, setParams]` (React Router 6 has it in `react-router-dom`).
+
+On the App Router a component that calls `useSearchParams` sits in a `<Suspense>`, or the build of a static route fails. A **Server Component** can read `searchParams` instead and render the filtered result, with no client store.
 
 ## Next.js App Router specifics
 
 - **Server Components fetch and pass props** — minimize client state in the server tree; a value that can be a server-computed prop shouldn't become client state.
 - **`'use client'` boundaries are where stores and Context providers live** — mount providers in a small client component included from the root `layout.tsx`, not by making the layout itself client.
-- **Server Actions + `revalidate`** replace "fetch, then invalidate a client cache" for mutations — often eliminating client-side TanStack Query on that route.
+- **A Server Action that invalidates its tag** replaces "fetch, then invalidate a client cache" for mutations, and often TanStack Query on that route.
 - The picture for new App Router apps: **RSC + Server Actions for the bulk of data, client stores only for genuine client state.**
 
 ## Rules
@@ -262,11 +265,11 @@ The standards this skill's output must meet are the fe-react rule file `react.md
 Beyond the rule files, this skill's own rules:
 
 - **Client state ladder**: local, then lifted, then Context for cross-cutting state, then Zustand when Context isn't enough. No Redux setup for a new small app; no `useReducer` for a single boolean; no 6-level prop drilling.
-- **Selectors** for store subscriptions; no giant `AppContext` carrying user + theme + cart + flags.
+- **Selectors** for store subscriptions, with `useShallow` where one returns an object; no giant `AppContext` carrying user + theme + cart + flags.
 - **Form state stays in the form library** ([`forms`](../forms/SKILL.md)), never a global store.
-- **Persist deliberately** — wrap storage in a hook, discard corrupt entries (no unguarded `JSON.parse`), prune what grows.
+- **Persist deliberately** — guarded storage, a parsed entry, `user:` on what belongs to the user, prune what grows.
 - **Broadcast session/auth transitions across tabs** (`BroadcastChannel`/`storage`), so a logout in one tab doesn't leave a sibling signed in; don't sync ordinary view state.
-- **App Router**: providers and stores behind `'use client'`, a per-request store scope for server-rendered trees — never a module-level store read during a Server Component render.
+- **App Router**: providers and stores behind `'use client'`, a store per request through a provider, never a module-level one.
 - **Devtools** middleware on stores in development.
 
 ## Generation steps
@@ -277,4 +280,4 @@ Beyond the rule files, this skill's own rules:
 4. UI state → `useState`/`useReducer`, or Context if shared; app-wide client state → a Zustand store with selectors (+ per-request scope on the App Router).
 5. Move URL-derivable state into `searchParams`.
 6. Sweep prop-drilling chains the new Context/store replaces; remove dead props.
-7. Confirm types are tight (no `any`); add `satisfies` where useful.
+7. Test the reducer or store as a function, each context hook outside its provider, and a persisted store with a corrupt entry and with blocked storage. A persisted store on the App Router also gets a hydration test: `renderToString`, then `hydrateRoot` with a saved entry, asserting that `onRecoverableError` was not called.

@@ -1,223 +1,228 @@
 ---
 name: performance
-description: Use when a React UI is slow or heavy (re-renders, memo/Compiler, bundle size, code-splitting, Web Vitals). Triggers "this list re-renders too much". Not for load tests (load-testing).
+description: Use when a React route, list, image or dependency is added, or a UI is slow. Triggers "lazy load", "bundle size", "this list re-renders too much". Not for load tests (load-testing).
 disable-model-invocation: true
 ---
 
-# React — Performance
+# React performance
 
-Owns making a React app fast and keeping it fast across four cost centers that behave differently on the App Router: **render throughput** (how often and how cheaply components re-render), **bundle & startup** (how much JS ships and when it hydrates), **server render** (how the RSC tree fetches and streams), and the **concurrency** features that keep input responsive under load. Plus the **diagnostics** to measure them and the **budgets** to hold the line.
+Decide what loads, and when, while the route is designed: that costs one line in the decision record, and a rewrite later. **For each new route, record its JavaScript budget, what is lazy, and when each lazy piece loads**, from the two tables below. The rest of this skill is for a screen that is already slow.
 
-The **primary source** for the concrete recipes is the React performance rule set bundled at `frontend/react/bundled/reference/rules/` (the `rerender-*`, `bundle-*`, `server-*`, `async-*`, `js-*`, `client-*` families) — this skill is the curated, house-style entry point to it; reach into a specific rule file for the deep example.
+Read `package.json` first. Next.js has every section here. A Vite SPA has no server render, so skip "Server render".
 
-**Version rule:** detect the React/Next major first (`package.json`). `key`, derive-don't-effect, `useDeferredValue`/`useTransition`, `next/dynamic`, and parallel fetching behave the same across 18/19. The **React 19** delta is the **React Compiler** — with it on (default in new Next 15 apps), most `useMemo`/`useCallback`/`React.memo` is automatic; you add them by hand only where the compiler can't prove safety. On **React 18** memoization is manual. Never assume the Compiler is on without checking `next.config` / the babel plugin. The Vite SPA lane has no RSC — the bundle/startup levers still apply; the server-render section doesn't.
+## What loads when
 
-## Cost-center routing — where is my slowness?
+**Heavy is 30 KB gzipped or more.** An editor, chart, map, PDF viewer or spreadsheet library is heavy without measuring.
 
-```
-Is the JS bundle big / first paint / TTI slow?
-  YES → bundle & startup   → §"Bundle & startup"
-Is the app interactive but a specific interaction / typing / scroll janks?
-  YES → render throughput  → §"Render throughput"  (+ §"Concurrency")
-Is the server response itself slow (fetches waterfall, section blocks paint)?
-  YES → server render      → §"Server render"
-Don't know which?        → wire the diagnostics first → §"Diagnostics"
-```
+| What | When it loads | Next.js | Vite |
+|---|---|---|---|
+| A route | on navigation | split by the router | `lazy` on the route object; every route except the first one shown |
+| A heavy widget below the fold | near the viewport | `next/dynamic`, mounted by an `IntersectionObserver` wrapper | `React.lazy`, same wrapper |
+| A heavy modal, tab or drawer body | on open | `next/dynamic`, rendered only when open | `React.lazy`, rendered only when open |
+| A library used only in a handler (export, PDF, zip) | in the handler | `await import()` | `await import()` |
+| A widget that touches `window` while rendering | in the browser only | `ssr: false`, **inside a `'use client'` file**: it is an error in a Server Component | not applicable |
+| Translations | the active locale only | the request's catalog | `await import()` per locale |
 
-| Symptom | Cost center | Section |
-|---|---|---|
-| "Big bundle, slow TTI, spinner for seconds" | JS shipped | Bundle & startup |
-| "Clicking a row re-renders the whole page" | render throughput | Render throughput |
-| "Typing in the filter lags the list" | render + concurrency | Render throughput / Concurrency |
-| "10k-row grid freezes the tab" | render throughput | Render throughput (virtualize) |
-| "The page waits on a slow API before anything shows" | server render | Server render (parallel + Suspense) |
-| "Every leaf is `'use client'` and the bundle ballooned" | bundle | Bundle & startup (RSC boundary) |
+**Never lazy-load** the largest element above the fold, navigation, anything every visit renders, or a component under about 10 KB: a split there only adds a request. Judge the fold on a phone and on a desktop, because a region below it on one can be the largest element on the other.
 
----
-
-## Render throughput
-
-React re-renders a component when its state changes, its parent re-renders, or a Context it consumes changes. The cost is the **render + diff**, not the paint — a cheap component rendered 1000×/sec still burns the main thread. Levers, in order of leverage:
-
-### Keys — stable identity in lists
-
-Every item in a rendered list gets a **stable domain-id `key`** (`order.id`), never the array index. An index key makes React match old→new by position, so inserting/reordering corrupts child state, focus, and inputs and forces needless remounts ([`basics`](../basics/SKILL.md), [`test-ids`](../test-ids/SKILL.md) share this rule). Key on the entity id.
-
-### Derive during render — don't store derived state in an effect
-
-The single most common needless-render bug: a `useState` + `useEffect` that recomputes a value from props/state. It renders once with the stale value, then the effect fires and renders **again**. Derive during render instead:
-
-```tsx
-// ✗ two renders + state drift
-const [fullName, setFullName] = useState('');
-useEffect(() => setFullName(`${first} ${last}`), [first, last]);
-
-// ✓ one render, no drift
-const fullName = `${first} ${last}`;
-```
-
-Never `setState` in an effect purely to react to a prop change — derive it, or reset with a `key` remount. (`rerender-derived-state-no-effect`; also a [`component-writer`](../component-writer/SKILL.md) rule.)
-
-### Memoization — Compiler first, then by hand
-
-- **React 19 + Compiler on:** most `useMemo`/`useCallback`/`React.memo` is inserted automatically — don't scatter them. Add manual memo only where the Compiler can't prove safety (a value handed to a non-React API, a measured hot path).
-- **React 18 / Compiler off:** `React.memo` a pure child that re-renders under an unchanged-props parent; `useMemo` an expensive computation; `useCallback` a callback passed to a memoized child. Memo only pays when the memoized value is **actually consumed** by something that skips work — a `useMemo` whose result feeds a non-memoized child is pure cost.
-- **Never allocate a fresh object/array/lambda inline** for a prop consumed by a memoized child or a Context value — it defeats the memo every render (hoist it, `useMemo` it, or `useCallback` it). Context `value=` is always `useMemo`'d ([`basics`](../basics/SKILL.md)).
-
-### Don't define components inside components
-
-A component declared inside another's body is a **new type every render** — React unmounts and remounts the whole subtree each time, destroying its state. Hoist it to module scope (or pass it as a prop). (`rerender-no-inline-components`.)
-
-### Split Contexts and combined hooks
-
-A Context re-renders **every** consumer when its value changes. Split a read Context from a write Context so components that only dispatch don't re-render on data churn ([`state-management`](../state-management/SKILL.md), [`basics`](../basics/SKILL.md)). Likewise, split a combined `useState` object when unrelated fields update independently (`rerender-split-combined-hooks`), and use **functional `setState`** (`setX(x => …)`) to drop a dependency and avoid stale closures.
-
-### Large lists — virtualize
-
-Past ~100 rows, render only the viewport with `@tanstack/react-virtual` (or `react-window`). Pair with server-side paging ([`ui-rules`](../ui-rules/SKILL.md) table ergonomics) for large/remote sets — don't ship 10k rows to the client to then virtualize.
-
-### Render anti-patterns
-
-| Anti-pattern | Cost | Fix |
-|---|---|---|
-| `key={index}` on a mutable list | remount + state/focus corruption on reorder | `key` on the entity id |
-| `useState`+`useEffect` deriving a value | double render + drift | derive during render |
-| Component defined inside a component | full remount every render | hoist to module scope |
-| Fresh `{}`/`[]`/`() =>` prop to a memoized child | memo defeated every render | hoist / `useMemo` / `useCallback` |
-| One Context for data **and** dispatch | every consumer re-renders on data change | split read/write Contexts |
-| Un-virtualized 10k-row list | whole set rendered + diffed | virtualize + server paging |
-| `useMemo`/`useCallback` everywhere "for perf" | allocation + dep-check cost, no benefit | memo only where a consumer skips work |
-
----
-
-## Concurrency — keep input responsive
-
-When user input triggers an expensive render, use React's concurrent features so the input stays snappy while the heavy work runs at lower priority:
-
-- **`useDeferredValue`** — filtering/searching a large list, or an expensive chart reacting to a field. Defer the value, `useMemo` the expensive derivation on the *deferred* value (without the memo it still runs every render), and dim the stale result:
-
-  ```tsx
-  const deferred = useDeferredValue(query);
-  const results = useMemo(() => filterBig(items, deferred), [items, deferred]);
-  const isStale = query !== deferred;   // opacity cue while catching up
-  ```
-
-- **`useTransition` / `startTransition`** — wrap a frequent, non-urgent state update (scroll position, tab switch that renders a heavy panel) so it doesn't block the urgent input update. `isPending` drives a subtle loading cue.
-
-(`rerender-use-deferred-value`, `rerender-transitions`.) These are React-18+; on the App Router, navigation and Server-Action updates are already transitions.
-
----
-
-## Bundle & startup
-
-The startup cost is JS **downloaded, parsed, and hydrated** before interactivity. Levers, in order of leverage:
-
-### 1. RSC ships no JS — push `'use client'` to the leaves
-
-The biggest lever on the App Router: a **Server Component ships zero JS to the browser**. Every leaf you leave as a Server Component is bundle you don't pay for. The classic regression is defensive `'use client'` creeping up the tree until the whole route hydrates — mark the directive on the **smallest interactive leaf**, pass server-rendered output through client shells as `children`, and keep static content server-side ([`basics`](../basics/SKILL.md) owns the boundary model; this is its *bundle* consequence). This is the App-Router analog of Blazor's "static SSR default, interactivity per island."
-
-### 2. Code-split heavy, non-critical components
-
-Lazy-load anything large that isn't needed for first paint (a rich editor, a charting lib, a modal's body):
-
-```tsx
-// App Router / Next
-const MonacoEditor = dynamic(() => import('./monaco-editor').then(m => m.MonacoEditor), { ssr: false });
-// Vite / plain React
-const Reports = lazy(() => import('./Reports'));   // render inside <Suspense fallback={…}>
-```
-
-Use `ssr: false` for genuinely client-only widgets so they never prerender. (`bundle-dynamic-imports`.) Best for large, rarely-hit areas (admin, reporting, editors).
-
-### 3. Watch import cost — barrels and third-party
-
-- **Barrel-file imports** (`import { Icon } from '@acme/ui'`) can pull the whole package into the chunk when tree-shaking can't prune it — import from the deep path, or configure `optimizePackageImports` (Next). (`bundle-barrel-imports`.)
-- **Defer heavy third-party scripts** (analytics, chat widgets) with `next/script` `strategy="lazyOnload"`/`afterInteractive` — never render-blocking. (`bundle-defer-third-party`.)
-- Prefer smaller deps (`date-fns`/`Intl` over moment; a 3-line util over a lib) and run the analyzer (below) before adding a big one.
-
-### 4. Preload / prefetch the critical path
-
-`next/link` prefetches in-viewport routes automatically. For a known next step, `router.prefetch` or `<link rel="preload">` the critical asset (`bundle-preload`, `rendering-resource-hints`). Don't preload everything — it competes with the critical path.
-
-### 5. Avoid the hydration double-cost
-
-Reading `window`/`Date.now()`/`localStorage` in render causes a hydration mismatch → React throws away the server HTML and re-renders ([`basics`](../basics/SKILL.md) hydration trap). Keep those in effects. A mismatch is a correctness *and* a performance bug.
-
----
-
-## Server render (App Router)
-
-The RSC tree's own render time is a cost center. Two rules dominate:
-
-### Parallel, not waterfall, fetches
-
-Sequential `await`s in one Server Component (or a parent that awaits before rendering a child that also fetches) create a **request waterfall** — total latency is the sum, not the max. Kick off independent fetches together:
-
-```tsx
-// ✗ waterfall: user then orders
-const user = await getUser(id);
-const orders = await getOrders(id);
-// ✓ parallel: both in flight at once
-const [user, orders] = await Promise.all([getUser(id), getOrders(id)]);
-```
-
-For independent sections, prefer **separate Suspense boundaries** over one big `await` so each streams in when ready. (`server-parallel-fetching`, `server-parallel-nested-fetching`.)
-
-### Stream with strategic Suspense boundaries
-
-Don't block the whole page on the slowest section. Return the shell immediately and wrap each slow region in `<Suspense fallback={<Skeleton/>}>` so it streams into the same response — the wrapper (sidebar, header, nav) paints first ([`data-fetching`](../data-fetching/SKILL.md) owns the fetch mechanics; this owns *where the boundaries go* for speed). The skeleton **approximates the final layout** (height/columns) so there's no layout shift (a generic spinner shifts — hurts CLS). (`async-suspense-boundaries`.) Keep server-side work off the request path where possible (`after()` for non-blocking post-response work — `server-after-nonblocking`).
-
----
-
-## Diagnostics
-
-Measure before optimizing. Layers:
-
-| Tool | Watches |
-|---|---|
-| **React DevTools Profiler** | render counts + durations per commit; "why did this render" (highlight updates) |
-| **`web-vitals`** (`onLCP`/`onINP`/`onCLS`) | real Core Web Vitals; report to your analytics/OTel |
-| **Next bundle analyzer** (`@next/bundle-analyzer`) | per-route/per-chunk JS size; find the bloat |
-| **Lighthouse / Lighthouse CI** | LCP/TBT/CLS/TTI scores on a throttled profile |
-| **`why-did-you-render`** (dev only) | flags avoidable re-renders during development |
-
-Feed `web-vitals` into the observability stack (`observability/opentelemetry-node`, external). On the App Router, `useReportWebVitals` reports field metrics.
-
----
+**Every lazy piece has** a fallback of its final size, an error boundary, since a chunk can fail after a deploy, and, when a click opens it, a preload on `pointerenter` and `focus`.
 
 ## Budgets
 
-Set explicit budgets and fail CI when they regress — an unmeasured perf rule rots. Suggested starting budgets (tune per app):
+Starting values. A project sets its own and records them.
 
-| Metric | Budget (starting point) | Where enforced |
+| Budget | Value | Enforced by |
 |---|---|---|
-| LCP | ≤ 2.5 s (mid-tier / throttled) | Lighthouse CI |
-| INP | ≤ 200 ms | Lighthouse CI + `web-vitals` field data |
-| CLS | ≤ 0.1 | Lighthouse CI |
-| Initial route JS (First Load JS) | ≤ ~130–170 KB gzipped per route | bundle analyzer check in CI |
-| Largest list without virtualization | ≤ 100 rows | [`code-review`](../code-review/SKILL.md) rule |
-| Re-renders on a key interaction | no unbounded growth per interaction | React DevTools Profiler |
+| JavaScript per route, first load | 150 KB gzipped | the size check in CI, both lanes |
+| LCP / CLS | 2.5 s / 0.1 | Lighthouse CI on a throttled profile, and field data |
+| TBT | 200 ms | Lighthouse CI, as the lab stand-in for INP |
+| INP | 200 ms at p75 | field data only: it has no lab value |
+| TTFB | 0.8 s at p75 | field data |
+| Largest image / fonts | 200 KB / two families, `woff2`, subset | the size check |
+| Third-party scripts | each one named with an owner; none blocks rendering | review |
+| Rows on screen without virtualization | 200, counted after paging | `react-performance.md` |
 
----
+An empty Next.js 16.5 page already ships 137 KB, so on that lane measure before promising 150.
+
+## Situational depth
+
+| Situation | Read |
+|---|---|
+| A piece is lazy, preloaded, browser-only or can fail to load | [`references/lazy-loading.md`](references/lazy-loading.md) |
+| The app is a Vite SPA, and a route, a vendor chunk or its bundle is in question | [`references/vite.md`](references/vite.md) |
+| A page gains an image, a font, or a script or embed from another company | [`references/images-fonts-scripts.md`](references/images-fonts-scripts.md) |
+| A project gets its first budget, or a budget fails | [`references/budgets-in-ci.md`](references/budgets-in-ci.md) |
+
+## Where a slow screen spends its time
+
+| Symptom | Cause | Section |
+|---|---|---|
+| Blank or frozen for seconds on first load | JavaScript shipped | What loads when, Client JavaScript |
+| Nothing appears until a slow API answers | server render | Server render |
+| Typing or clicking lags | rendering too much | Rendering |
+| Scrolling a long page or list stutters | too many rows or too much layout | Rendering |
+| Memory and refetches grow in a tab left open | caches without a limit | Client JavaScript |
+
+## Client JavaScript
+
+- **A Server Component ships no JavaScript.** Put `'use client'` on the smallest interactive leaf, and pass server output through it as `children`. This saves more than any split ([`basics`](../basics/SKILL.md) owns the boundary).
+- **Check a new dependency's size before adding it.** Import from the module's own path where a barrel file pulls in the package. Next.js already does this for a built-in list of libraries, `lucide-react`, `date-fns` and `recharts` among them; `experimental.optimizePackageImports` adds others.
+
+| Lever | Worth it when | How |
+|---|---|---|
+| Fewer fields to the client | a Client Component receives a record or a list | pass the fields it renders; props are serialized into the HTML and again into each navigation |
+| Prefetch cost | a page shows dozens of links to different routes | with `partialPrefetching: true`, which `create-next-app` writes, links to one route share one prefetch: leave them alone. Without it, `prefetch={false}` on long link lists |
+| Provider placement | a provider serves one route (a map, an editor, a wizard) | mount it in that route's layout; in the root layout every page pays for it |
+| Query cache limits | an infinite list, or a tab open all day | `maxPages` with both page-param functions; a shorter `gcTime` for large responses |
+| Stable store selectors | a selector returns an object or an array | `useShallow`, or select one primitive per call |
+
+```ts
+import { useInfiniteQuery } from '@tanstack/react-query';
+import { getOrdersPage } from './orders-api';
+
+export function useOrdersFeed() {
+  return useInfiniteQuery({
+    queryKey: ['orders', 'feed'],
+    queryFn: ({ pageParam, signal }) => getOrdersPage(pageParam, signal),
+    initialPageParam: 1,
+    getNextPageParam: (last) => last.nextPage,
+    getPreviousPageParam: (first) => first.previousPage,
+    maxPages: 5,
+    gcTime: 60_000,
+  });
+}
+```
+
+```ts
+import { useShallow } from 'zustand/react/shallow';
+import { useOrdersStore } from './orders-store';
+
+export function useOrderFilters() {
+  return useOrdersStore(useShallow((state) => ({ status: state.status, owner: state.owner })));
+}
+```
+
+## Rendering
+
+Keys, derived state, nested components and context splitting are rules in `react.md`. What is left to decide:
+
+**Memoization depends on the React Compiler, which is off unless the project turned it on.** Look for `reactCompiler` in `next.config`, or `compiler: true` or `reactCompilerPreset` in `vite.config`.
+
+| Compiler | What to write |
+|---|---|
+| On | nothing by hand: no `useMemo`, `useCallback` or `React.memo`, and no memoized Context value |
+| Off | a memoized Context `value`; elsewhere only where a memoized consumer then skips work |
+
+| Lever | Worth it when | How |
+|---|---|---|
+| Virtualization | more than 200 rows are rendered after paging | `@tanstack/react-virtual`; page on the server first ([`data-grid`](../data-grid/SKILL.md)) |
+| `useDeferredValue`, `useTransition` | an input, tab or filter triggers a slow render | below: the input updates first, the result follows |
+| A web worker | pure computation takes more than 50 ms after the lever above | below: a transition cannot interrupt one long function |
+| `content-visibility: auto` | a long page of sections or a list under the virtualization limit | with `contain-intrinsic-size`, or the scrollbar jumps |
+| `<Activity>` | a hidden tab or panel must keep its input, scroll position and state | `<Activity mode={isOpen ? 'visible' : 'hidden'}>`; its effects stop while hidden, and it still renders, so not for a heavy panel few open |
+
+A slow list follows the input. With the Compiler off, `LogList` is wrapped in `React.memo`, or it renders again with every key press:
+
+```tsx
+'use client';
+
+import { useDeferredValue, useState } from 'react';
+import { LogList } from './LogList';
+import type { LogLine } from './types';
+
+export function LogSearch({ lines }: { lines: LogLine[] }) {
+  const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
+
+  return (
+    <>
+      <label>
+        Search
+        <input value={query} onChange={(event) => setQuery(event.target.value)} data-testid="Logs.Search" />
+      </label>
+      <div aria-busy={query !== deferredQuery}>
+        <LogList lines={lines} query={deferredQuery} />
+      </div>
+    </>
+  );
+}
+```
+
+A worker, with the same syntax on both lanes. Its module only receives, computes and answers:
+
+```ts
+import { useEffect, useState } from 'react';
+import type { LogLine, LogStats } from './types';
+
+export function useLogStats(lines: LogLine[]) {
+  const [stats, setStats] = useState<LogStats | null>(null);
+  const [hasFailed, setHasFailed] = useState(false);
+
+  useEffect(() => {
+    const worker = new Worker(new URL('./log-stats.worker.ts', import.meta.url), { type: 'module' });
+    worker.onmessage = (event: MessageEvent<LogStats>) => setStats(event.data);
+    worker.onerror = () => setHasFailed(true);
+    worker.postMessage(lines);
+    return () => worker.terminate();
+  }, [lines]);
+
+  return { stats, hasFailed };
+}
+```
+
+```ts
+import { summarise } from './summarise';
+import type { LogLine } from './types';
+
+self.onmessage = (event: MessageEvent<LogLine[]>) => self.postMessage(summarise(event.data));
+```
+
+## Server render
+
+- **Start independent reads together** with `Promise.all`. One after the other, their times add up; so does a parent that awaits before it renders a child that reads.
+- **A slow or optional region gets its own `<Suspense>`**, so the rest of the page does not wait for it. Its skeleton has the final height. How the read is written belongs to [`data-fetching`](../data-fetching/SKILL.md).
+- **Work the response does not need** (an audit entry, a notification) runs in `after()` from `next/server`.
+
+`Cache-Control`, where the project sets it itself:
+
+| Response | Value |
+|---|---|
+| Hashed assets, prerendered and dynamic pages on Next.js | leave it: Next.js sets each one |
+| A public `GET` route handler that may be minutes old | `public, s-maxage=300, stale-while-revalidate=600` |
+| Anything that depends on the user | `private, no-store` |
+| A Vite SPA's `index.html` and `/assets/*` | [`references/vite.md`](references/vite.md) |
+
+## Diagnostics
+
+An agent uses the first two rows. The last three are for a person looking at a screen.
+
+| Tool | Answers |
+|---|---|
+| The build output and the size check | what each route ships |
+| `next analyze --output`, or `vite build --mode analyze` | which import brought a library in |
+| React DevTools Profiler | which components rendered, and why |
+| DevTools Performance panel | which task blocked the main thread, and which element was the largest |
+| The field-data dashboard | which routes are slow for real users |
+
+Optimize what a measurement names, and measure again. Where no measurement ran, say so.
+
+## The bundled rules
+
+`frontend/react/bundled/reference/rules/` is a third-party set, kept for depth: worked examples of one technique at a time. Where it differs from the rule files or this skill, they win. Three of its rules are not used here:
+
+| Rule | Here instead |
+|---|---|
+| `client-swr-dedup` | TanStack Query, which already deduplicates |
+| `server-cache-lru` | `'use cache'` or `React.cache`: a module-level cache is mutable state that requests share |
+| `bundle-defer-third-party` as written | `next/script`: its sample puts `ssr: false` in the root layout, a build error |
 
 ## Rules
 
-The standards this skill's output must meet are the fe-react rule files `react.md` and `react-data.md`, not a list here. Read the project's copies in `.claude/rules/fe-react/`, or the plugin's in `frontend/react/skills/rules/` when the project has not installed them (`/fe-react:rules` does). Where they and this skill disagree, the rule files win.
-
-Beyond the rule files, this skill's own rules:
-
-- **Functional `setState`** to drop effect and callback deps.
-- **`useDeferredValue` / `useTransition`** for expensive input-driven renders, the derivation memoized on the deferred value.
-- **Virtualize past ~100 rows**, with server paging for large or remote sets.
-- **Code-split** heavy non-critical components (`next/dynamic` / `lazy`), `ssr:false` for client-only widgets; watch barrel and third-party import cost.
-- **Layout-approximating skeletons**, not a generic spinner (no CLS).
-- **Wire diagnostics** (Profiler, `web-vitals`, bundle analyzer) and set **explicit Core-Web-Vitals + bundle budgets** enforced in CI.
-- **Measure first**, optimize the proven hot path, measure again — no "we optimized it" without a before/after.
+The standards are the rule files `react-performance.md`, `react.md` and `react-data.md`: the project's copies in `.claude/rules/fe-react/`, or the plugin's in `frontend/react/skills/rules/` when the project has not installed them (`/fe-react:rules` does). Where they and this skill disagree, the rule files win.
 
 ## Validation
 
-- React DevTools Profiler: toggle a `memo`/`key`/Context-split fix off→on and confirm the render count drops on the target interaction.
-- Bundle analyzer: initial First Load JS per route within budget; heavy widgets in their own async chunks; no barrel pulling a whole package.
-- Network/Performance: independent server fetches run in parallel (overlapping in the waterfall), slow sections stream via Suspense, wrapper paints first.
-- Typing in a filtered list stays responsive (deferred value); no long tasks in the Performance panel.
-- Lighthouse CI: LCP/INP/CLS within budget on a throttled profile; `web-vitals` field data trends within budget.
+- **Build:** each lazy piece has its own chunk, and the size check passes for every route.
+- **Test:** the fallback shows first, the module loads on the trigger, and a failed chunk shows the failed state ([`references/lazy-loading.md`](references/lazy-loading.md) lists the cases).
+- **CI job:** the workflow runs the size check and Lighthouse CI with LCP, CLS and TBT as errors.
+- **Reported as unverified:** the Lighthouse numbers until CI has run, INP and TTFB until there is field data, and how smooth a screen feels.

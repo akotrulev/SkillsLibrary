@@ -6,13 +6,13 @@ disable-model-invocation: true
 
 # React — Accessibility
 
-Standardizes **authoring** accessible React UIs. Targets **WCAG 2.2 AA** as the baseline. The house rule: **lean on the platform** (real `<button>`, `<a href>`, `<dialog>`, `<label>`), reach for ARIA only when no semantic element exists, use a tested primitive library (Radix / React Aria) for complex widgets, and manage the one thing an SPA/App-Router app breaks that a classic page load gave for free — **focus and announcement on navigation**.
+Standardizes **authoring** accessible React UIs. Targets **WCAG 2.2 AA** as the baseline. The house rule: **lean on the platform** (real `<button>`, `<a href>`, `<dialog>`, `<label>`), reach for ARIA only when no semantic element exists, take complex widgets from the component library's headless base (Base UI, Radix or React Aria), and manage the one thing an SPA/App-Router app breaks that a classic page load gave for free — **focus and announcement on navigation**.
 
 **Boundary — authoring, not scanning.** This skill makes the app accessible as you build it. *Verifying* it (automated axe/Lighthouse scans, WCAG audit gates in CI, screen-reader regression) is qa's `accessibility-testing` — a **peer** the orchestrator invokes separately, never loaded here. `eslint-plugin-jsx-a11y` in the dev loop is fine and expected (it catches the easy mistakes as you type); the *runtime* scan + CI gate is QA's. Build accessible; let QA prove it.
 
 **What of WCAG 2.2 is *not* here.** Nine criteria are new in 2.2 and most are **design decisions made before this skill runs** — target size (2.5.8), a non-drag alternative (2.5.7), accessible authentication (3.3.8), redundant entry (3.3.7), consistent help (3.2.6), focus not obscured (2.4.11/2.4.12) and focus appearance (2.4.13). They belong to `design/accessible-by-design`; this skill implements what that decided (the focus token, the alternative control, the carried-forward value) and never invents it. A build cannot reach 2.2 AA from this file alone.
 
-**Version rule:** the accessibility *concepts* are version-agnostic. React 19's `ref`-as-prop (no `forwardRef`) is how you attach refs for focus management; on React 18 wrap with `forwardRef` (tagged below). The **navigation-focus gap** is the same across App Router (`<Link>` client navigation) and the Vite SPA lane (React Router) — both swap the DOM without a full reload, so nothing is announced unless you manage it.
+**Version rule:** the accessibility *concepts* are version-agnostic. a `ref` is a plain prop on React 19; on 18 wrap with `forwardRef`. The **navigation-focus gap** is the same on the App Router and the Vite SPA lane (React Router).
 
 ## Lean on the platform
 
@@ -23,7 +23,7 @@ Most a11y bugs come from re-implementing in `<div>` what the browser gives free.
 | Click **and** keyboard activation | `<button>` — never `<div onClick>` (no focus, no Enter/Space, no role) |
 | Navigate to a URL | `<a href>` / `<Link href>` / `<NavLink>` — never a click-handler-only `router.push` on a `<div>` (also a [`component-writer`](../component-writer/SKILL.md) rule) |
 | Submit a form | `<button type="submit">` inside `<form>` |
-| Modal dialog | native `<dialog>` or a Radix/React Aria/library dialog (focus trap + Esc for free) — never a `<div>` overlay |
+| Modal dialog | the library's dialog, or native `<dialog>` (focus trap + Esc for free) — never a `<div>` overlay |
 | Label a control | `<label htmlFor>` / wrap — never placeholder-as-label |
 | Loading | `aria-busy="true"` + a visible indicator |
 | Page regions | `<nav>` / `<main>` (one) / `<footer>` — the `navigation`/`main`/`contentinfo` landmarks let a screen reader jump between regions; never rebuild them from `<div>`s |
@@ -35,96 +35,72 @@ Most a11y bugs come from re-implementing in `<div>` what the browser gives free.
 
 ## Focus management under client-side navigation — the SPA/App-Router gap
 
-A classic full-page load moves focus to the top and the screen reader announces the new document. A client-side navigation (`next/link`, React Router `<Link>`) **patches the DOM in place — no reload, so nothing is announced and focus stays where it was** (often on a now-removed link). You must restore it. This is the React analog of Blazor's enhanced-navigation focus gap.
+A classic full-page load moves focus to the top and the screen reader announces the new document. A client-side navigation (`next/link`, React Router `<Link>`) **patches the DOM in place: focus stays where it was**, often on a now-removed link. **Next.js announces the new page** by itself, from `document.title`, then the `<h1>`; it does not move focus. The Vite lane does neither, so there a polite live region (below) also gets the new title.
 
-**1. On route change, move focus to the new page's `<h1>` and announce it.** Give every page a single top-level `<h1>`, and on navigation focus the main heading (or the `<main>`), then announce via a live region. A small hook in the root layout, keyed on the pathname:
+**1. On route change, move focus to `<main>`.** One small client component in the root layout, beside the content:
 
 ```tsx
+// src/components/RouteFocus.tsx
 'use client';
-import { usePathname } from 'next/navigation';   // App Router (Vite: useLocation from react-router)
 import { useEffect, useRef } from 'react';
+import { usePathname } from 'next/navigation';
 
-export function RouteFocus({ children }: { children: React.ReactNode }) {
+export function RouteFocus() {
   const pathname = usePathname();
-  const mainRef = useRef<HTMLElement>(null);
-  const firstRender = useRef(true);
+  const focusedPathname = useRef(pathname);
   useEffect(() => {
-    if (firstRender.current) { firstRender.current = false; return; }  // don't steal focus on initial load
-    mainRef.current?.focus();          // <main tabIndex={-1}> so it can receive programmatic focus
+    if (focusedPathname.current === pathname) return;
+    focusedPathname.current = pathname;
+    document.getElementById('main-content')?.focus();
   }, [pathname]);
-  return <main id="main-content" ref={mainRef} tabIndex={-1}>{children}</main>;
+  return null;
 }
 ```
 
-- The focus target needs `tabIndex={-1}` so it can receive programmatic focus without entering the tab order.
-- Pair with a **skip-to-content link** so keyboard users can jump straight to `#main-content`:
-  ```tsx
-  <a href="#main-content" className="skip-link">Skip to content</a>
-  ```
-  ```css
-  .skip-link { position: absolute; top: -40px; left: 0; background: #000; color: #fff; padding: 8px; }
-  .skip-link:focus { top: 0; }   /* invisible until focused */
-  ```
-
-**2. Programmatic focus after a context change** — reveal a panel, show an error summary, focus the first invalid field on submit. Attach a `ref` (a plain prop on React 19; `forwardRef` on 18) and call `.focus()` after the state change:
-
 ```tsx
-const searchRef = useRef<HTMLInputElement>(null);
-useEffect(() => { if (revealed) searchRef.current?.focus(); }, [revealed]);
+// src/app/layout.tsx, inside <body>
+<a href="#main-content" className="sr-only focus:not-sr-only" data-testid="Shell.SkipLink">Skip to content</a>
+<main id="main-content" tabIndex={-1}>{children}</main>
+<Suspense fallback={null}>
+  <RouteFocus />
+</Suspense>
 ```
+
+- It compares pathnames instead of remembering "first render": the first load keeps its focus, in Strict Mode too, where effects run twice.
+- The `<Suspense>` is required with Cache Components: on a route whose params are unknown at build time, `usePathname` suspends, and without a boundary the build fails. On Vite use `useLocation().pathname` and no boundary.
+- The focus target needs `tabIndex={-1}` so it can receive programmatic focus without entering the tab order.
+- The **skip link** is the first focusable element and stays invisible until focused; without Tailwind, write those two states in `globals.css`.
+
+**2. Programmatic focus after a context change** — reveal a panel, show an error summary, focus the first invalid field on submit. Attach a `ref` and call `.focus()` in an effect that runs after the state change.
 
 Use the `autoFocus` attribute only for a page's single primary input; scripted focus for everything conditional (a stray `autoFocus` traps screen-reader users).
 
-**3. Dialogs — trap while open, restore on close.** A native `<dialog>` opened with `showModal()` traps focus and closes on `Esc` for free — prefer it, or a **Radix / React Aria Dialog** (focus trap + restore + correct roles built in). If you hand-roll an overlay you own: move focus in on open, **trap** Tab within it (first↔last wrap), close on `Esc`, and **restore focus to the trigger** on close.
-
-```tsx
-export function useFocusTrap<T extends HTMLElement>(active: boolean) {
-  const ref = useRef<T>(null);
-  useEffect(() => {
-    if (!active || !ref.current) return;
-    const root = ref.current;
-    const nodes = root.querySelectorAll<HTMLElement>(
-      'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
-    );
-    const first = nodes[0], last = nodes[nodes.length - 1];
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Tab') return;
-      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); }
-      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
-    };
-    root.addEventListener('keydown', onKey);
-    return () => root.removeEventListener('keydown', onKey);
-  }, [active]);
-  return ref;
-}
-```
-
-Better: don't hand-roll it — Radix/React Aria's `<Dialog>` does trap + restore + `Esc` correctly.
+**3. Dialogs — trap while open, restore on close.** The component library's `Dialog` traps focus, closes on `Esc`, restores focus to the trigger and sets the roles. Without a library, a native `<dialog>` opened with `showModal()` keeps focus inside and closes on `Esc`. **Never hand-roll a focus trap.** What is left to you: a title that names the dialog, and a trigger that still exists on close (after a delete, focus the list's heading).
 
 ## Live-region announcements
 
 Focus handles "where am I"; a **live region** handles "something just happened" without moving focus. Render a persistent, visually-hidden region and write to it:
 
 ```tsx
-<div aria-live="polite" role="status" className="sr-only">{announcement}</div>
-{/* "Order saved.", "12 results loaded.", "Filter applied — 0 matches." */}
+<div role="status" aria-live="polite" className="sr-only">{announcement}</div>
 ```
+
+It says "Order saved.", "12 results loaded." or "Filter applied, 0 matches."
 
 - `aria-live="polite"` / `role="status"` — waits for a pause (async results, save confirmations, result counts). `role="alert"` / `aria-live="assertive"` — interrupts (errors only; use sparingly).
 - The region must exist in the DOM **before** you write to it — mounting the whole node at announce time doesn't announce. Update its text content, not its presence.
-- **Route-change announcement:** the focus hook covers most cases; add a polite region announcing the new page name for flows where focusing `<main>` isn't enough (wizard steps that keep focus in the form).
 - A component library's snackbar/toast is often already a live region — verify (`role="status"`) rather than double-announcing.
 
 ## Keyboard + ARIA in custom widgets — use a library
 
-The complex APG patterns (combobox, menu, tabs, tree, listbox) have changed across spec revisions and are easy to get subtly wrong. **Use Radix UI or React Aria** (or the component library's primitive) rather than hand-rolling — they ship the correct roles, key maps, roving tabindex, and focus management:
+The complex APG patterns (combobox, menu, tabs, tree, listbox) have changed across spec revisions and are easy to get subtly wrong. **Use the component library's**, which on shadcn means the project's base (Base UI for a new app, Radix where it exists), or React Aria, rather than hand-rolling — they ship the correct roles, key maps, roving tabindex, and focus management:
 
-| Widget | Reach for | Keys (APG) it handles |
+| Widget | Reach for | What it handles |
 |---|---|---|
-| Dialog / Modal | Radix `Dialog` / React Aria / native `<dialog>` | focus trap, `Esc`, restore, `aria-modal` |
-| Menu / Dropdown | Radix `DropdownMenu` / React Aria `Menu` | `↑↓` move, `Enter`/`Space`, `Esc`, type-ahead, roving tabindex |
-| Tabs | Radix `Tabs` / React Aria | `←→` between tabs, `aria-selected`, `aria-controls` |
-| Combobox / Autocomplete | Downshift / Radix / React Aria `ComboBox` | `↓` open, options, `Enter` commit, `Esc`, `aria-activedescendant` |
+| Dialog / Modal | the library's `Dialog` / `AlertDialog`, native `<dialog>` | focus trap, `Esc`, restore, `aria-modal` |
+| Menu / Dropdown | the library's `DropdownMenu` / `Menu` | `↑↓` move, `Enter`/`Space`, `Esc`, type-ahead, roving tabindex |
+| Tabs | the library's `Tabs` | `←→` between tabs, `aria-selected`, `aria-controls` (Base UI selects on `Enter`, Radix on the arrow) |
+| Combobox / Autocomplete | Base UI `Combobox` or React Aria `ComboBox`; Radix has none | `↓` open, options, `Enter` commit, `Esc`, `aria-activedescendant` |
 | Tree | React Aria `Tree` | `↑↓` nodes, `←→` collapse/expand, roving tabindex |
 
 If you genuinely must build one, follow the **APG** for that widget: correct `role`, the expected key map, and **roving tabindex** (one stop for the group, arrows move within — never make every child tabbable).
@@ -175,13 +151,13 @@ Beyond the rule files, this skill's own rules:
 
 ## Validation
 
-Assert these in component tests (RTL `userEvent`: `tab`, `keyboard`, `click`), never by driving a browser. What RTL cannot observe, such as what a screen reader announces, is reported as unverified and handed to qa `accessibility-testing`.
+Assert these in component tests (RTL + `userEvent`), never by driving a browser:
 
-- **Keyboard-only pass** on every key flow: reach and operate everything with `Tab`/`Shift+Tab`/`Enter`/`Space`/arrows/`Esc`; focus is always visible; no trap outside an intentional modal.
-- **Navigate between routes** with a screen reader (or focus-visible eye test): focus lands on the new page's `<main>`/`<h1>` and the page is announced.
-- **Open/close a dialog**: focus enters it, Tab wraps inside, `Esc` closes, focus returns to the trigger.
-- **Trigger an async result**: the polite region announces it once, without stealing focus.
-- Every **icon-only button** has an audible label; toggle a **state** — it's conveyed by text, not color alone.
-- **Zoom to 200%** — layout stays usable, no clipped content, no horizontal scroll trap.
-- **High-contrast / forced-colors mode** — the page stays readable (borders/focus rings don't vanish when custom colors are overridden).
-- Then hand off to qa `accessibility-testing` for the automated WCAG scan gate.
+- **Keyboard:** each key flow works with `tab()` and `keyboard()` alone: reach it, operate it, leave it.
+- **Route change:** a new pathname puts focus on `<main>`; the first render does not.
+- **Dialog:** focus enters it, `Esc` closes it, focus returns to the trigger.
+- **Async result:** the `role="status"` region is there before the action and holds the message after it; focus has not moved.
+- **Names:** every control is found by `getByRole` with its accessible name, icon-only buttons included, and a state is found as text.
+- **Contrast** is computed from the token values, in both modes.
+
+**Unverified** until qa `accessibility-testing` ran: what a screen reader says, 200% zoom, forced-colors mode and the automated WCAG scan.

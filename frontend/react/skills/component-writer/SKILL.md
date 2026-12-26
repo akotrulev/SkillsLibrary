@@ -6,67 +6,76 @@ disable-model-invocation: true
 
 # React — Generator
 
-Scaffolds React components, hooks, pages, and patterns into the active repo. Everything lands **RSC-by-default** (server component unless a leaf genuinely needs interactivity), typed strictly (no `any`), with a `data-testid` on every interactive element and list/grid container, real `<Link href>` for in-app navigation, `metadata` on every route, stable keys, cleaned-up effects, and a co-located test for non-trivial units.
+Scaffolds React components, hooks, pages, and patterns into the active repo. Everything lands **RSC-by-default**, typed strictly, with a `data-testid` on every interactive element and list/grid container, real `<Link href>` navigation, `metadata` on every route, stable keys, cleaned-up effects, and a co-located test for units with logic.
 
-**Version rule:** detect the React/Next major first (`package.json`). React 19 idioms are primary — `use()`, Actions + `useActionState`, `useOptimistic`, **ref-as-prop** (no `forwardRef`), `<title>`/`<meta>` hoisting. React 18 fallbacks (`forwardRef`, `useFormState`, `react-helmet`, manual data hooks) are tagged. Never emit a React-19-only API into an 18 project. Next.js 15 primary / 14 fallback tracks alongside; the Vite + React Router 7 SPA lane is the tagged fallback where a recipe is rendering-sensitive.
+**Version rule:** detect the React/Next major first (`package.json`). Next.js 16 is the target; report an older one and hand it to [`migration`](../migration/SKILL.md). React 19 idioms are primary: `use()`, Actions + `useActionState`, `useOptimistic`, **ref-as-prop**, `<Context value>`, async transitions, `<title>`/`<meta>` hoisting. React 18 lives on the Vite lane only, with `forwardRef`, `<Context.Provider value>`, a `busy` state in place of an async transition, and `react-helmet`. Never emit a React-19-only API into an 18 project. **Also read whether the React Compiler is on**: it decides how a Context value is written (below).
 
 ## Inputs needed
 
-1. **React / Next major** — React 19 vs 18, Next 15 vs 14, or Vite SPA (drives which recipe variant is emitted)
-2. **Pattern** — page, component, custom hook, context, compound, container/presentation, error boundary, Suspense/lazy
-3. **Component/route name** + responsibilities
-4. **Boundary** — does this need interactivity (`'use client'`) or is it presentational (stays a Server Component)?
-5. **Props in / events out** — the typed surface
-6. **Data source** — RSC `fetch`, TanStack Query, Server Action, local state
-7. **Shared state needed** — none / context / store
+The React and Next majors (or the Vite lane) · the pattern · the name and its responsibilities · interactive or presentational · props in and events out · the data source (the feature's data function, TanStack Query, a Server Action, local state) · shared state (none, context, store).
 
 ## The boundary decision (do this first)
 
-Every generated artifact starts as a **Server Component**. Add `'use client'` **only** to the leaf that needs interactivity — state, effects, event handlers, browser APIs, a library component with hooks. Never blanket a whole route client because one button needs `onClick`; push the boundary to the smallest island and pass server-fetched data down as **serializable props**. The Vite SPA lane has no RSC — every component is a client component, so the directive is omitted there. Boundary placement per route is [`project-setup`](../project-setup/SKILL.md)'s; this skill applies it per artifact.
+Every generated artifact starts as a **Server Component**. Add `'use client'` **only** to the leaf that needs interactivity — state, effects, event handlers, browser APIs, a library component with hooks. Never blanket a whole route client because one button needs `onClick`; push the boundary to the smallest island and pass server-fetched data down as **serializable props**. The one function that crosses is a **Server Action**; any other function prop from a Server Component is an error. The Vite SPA lane has no RSC — every component is a client component, so the directive is omitted there. Boundary placement per route is [`project-setup`](../project-setup/SKILL.md)'s; this skill applies it per artifact.
 
 ## Recipes
 
 ### Page / route (App Router, RSC + `metadata`)
 
+The page calls the **feature's data function**: the URL, the timeout, the parse and the typed error live there, once ([`data-fetching`](../data-fetching/SKILL.md)). The heading and the toolbar render at once; only the region that waits for data sits in `<Suspense>`, with a fallback of the final size. With `cacheComponents: true` that boundary is required: an uncached read outside one fails the build.
+
 ```tsx
-// app/orders/page.tsx  — a Server Component: fetches on the server, ships no JS
+// src/app/orders/page.tsx
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { OrdersTable } from '@/features/orders/OrdersTable';
+import { Suspense } from 'react';
+import { OrdersTable, OrdersTableSkeleton } from '@/features/orders';
+import { getOrders } from '@/features/orders/server';
 
 export const metadata: Metadata = { title: 'Orders' };
 
-export default async function OrdersPage() {
-  const orders = await fetch('https://api.example.com/orders', {
-    next: { revalidate: 60 },
-  }).then((r) => r.json());
-
+export default function OrdersPage() {
   return (
-    <main>
+    <>
       <h1>Orders</h1>
       <Link href="/orders/new" data-testid="Orders.NewLink">New order</Link>
-      <OrdersTable orders={orders} data-testid="Orders.Grid" />
-    </main>
+      <Suspense fallback={<OrdersTableSkeleton />}>
+        <OrdersRegion />
+      </Suspense>
+    </>
   );
+}
+
+async function OrdersRegion() {
+  const orders = await getOrders();
+  return <OrdersTable orders={orders} data-testid="Orders.Grid" />;
 }
 ```
 
-Dynamic titles use `generateMetadata`; a per-route not-found uses `not-found.tsx` + `notFound()` from `next/navigation` ([`seo`](../seo/SKILL.md) owns the metadata/404 depth). **React 18 / SPA fallback:** no `metadata` export — set the title with `react-helmet` (or the Next Pages `Head`), and the page is a client component that fetches via TanStack Query.
+The page renders no `<main>`: the root layout owns the single one, because route focus lands on it ([`accessibility`](../accessibility/SKILL.md)). Dynamic titles use `generateMetadata`; a per-route not-found uses `not-found.tsx` + `notFound()` from `next/navigation` ([`seo`](../seo/SKILL.md) owns the metadata/404 depth). **SPA lane:** no `metadata` export — render `<title>` in the route component (React 19) or use `react-helmet` (18), and fetch with TanStack Query.
 
 ### Reusable component (presentational — stays a Server Component)
 
 ```tsx
-// features/orders/OrdersTable.tsx  — no hooks/handlers → no 'use client'
-type Props = { orders: Order[]; 'data-testid'?: string };
+// src/features/orders/OrdersTable.tsx
+import type { Order } from './order';
+
+type Props = { orders: readonly Order[]; 'data-testid'?: string };
 
 export function OrdersTable({ orders, 'data-testid': testId }: Props) {
   return (
     <table data-testid={testId}>
+      <thead>
+        <tr>
+          <th scope="col">Reference</th>
+          <th scope="col">Status</th>
+        </tr>
+      </thead>
       <tbody>
-        {orders.map((o) => (
-          <tr key={o.id} data-testid="Orders.Row">
-            <td data-testid="Orders.Row.Reference">{o.reference}</td>
-            <td data-testid="Orders.Row.Status">{o.status}</td>
+        {orders.map((order) => (
+          <tr key={order.id} data-testid="Orders.Grid.Row">
+            <td>{order.reference}</td>
+            <td>{order.status}</td>
           </tr>
         ))}
       </tbody>
@@ -75,52 +84,63 @@ export function OrdersTable({ orders, 'data-testid': testId }: Props) {
 }
 ```
 
-Keys are the **stable domain id** (`o.id`), never the array index. Row `data-testid` is a **static** parent locator; children namespace under it — tests address rows by index over `Orders.Row` ([`test-ids`](../test-ids/SKILL.md) rules 2 & 6).
+Keys are the **stable domain id**, never the array index. The row's `data-testid` is **static**, and a test finds one row by its text ([`test-ids`](../test-ids/SKILL.md)).
 
 ### Interactive component (`'use client'` island)
 
 ```tsx
+// src/features/orders/ConfirmButton.tsx
 'use client';
-import { useState } from 'react';
+import { useId, useTransition } from 'react';
 
 type Props = {
   label: string;
-  onConfirm: () => void;
-  disabled?: boolean;
+  onConfirm: () => Promise<void>;
   disabledReason?: string;
+  'data-testid': string;
 };
 
-export function ConfirmButton({ label, onConfirm, disabled, disabledReason }: Props) {
-  const [busy, setBusy] = useState(false);
+export function ConfirmButton({ label, onConfirm, disabledReason, 'data-testid': testId }: Props) {
+  const [pending, startTransition] = useTransition();
+  const reasonId = useId();
+  const blocked = pending || disabledReason !== undefined;
+
   return (
-    <button
-      type="button"
-      disabled={disabled || busy}
-      title={disabled ? disabledReason : undefined}   // disable-don't-hide — ui-rules §4
-      onClick={async () => { setBusy(true); try { await onConfirm(); } finally { setBusy(false); } }}
-      data-testid="ConfirmButton"
-    >
-      {busy ? 'Working…' : label}
-    </button>
+    <>
+      <button
+        type="button"
+        aria-disabled={blocked}
+        aria-describedby={disabledReason ? reasonId : undefined}
+        onClick={() => {
+          if (!blocked) startTransition(onConfirm);
+        }}
+        data-testid={testId}
+      >
+        {pending ? 'Working…' : label}
+      </button>
+      {disabledReason && <span id={reasonId}>{disabledReason}</span>}
+    </>
   );
 }
 ```
 
-Only the interactive leaf is a client component; its parent page/table can stay a Server Component.
+- `aria-disabled`, not `disabled`: the button stays focusable, so the reason reaches a keyboard and a screen reader (disable, don't hide: [`ui-rules`](../ui-rules/SKILL.md) §4). The click handler does the blocking.
+- An async transition needs React 19. A rejection inside it goes to the nearest error boundary, so an `onConfirm` that can fail in an expected way returns a result and shows it.
+- Only the interactive leaf is a client component; its parent page/table can stay a Server Component.
 
 ### Custom hook
 
-One file per hook under `src/hooks/`, named `use<Verb><Noun>.ts`. Exhaustive dep array, cleanup returned, single responsibility.
+One file per hook, named `use<Verb><Noun>.ts`, **in the feature folder that uses it**. It moves to `src/hooks/` when a second feature needs it. Exhaustive dep array, cleanup returned, single responsibility.
 
 ```typescript
-// src/hooks/useDebouncedValue.ts
+// src/features/orders/useDebouncedValue.ts
 import { useEffect, useState } from 'react';
 
 export function useDebouncedValue<T>(value: T, delayMs: number): T {
   const [debounced, setDebounced] = useState(value);
   useEffect(() => {
-    const id = setTimeout(() => setDebounced(value), delayMs);
-    return () => clearTimeout(id);
+    const timer = setTimeout(() => setDebounced(value), delayMs);
+    return () => clearTimeout(timer);
   }, [value, delayMs]);
   return debounced;
 }
@@ -128,15 +148,17 @@ export function useDebouncedValue<T>(value: T, delayMs: number): T {
 
 ### Context + provider + consumer hook
 
-Three exports in one file: the context (private), the provider, and a consumer hook that throws outside the provider. Never expose the raw context — consumers would skip the null-check. The value is `useMemo`'d so readers don't re-render every parent render.
+In one file: the context (private), the provider, and a consumer hook that throws outside the provider. Never export the raw context — consumers would skip the null-check.
 
 ```tsx
 // src/features/cart/CartContext.tsx
 'use client';
-import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useContext, useState, type ReactNode } from 'react';
+
+type CartItem = { id: string; name: string };
 
 type CartContextValue = {
-  items: ReadonlyArray<CartItem>;
+  items: readonly CartItem[];
   add: (item: CartItem) => void;
   remove: (id: string) => void;
 };
@@ -144,142 +166,155 @@ type CartContextValue = {
 const CartContext = createContext<CartContextValue | null>(null);
 
 export function CartProvider({ children }: { children: ReactNode }) {
-  const [items, setItems] = useState<CartItem[]>([]);
-  const value = useMemo<CartContextValue>(() => ({
+  const [items, setItems] = useState<readonly CartItem[]>([]);
+  const value: CartContextValue = {
     items,
-    add: (item) => setItems((xs) => [...xs, item]),
-    remove: (id) => setItems((xs) => xs.filter((x) => x.id !== id)),
-  }), [items]);
-  return <CartContext.Provider value={value}>{children}</CartContext.Provider>;
+    add: (item) => setItems((current) => [...current, item]),
+    remove: (id) => setItems((current) => current.filter((item) => item.id !== id)),
+  };
+  return <CartContext value={value}>{children}</CartContext>;
 }
 
 export function useCart(): CartContextValue {
-  const ctx = useContext(CartContext);
-  if (!ctx) throw new Error('useCart must be used within <CartProvider>');
-  return ctx;
+  const cart = useContext(CartContext);
+  if (!cart) throw new Error('useCart must be used within <CartProvider>');
+  return cart;
 }
 ```
+
+**This is the form for the React Compiler on**, which keeps the value stable by itself. With the Compiler off, wrap the same object in `useMemo(() => ({ … }), [items])`, or every parent render re-renders every reader; the lint rule `react/jsx-no-constructed-context-values` reports the miss.
 
 Split read and write contexts when their consumers differ, so readers don't re-render when only the writer changes. Context is for **client** state — server state stays in TanStack Query / RSC fetch ([`state-management`](../state-management/SKILL.md)).
 
-### Compound component
+### Composite widget — take the library's
 
-For parts with a strict ownership relationship, so the markup reads like the UI (`<Tabs>` + `<Tabs.Trigger>` + `<Tabs.Panel>`). Implemented via internal context — no prop drilling. `useId` gives SSR-safe ids; a11y attributes are part of the contract, generated alongside the markup. See `frontend/react/bundled/composition-patterns` for the deep treatment (compound components, explicit variants over booleans).
+Tabs, menus, comboboxes, dialogs and trees carry a keyboard and ARIA contract. Take them from the component library ([`component-library`](../component-library/SKILL.md)); never rebuild one. This one works in a Server Component, and the panels stay server-rendered:
 
 ```tsx
-// src/components/Tabs.tsx
-'use client';
-import { createContext, useContext, useId, useState, type ReactNode } from 'react';
+// src/features/orders/OrderTabs.tsx
+import type { ReactNode } from 'react';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
-type TabsCtx = { active: string; setActive: (id: string) => void; baseId: string };
-const Ctx = createContext<TabsCtx | null>(null);
-const useTabs = () => {
-  const c = useContext(Ctx);
-  if (!c) throw new Error('Tabs.* must be used within <Tabs>');
-  return c;
+export function OrderTabs({ lines, history }: { lines: ReactNode; history: ReactNode }) {
+  return (
+    <Tabs defaultValue="lines">
+      <TabsList aria-label="Order details">
+        <TabsTrigger value="lines" data-testid="Order.Tabs.Lines">Lines</TabsTrigger>
+        <TabsTrigger value="history" data-testid="Order.Tabs.History">History</TabsTrigger>
+      </TabsList>
+      <TabsContent value="lines">{lines}</TabsContent>
+      <TabsContent value="history">{history}</TabsContent>
+    </Tabs>
+  );
+}
+```
+
+The markup is the same on both shadcn bases; the keyboard is not. On **Radix** an arrow key selects the tab. On **Base UI** it only moves focus, and `Enter` or `Space` selects: add `activateOnFocus` to `TabsList` when showing a panel is cheap.
+
+### Compound component
+
+For parts that share state but have a loose layout, so the caller arranges them. It fits when the parts are native elements with **no ARIA contract of their own**; otherwise it is the composite widget above. State travels through a private context.
+
+```tsx
+// src/features/orders/RowSelection.tsx
+'use client';
+import { createContext, useContext, useState, type ReactNode } from 'react';
+
+type Selection = {
+  selected: ReadonlySet<string>;
+  toggle: (id: string) => void;
+  clear: () => void;
 };
 
-export function Tabs({ defaultValue, children }: { defaultValue: string; children: ReactNode }) {
-  const [active, setActive] = useState(defaultValue);
-  const baseId = useId();
-  return <Ctx.Provider value={{ active, setActive, baseId }}>{children}</Ctx.Provider>;
+const SelectionContext = createContext<Selection | null>(null);
+
+function useSelection(): Selection {
+  const selection = useContext(SelectionContext);
+  if (!selection) throw new Error('RowSelection parts must be used within <RowSelection>');
+  return selection;
 }
 
-Tabs.List = function List({ children }: { children: ReactNode }) {
-  return <div role="tablist">{children}</div>;
-};
+export function RowSelection({ children }: { children: ReactNode }) {
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const value: Selection = {
+    selected,
+    toggle: (id) => setSelected((current) => current.symmetricDifference(new Set([id]))),
+    clear: () => setSelected(new Set()),
+  };
+  return <SelectionContext value={value}>{children}</SelectionContext>;
+}
 
-Tabs.Trigger = function Trigger({ value, children }: { value: string; children: ReactNode }) {
-  const { active, setActive, baseId } = useTabs();
+export function RowSelectionCheckbox({ id, label }: { id: string; label: string }) {
+  const { selected, toggle } = useSelection();
   return (
-    <button
-      role="tab"
-      id={`${baseId}-trigger-${value}`}
-      aria-selected={active === value}
-      aria-controls={`${baseId}-panel-${value}`}
-      onClick={() => setActive(value)}
-      data-testid={`Tabs.Trigger.${value}`}
-    >
-      {children}
-    </button>
+    <input
+      type="checkbox"
+      checked={selected.has(id)}
+      onChange={() => toggle(id)}
+      aria-label={label}
+      data-testid="Orders.Grid.Row.Select"
+    />
   );
-};
+}
 
-Tabs.Panel = function Panel({ value, children }: { value: string; children: ReactNode }) {
-  const { active, baseId } = useTabs();
-  if (active !== value) return null;
+export function RowSelectionToolbar({ children }: { children: ReactNode }) {
+  const { selected, clear } = useSelection();
+  if (selected.size === 0) return null;
   return (
-    <div role="tabpanel" id={`${baseId}-panel-${value}`} aria-labelledby={`${baseId}-trigger-${value}`}>
+    <div data-testid="Orders.Selection">
+      <span>{selected.size} selected</span>
       {children}
+      <button type="button" onClick={clear} data-testid="Orders.Selection.Clear">Clear</button>
     </div>
   );
-};
+}
 ```
+
+**Export the parts by name, never as static members** (`RowSelection.Checkbox`): a Server Component that imports a client file gets references to its exports, and a static member is `undefined` there. See `frontend/react/bundled/composition-patterns` for the deep treatment (explicit variants over booleans).
 
 ### Container / presentation split
 
-Only when the presenter is reused with different data sources, or the container's state coordination would obscure the markup. Otherwise one component is fine. In App Router, prefer a **Server Component container** that fetches and passes serializable props to a `'use client'` presenter — marks `'use client'` only on the interactive leaf. See `frontend/react/bundled/composition-patterns` for the deep treatment (lifting state, composing internals over prop proliferation).
+Only when the presenter is reused with different data sources, or the container's state coordination would obscure the markup. Otherwise one component is fine. On the App Router the container is a **Server Component** that fetches and passes **serializable props, and only the fields the presenter renders**. The interaction, and its state, belongs to the presenter: a server container has no handler to give it.
 
 ```tsx
-// features/orders/OrdersList.presenter.tsx  — 'use client' only if it has handlers
-'use client';
-export function OrdersListPresenter({ orders, onSelect }: {
-  orders: Order[]; onSelect: (id: string) => void;
-}) {
-  return (
-    <ul data-testid="Orders.List">
-      {orders.map((o) => (
-        <li key={o.id}>
-          <button onClick={() => onSelect(o.id)} data-testid="Orders.Row.SelectButton">
-            {o.reference}
-          </button>
-        </li>
-      ))}
-    </ul>
-  );
-}
+// src/features/orders/OrderPickerRegion.tsx
+import { OrderPicker } from './OrderPicker';
+import { getOrders } from './server';
 
-// app/orders/page.tsx  — Server Component container fetches, passes props down
-import { OrdersListPresenter } from '@/features/orders/OrdersList.presenter';
-export default async function OrdersPage() {
-  const orders = await getOrders();       // server-side
-  return <OrdersListPresenter orders={orders} onSelect={/* a client action */} />;
+export async function OrderPickerRegion() {
+  const orders = await getOrders();
+  return <OrderPicker orders={orders.map(({ id, reference }) => ({ id, reference }))} />;
 }
 ```
 
+`OrderPicker` is a `'use client'` file that takes `orders` and keeps the selected id in its own `useState`. A row that opens another page is a `<Link>`, not a button with a callback.
+
 ### Error boundary + fallback
 
-App Router: use the framework's `error.tsx` file convention at the route level — don't hand-roll. Below a route, use `react-error-boundary`'s `<ErrorBoundary>` (function-component API) around a feature, with a fallback that offers **retry** and preserves layout (never collapses to blank — [`error-handling`](../error-handling/SKILL.md)).
+App Router: use the framework's `error.tsx` file convention at the route level — don't hand-roll. Below a route, a boundary around one region is [`error-handling`](../error-handling/SKILL.md)'s, and so are the reporting and the notification that go with every surfaced failure.
 
 ```tsx
-// app/orders/error.tsx  — App Router route error boundary (must be a client component)
+// src/app/orders/error.tsx
 'use client';
-export default function OrdersError({ error, reset }: { error: Error; reset: () => void }) {
+
+type Props = { error: Error & { digest?: string }; retry: () => void };
+
+export default function OrdersError({ error, retry }: Props) {
   return (
     <div role="alert" data-testid="Orders.Error">
       <p>Couldn’t load orders.</p>
-      <button onClick={reset} data-testid="Orders.Error.Retry">Try again</button>
+      {error.digest && <p>Reference: {error.digest}</p>}
+      <button type="button" onClick={retry} data-testid="Orders.Error.Retry">Try again</button>
     </div>
   );
 }
 ```
 
-### Suspense + lazy
+**"Try again" calls `retry`**, a stable prop since Next 16.3: it fetches the segment again and renders it. `reset` only clears the error and renders the same failed data, so a server read fails again.
 
-```tsx
-import { lazy, Suspense } from 'react';
-const Reports = lazy(() => import('./Reports'));
+### Suspense and lazy loading
 
-export function ReportsRoute() {
-  return (
-    <Suspense fallback={<ReportsSkeleton />}>
-      <Reports />
-    </Suspense>
-  );
-}
-```
-
-The skeleton **approximates the final layout** (height, columns) so there's no layout shift — a generic spinner shifts. For data-loading Suspense, use TanStack Query's suspense mode or RSC `<Suspense>` boundaries; don't roll your own.
+Data that arrives later sits in `<Suspense>`, as in the page recipe. The skeleton **approximates the final layout** (height, columns), because a generic spinner shifts the page. What to load lazily, when, and with which fallback and boundary is decided in [`performance`](../performance/SKILL.md).
 
 ## Rules
 
@@ -288,23 +323,24 @@ The standards this skill's output must meet are the fe-react rule files `react.m
 Beyond the rule files, this skill's own rules:
 
 - **A context is exported through its provider and a `use*` hook**, never as the raw context.
-- **Titles**: `metadata` / `generateMetadata` on the App Router, `react-helmet` only in the SPA lane.
 - **Component files PascalCase, hooks camelCase.**
 
 ## Generation outputs
 
 For every artifact:
 
-1. The file(s) under the project's conventional folder (`app/`, `src/components/`, `src/hooks/`, `src/features/<feature>/`)
-2. A barrel `index.ts` export when the project uses index files; otherwise direct imports
+1. The file(s) under the project's conventional folder: `src/app/` for routing, `src/features/<feature>/` for the feature's components and hooks, `src/components/` and `src/hooks/` on the second consumer
+2. An export from the feature's `index.ts` when something outside the feature uses it, or from `server.ts` when it imports `server-only`
 3. A **Vitest + React Testing Library** test for logic-bearing units — exercise behavior, not implementation (`getByRole('button', { name: 'Save' })`, not a `querySelector`) ([`component-testing`](../component-testing/SKILL.md))
 4. A Storybook entry if Storybook is in the project
 
 ## Validation
 
-Run the project's own typecheck, lint and test scripts with the package manager `packageManager` names:
+Run the project's own scripts with the package manager `packageManager` names:
 
 - typecheck (`tsc --noEmit`) — 0 errors
 - lint — 0 warnings (React Hooks + a11y rules included)
-- test — generated tests pass
-- Smoke in the dev server: interactivity behaves, no console/hydration errors, no double fetch across the RSC → client boundary, links navigate same-tab
+- test — the generated tests pass; each covers the interaction, the blocked or empty case, and the cleanup of an effect
+- build, for a new route — it reports a missing `<Suspense>`, a function prop that cannot cross and a `server-only` import in a client file
+
+What none of these shows, such as a hydration warning or a double fetch in a browser, is reported as **unverified**.

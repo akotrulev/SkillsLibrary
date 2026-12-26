@@ -2,7 +2,7 @@
 
 Eight requests a developer would type, each run with the plugin and without it. The difference between the two scores is what the plugin adds. Written against [the plugin-evals page](https://code.claude.com/docs/en/plugin-evals.md) on 2026-12-26 with Claude Code 2.1.358. **The suite has not run yet**, so there are no scores, and nothing shows yet that a grader judges a real answer correctly.
 
-**A run is metered.** Each run is a real session on your account. All eight cases, both ways, three times each, are 48 sessions, plus three short judge calls per `llm` grader and run. Only the owner starts it (plan 021, D7).
+**A run is metered.** Each run is a real session on your account. All eight cases, both ways, three times each, are 48 sessions, plus three short judge calls per `llm` grader and run. Only the owner starts it (`021-be-dotnet-overhaul`, D7).
 
 ## Run it
 
@@ -40,7 +40,7 @@ claude plugin eval be-dotnet@skills-library --eval-dir backend/dotnet/evals \
   --allow-tools Write Edit Bash --scaffold --no-publish
 ```
 
-This tests what users have. **It reads the cases from the installed copy too**, under `~/.claude/plugins/cache/`, because the marketplace is a GitHub repository. A case edited here counts only after a push and `claude plugin update be-dotnet@skills-library`. Results go to `backend/dotnet/evals/results/` below the current folder, which git ignores. That copy also holds `docs/`, where plan 021 describes these cases; the script above removes it. This form has not been tried: the page asks for a plugin with a `plugin.json`, and be-dotnet is only an entry in `marketplace.json`, for which the script writes one.
+This tests what users have. **It reads the cases from the installed copy too**, under `~/.claude/plugins/cache/`, because the marketplace is a GitHub repository. A case edited here counts only after a push and `claude plugin update be-dotnet@skills-library`. Results go to `backend/dotnet/evals/results/` below the current folder, which git ignores. That copy also holds `docs/`, where the plan `021-be-dotnet-overhaul` describes these cases; the script above removes it. This form has not been tried: the page asks for a plugin with a `plugin.json`, and be-dotnet is only an entry in `marketplace.json`, for which the script writes one.
 
 ## The cases
 
