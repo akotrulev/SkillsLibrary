@@ -9,9 +9,9 @@
 - **The agent decides on facts** (volume, read/write ratio, latency, staleness), can read official documentation, says
   what it assumed and what it did not verify, and has an eval suite that shows whether the plugin helps.
 
-**Status:** `S1`, `S2` and `S3` are built: the sample guard, and every sample the plugin had, auth and telemetry
-included, now comes from code that compiles. Next: `P1`. Built but unverified: the text's claims about .NET 8, 9 and 11,
-because the samples are compiled on .NET 10 only; and that signals and log lines arrive in Tempo, Prometheus and Loki,
+**Status:** `S1`, `S2`, `S3` and `P1` are built: the sample guard, every sample the plugin had, auth and telemetry
+included, from code that compiles, and the index procedure with the missing query shapes. Next: `P2`. Built but
+unverified: the text's claims about .NET 8, 9 and 11, because the samples are compiled on .NET 10 only; and that signals and log lines arrive in Tempo, Prometheus and Loki,
 because no test runs a Collector. Every finding in §1 marked "run" was reproduced on 2026-12-26 with SDK
 10.0.405, EF Core 10.0.16, Npgsql EF 10.0.4 and PostgreSQL 18; the others are readings of the files.
 
@@ -502,6 +502,21 @@ tests.
 prereleases. Redis keeps a row in the table of clients; the process metrics are gone. Cost: a dashboard built on
 `process.*` metrics needs the prerelease package added by choice.
 
+**D19 (2026-12-26, P1) — An index built without blocking writes ships in a bundle or a plain script, never the
+idempotent one.** Checked with EF 10.0.16 and Npgsql EF 10.0.4 on PostgreSQL 18: EF refuses to write an idempotent
+script for `IsCreatedConcurrently()`, and one with raw `CREATE INDEX CONCURRENTLY` fails when it is applied. The bundle
+and the plain script work. `SKILL.md` keeps the idempotent script for all other migrations and shows
+`IsCreatedConcurrently()` before raw SQL. Cost: a pipeline that knows only the idempotent script needs a second route.
+
+**D20 (2026-12-26, P1) — The page queries are `IQueryable` methods, and the samples project has one EF provider.**
+`ToQueryString()` needs a query, and `OrderQueries` returned lists, so `NextPage` moved to `OrderPages`, which
+`SKILL.md` now shows and the test calls. Both providers define `IncludeProperties`, so a project with both does not
+compile it: `src/Samples` keeps Npgsql and takes `Microsoft.Data.SqlClient` alone, and the test project has the SQL
+Server provider. Cost: a sample in `src` cannot call `UseSqlServer`.
+
+**D21 (2026-12-26, P1) — `SqlBulkCopy` stands in `sql-server.md`, not in `query-shapes.md`.** It follows D11: a task
+needs one engine. `query-shapes.md` links to it. Cost: none beyond the second file D11 already accepts.
+
 ---
 
 ## Answered questions (2026-12-26)
@@ -608,6 +623,15 @@ Every task works in this repo, in `docs`, and runs alone: all of them add to the
 - Database test: the plan of the order list uses the composite index; unit tests assert the `ToQueryString()` text of the keyset query.
 
 **Not in P1:** caching; pool sizes and timeouts (P3); tenant filters beyond the bare mechanism (A3).
+
+**As built (2026-12-26):**
+- **The procedure:** `database-code/SKILL.md`, "Every new query names its index". The body is 15,408 of 16,000 characters. `rules/dotnet-persistence.md` has the two rules and is 2,306 characters.
+- **The samples:** `src/Samples/Queries/` (a small billing context) and `references/query-shapes.md`: covering, filtered and unique indexes, split query, tag, streaming, `COPY`, `IDbContextFactory`, named filter, `SqlQuery<T>`. `sql-server.md` gained index differences and `SqlBulkCopy` (D21). CHECK prints `OK` for the three files; BUILD has 0 warnings; LINT is at its baseline.
+- **Tests:** 8 unit and 16 database tests pass in `tests/Samples.Tests/Queries/`. `OrderListPlanTests` reads the real plan of `OrderQueries` through an interceptor: the composite index, no sort, and the cursor inside `Index Cond`. `OrderPagesTests` asserts the keyset text of `ToQueryString()`. Broken on purpose in a scratch copy, 11 changes each made a test fail, among them the index, the `OR` form, the split, the filter and `CompleteAsync`.
+- **Rows 10 and 11, measured again with their conditions:** 200,000 orders, half of one customer: 2,470 buffers for the first page without the sort in the index against 23 with it; 75,530 for the `OR` page after row 75,000 against 23. The figures of §1.1 had no row count, so the text uses these.
+- **Found on the way:** `EnableRetryOnFailure` makes EF read a whole result into memory, so `AsAsyncEnumerable` does not stream there; two tests show both cases. The idempotent script cannot carry a concurrent index (D19).
+- **Checked once on SQL Server 2022 and not kept as a test:** `InvoiceImport` stores 1,000 rows and none when one repeats a key; a parameter in place of the filter's constant turns the seek on a filtered index into a scan.
+- **Unverified:** `IsCreatedOnline()` and the inner join of a required navigation to a filtered entity were read in the documentation, not run. No test shows the inconsistency of a split query. `OrderQueries` changed its inside; the `Persistence` tests that also call it were compiled, not run.
 
 ### P2 — The `caching` skill and its rules
 
@@ -795,48 +819,7 @@ start.
 | user, after E1 | — | the user | E1 | G1 | the metered eval run (D7): one case first, then all |
 | user, after G1 | — | the user | G1 | none | update the plugin, restart, rerun `/be-dotnet:rules` in each project |
 
-Landed: S1, S2, S3. Live below: P1, P2, P3, A1, A2, A3, R1, R2, E1, G1.
-
-### P1 — Indexes that fit the query, and the missing query shapes (general-purpose, docs)
-
-````
-Depends on: S3
-Agent: general-purpose · Stack: docs
-
-You are improving the be-dotnet plugin of this repo, from docs/plans/021-be-dotnet-overhaul.md ("this plan").
-
-Deliverable: `database-code` tells the agent to name a supporting index for each new query, and `references/query-shapes.md` shows each EF index form and query shape of §4.4 from compiled code.
-
-Read, in this order:
-1. this plan's §1.1 rows 10 and 11, §4.4, D5, D8, D9
-2. `backend/dotnet/skills/database-code/SKILL.md` and its `references/query-shapes.md` and `references/sql-server.md`, whole
-3. `backend/dotnet/skills/rules/dotnet-persistence.md`
-4. `data/postgresql/references/indexing.md` and `data/sqlserver/references/indexing.md`, to point to and not repeat
-5. `backend/go/skills/database-code/references/query-shapes.md`, for the form of such a file
-
-Build:
-- Add the five-step procedure to `database-code/SKILL.md` and extend `references/query-shapes.md` with the missing samples (gaps 12–14, 16, 17). S1 created that file with child projection and compiled queries; keep both (D11).
-- Add the two rules of §4.4 to `rules/dotnet-persistence.md`.
-- Database test: the plan of the order list uses the composite index; a unit test asserts the `ToQueryString()` text of the PostgreSQL keyset query (`InvoicesModelTests` has the SQL Server one).
-
-Traps:
-- The body of `database-code/SKILL.md` is 13,767 of 16,000 characters. The composite index is in `OrderConfiguration` and explained there: do not repeat it.
-- `OrdersDatabase` in `tests/Samples.Tests/Persistence/` starts the PostgreSQL container; reuse it.
-- `SKILL.md` recommends an idempotent script and, below it, `CREATE INDEX CONCURRENTLY`. Npgsql may wrap idempotent statements in a `DO` block, where `CONCURRENTLY` is refused. Check it, and say which of script or bundle carries such a migration.
-- A planner ignores an index on a small table. Seed enough rows and run `ANALYZE` before asserting on a plan.
-- `CREATE INDEX CONCURRENTLY` fails inside the transaction EF opens for a migration.
-- `dotnet-persistence.md` has about 430 characters left.
-
-Not in this task: caching; pool sizes and timeouts (P3); tenant filters beyond the bare mechanism (A3).
-
-Gate (own tests only, never the unfiltered suite): CHECK on `database-code/SKILL.md` and `query-shapes.md`; BUILD; UNIT and DB for `Queries`; LINT.
-CHECK, BUILD, UNIT, DB and LINT are the commands defined in this plan's §3.
-Work that no check covers is reported as unverified. Look up any API, version or limit on its official page before you write it.
-
-Commit message: be-dotnet: a query names its index; query shapes from compiled code
-
-Close out per the plan's "Close-out — every task" before you stop.
-````
+Landed: S1, S2, S3, P1. Live below: P2, P3, A1, A2, A3, R1, R2, E1, G1.
 
 ### P2 — The `caching` skill and its rules (general-purpose, docs)
 
@@ -864,6 +847,7 @@ Build:
 Traps:
 - Stampede protection is per process, not across replicas. Do not promise more.
 - Edit `marketplace.json` with a load-and-dump script in your scratch folder and check the diff is only your lines.
+- "A slow query gets its index first" is taught in `database-code/SKILL.md`, "Every new query names its index": point there. `Samples.Queries.PaymentDashboard` is a read worth caching.
 - A hidden skill sets `disable-model-invocation: true` and has no When to use, Handoffs or Related heading.
 
 Not in this task: Redis operations and data types (`data/redis`); the agent's `Load` cells (R1).
@@ -904,6 +888,8 @@ Traps:
 - A new analyzer row will fail samples of S1 to P2. Fix the sample and the text together.
 - Pool size advice is a sum over replicas, not a constant.
 
+- `database-code/references/query-shapes.md` already has the plan figures, the `COPY` timing and why retries stop streaming: point there. The worked example here measures something else.
+
 Not in this task: benchmark projects and load tests (`qa/dotnet/skills/benchmarks`); index advice (P1).
 
 Gate (own tests only, never the unfiltered suite): CHECK on the skill; BUILD; UNIT for `Performance`; LINT.
@@ -940,6 +926,7 @@ Build:
 Traps:
 - Handlers are plain injected classes (`pattern-writer`, Handler), and `Samples.Patterns.OrdersOptions` is the validated-options sample. Point there, do not repeat them.
 - An allow-list on the host name alone is beaten by a name that resolves to a private address, and by a redirect.
+- The page query is `Samples.Persistence.OrderPages`, with its limit and cursor: the list endpoint calls it.
 - `dotnet-api.md` has about 50 characters left: cut before you add, or use the skill.
 - Building the container in a test is a unit test here; sending a request through it is not (D5).
 - `Samples.Auth.Auth0.StockApi` is a small host with validated options, the fallback policy and `/health/live`: the skeleton extends its shape. `AddTelemetry`, `AddStructuredLogging` and `UseRequestLogging` are in `Samples.Telemetry`; call them, do not write them again.
@@ -984,7 +971,8 @@ Traps:
 - The decorator section of `pattern-writer` already says why a write is not retried without an idempotency key; it lacks only the pointer. `Polly.Extensions` 8.9.1 is referenced in the samples, `Microsoft.Extensions.Http.Resilience` is not.
 - `rules/dotnet.md` forbids save-then-publish, and `pattern-guide`'s table sends Observer to `pattern-writer`, Module boundaries: add the outbox there as the durable case.
 - `Samples.Telemetry.TraceHeaders` already writes and reads trace context as string headers, and `opentelemetry-dotnet` explains it: use it in the outbox and point there.
-- One `DbContext` is not thread-safe: `Task.WhenAll` over it is the classic defect.
+- One `DbContext` is not thread-safe: `Task.WhenAll` over it is the classic defect. `query-shapes.md` shows `IDbContextFactory` and `Samples.Queries.PaymentDashboard` with two parallel queries: point there.
+- `src/Samples` has the Npgsql provider only (D20).
 - A dispatcher that publishes and then marks the row delivers at least once. Say so: the consumer must be idempotent.
 - Assert concurrency with barriers and conditions, never with a sleep.
 
@@ -1022,7 +1010,9 @@ Build:
 Traps:
 - `Samples.UnitTesting` already has `MoneyAllocator` (equal split of minor units) and `CurrencyRounding`, shown in `unit-testing` and its property-test reference. Reuse them, or move them and update those fences.
 - `Math.Round` uses banker's rounding by default: name the mode every time.
-- Query filters do not apply to raw SQL written by hand. Say it.
+- `query-shapes.md` shows a named filter (`Samples.Queries.BillingFilters`) and says that raw SQL and `COPY` know no filters and that `IgnoreQueryFilters()` without a name drops the tenant's too. Point there. A filter in an `IEntityTypeConfiguration` reads the tenant through a context field: see Microsoft's query filter page.
+- `database-code/SKILL.md` has about 590 characters left, and it needs the pointer to your reference file.
+- `tests/Samples.Tests/Queries/PlanCapture.cs` reads the plan of a query, for "the tenant leads each index".
 - A test that computes the expected amount with the same formula proves nothing.
 
 Not in this task: tax or fee rules; exchange-rate sources; a sharded or one-database-per-tenant design (`data-architect`).

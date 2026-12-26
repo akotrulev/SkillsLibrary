@@ -151,6 +151,16 @@ public void Should_state_a_precision_When_a_property_is_decimal()
 }
 ```
 
+## Every new query names its index
+
+1. **State the access path**: filter columns, sort, rows it matches, rows it returns
+2. **Name the index that serves it, in the configuration and in your report**: equality columns, then the sort columns ending in the key, then a range on any other column. A foreign key that is filtered or cascaded on needs one; EF adds it for a relationship, not for a bare id column. Add no index that no query needs: each one slows every write
+3. **Read the SQL** with `ToQueryString()`. It opens no connection and throws when EF cannot translate the query. Where the shape is easy to break, a unit test asserts the text
+4. **Read the plan** when the table is large or the query hot: `EXPLAIN (ANALYZE, BUFFERS)` on a local database with realistic volume. Look for a sort, or many rows removed by a filter
+5. **Build it without blocking writes**: see Migrations
+
+Covering, filtered and unique indexes, and a measured example: [`references/query-shapes.md`](references/query-shapes.md). Theory: `data/postgresql/references/indexing.md`, `data/sqlserver/references/indexing.md`.
+
 ## Query patterns
 
 Reads are untracked, project to a DTO and have a limit. Track only what you intend to save.
@@ -160,29 +170,28 @@ Reads are untracked, project to a DTO and have a limit. Track only what you inte
 The first page is the same query without the `LessThan` condition:
 
 ```csharp
-public async Task<IReadOnlyList<OrderListItem>> NextPageAsync(
-    Guid customerId, OrderCursor last, int take, CancellationToken ct) =>
-    await db.Orders.AsNoTracking()
+public static IQueryable<OrderListItem> NextPage(
+    this IQueryable<Order> orders, Guid customerId, OrderCursor last, int take) =>
+    orders
         .Where(o => o.CustomerId == customerId
             && EF.Functions.LessThan(
                 ValueTuple.Create(o.PlacedAt, o.Id),
                 ValueTuple.Create(last.PlacedAt, last.Id)))
         .OrderByDescending(o => o.PlacedAt).ThenByDescending(o => o.Id)
         .Take(Math.Clamp(take, 1, MaxPageSize))
-        .Select(o => new OrderListItem(o.Id, o.Status, o.TotalMinor, o.Currency, o.PlacedAt))
-        .ToListAsync(ct);
+        .Select(o => new OrderListItem(o.Id, o.Status, o.TotalMinor, o.Currency, o.PlacedAt));
 ```
 
+- The caller runs `db.Orders.AsNoTracking().NextPage(...).ToListAsync(ct)`; a test calls `ToQueryString()` on the same method
 - PostgreSQL compares `(placed_at, id) < (@p, @i)` as one row value and starts reading at that point of the index. `a < x OR (a = x AND b < y)` returns the same rows but reads and discards all earlier ones
 - `ValueTuple.Create` is required: a tuple literal does not compile in an expression tree
 - The sort ends in a unique column, or rows with equal times are skipped or repeated
 
-### Children and hot queries
+### Other shapes
 
-- **Never query inside a loop** (N+1): project the children in the parent's query, or `Include` them to change an aggregate. In a trace N+1 is a fan of short identical spans under one parent
-- **Compiled queries** only for a query measured as hot
+**Never query inside a loop** (N+1): project the children in the parent's query, or `Include` them to change an aggregate. In a trace N+1 is a fan of short identical spans under one parent.
 
-Samples of both: [`references/query-shapes.md`](references/query-shapes.md).
+[`references/query-shapes.md`](references/query-shapes.md) has the samples: children, split queries, tags, streaming, bulk load, parallel reads, query filters, raw SQL, compiled queries.
 
 ## Writes & concurrency
 
@@ -264,7 +273,7 @@ Each takes `--project` (where the `DbContext` is) and `--startup-project` (the A
 - **`dotnet ef database update` is only for a local database this session created.** A shared environment gets the idempotent script (SQL that someone reviews) or the bundle, applied by its pipeline before the deploy. Never run either against it yourself: put the command in the report
 - No `Database.Migrate()` at startup
 - Under source control, one logical change each, reviewed as SQL
-- Online-safe DDL runs outside a transaction: `migrationBuilder.Sql(..., suppressTransaction: true)` for PostgreSQL `CREATE INDEX CONCURRENTLY`; `ONLINE = ON` on SQL Server
+- **An index on a table in use is a migration of its own.** On PostgreSQL `IsCreatedConcurrently()` on the index makes it `CREATE INDEX CONCURRENTLY`, outside the transaction. The idempotent script cannot carry it (`CONCURRENTLY` is refused inside its `DO` blocks): ship the bundle, or a plain script from the last applied migration (`script <from> <to>`). In raw SQL pass `suppressTransaction: true`. A failed build leaves an invalid index: drop it before the rerun. On SQL Server: `IsCreatedOnline()`
 - Forward-only in production; a corrective migration beats `Down`
 
 Cross-engine recipes: `data/_shared/migrations`.
@@ -294,4 +303,4 @@ The standards this skill's output must meet are the be-dotnet rule files, not a 
 3. Add the test that every `decimal` states its precision.
 4. Wire DI registration with `UseNpgsql` / `UseSqlServer`.
 5. Add the first migration; review the SQL it generates.
-6. Add the queries: untracked, projected, limited.
+6. Add the queries: untracked, projected, limited, each with its index named.

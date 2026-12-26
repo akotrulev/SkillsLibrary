@@ -1,6 +1,6 @@
 # SQL Server: what differs
 
-Everything in [`SKILL.md`](../SKILL.md) holds except the three points below.
+Everything in [`SKILL.md`](../SKILL.md) holds except the points below.
 
 ## Concurrency token
 
@@ -48,3 +48,32 @@ With the bound, one seek into the index `(customer_id, issued_at DESC, id DESC)`
 ```sql
 WHERE [i].[customer_id] = @customerId AND [i].[issued_at] <= @last_IssuedAt AND ([i].[issued_at] < @last_IssuedAt OR [i].[id] < @last_Id)
 ```
+
+## Indexes
+
+`IncludeProperties`, `HasFilter` and `IsUnique` are the same calls as in [`query-shapes.md`](query-shapes.md). Three differences:
+
+- EF adds `IS NOT NULL` as filter to a unique index with a nullable column, so several rows may hold `NULL`. `HasFilter(null)` removes it
+- `IsCreatedOnline()` builds the index without blocking writes, where the edition supports it (`data/sqlserver/references/indexing.md`)
+- A query with a parameter in place of the filter's constant does not use a filtered index
+
+## Bulk load
+
+`SqlBulkCopy` is the counterpart of `COPY`. It takes a `DbDataReader`, or a `DataTable`:
+
+```csharp
+await using var connection = new SqlConnection(db.Database.GetConnectionString());
+await connection.OpenAsync(ct);
+using var copy = new SqlBulkCopy(
+    connection, SqlBulkCopyOptions.CheckConstraints | SqlBulkCopyOptions.UseInternalTransaction, null);
+copy.DestinationTableName = "invoices";
+copy.ColumnMappings.Add("id", "id");
+copy.ColumnMappings.Add("customer_id", "customer_id");
+copy.ColumnMappings.Add("issued_at", "issued_at");
+await copy.WriteToServerAsync(rows, ct);
+```
+
+- **Check and foreign key constraints are skipped unless `CheckConstraints` is set**
+- `UseInternalTransaction` stores all rows or none, as long as `BatchSize` is not set
+- Name the columns: without mappings they are matched by position
+- It bypasses EF, so the rows carry their ids
