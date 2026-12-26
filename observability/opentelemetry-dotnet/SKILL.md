@@ -4,221 +4,177 @@ description: Use when instrumenting a .NET service with OpenTelemetry (traces, m
 disable-model-invocation: true
 ---
 
-# Observability — OpenTelemetry (.NET 10 primary / 8-9 supported)
+# Observability — OpenTelemetry for .NET
 
-Instruments a .NET service with OpenTelemetry: traces via `Activity` / `System.Diagnostics.DiagnosticSource`, metrics via `System.Diagnostics.Metrics.Meter`, and log correlation via Serilog's `Enrich.WithSpan()`. Exports OTLP/gRPC to a local **OpenTelemetry Collector**, which forwards to Tempo (traces), Prometheus (metrics), and Loki (logs).
+Instruments a .NET service: traces through `Activity`, metrics through `System.Diagnostics.Metrics`, both exported over OTLP to an **OpenTelemetry Collector**, which forwards to Tempo and Prometheus. Logs are `observability/structured-logging-dotnet`; they go to the same Collector.
 
 ## Version detection
 
-First act on an existing project: read the `TargetFramework` from the `.csproj` and key every recipe below to it. **.NET 10 is primary; 8 and 9 are supported.** Never apply a net10/net9-only API to a down-level project, and never flag a down-level project for lacking one. The one version-gated call in this skill is exception recording — use the portable `RecordException` extension (works on all TFMs) rather than `Activity.AddException` (net9+ native); see the Rules section.
-
-## Stack
-
-- **.NET (10 primary, 8/9 supported)**
-- `OpenTelemetry.Extensions.Hosting`, `OpenTelemetry.Exporter.OpenTelemetryProtocol`
-- Instrumentation libraries: `OpenTelemetry.Instrumentation.AspNetCore`, `Http`, `EntityFrameworkCore` (community), `SqlClient`, `StackExchangeRedis`
-- Resource attributes follow **OTel semantic conventions** (`service.name`, `service.version`, `deployment.environment`)
-- Sampler default: `ParentBased(TraceIdRatioBased)` — head-based sampling at the edge, tail-based at the Collector if needed
+Read the `TargetFramework` first and key the code to it. **.NET 10 LTS is primary and .NET 11 STS is supported. .NET 8 and 9 are out of support since 2026-11-10:** match the project's framework, report it as a finding, never start new work on it, and never raise it unasked. One call here is version-bound: `Activity.AddException` needs .NET 9. On .NET 8 the OpenTelemetry extension that it replaced, now marked obsolete, is the only one there is.
 
 ## Inputs needed
 
-1. **Service name + version + environment** — these become the OTel resource attributes
-2. **Collector endpoint** — typically `http://otel-collector:4317` in cluster; configurable per env
-3. **Sampling strategy** — `AlwaysOn` for dev, `TraceIdRatioBased(0.1)` for prod, head-based with tail at Collector for high-cardinality
-4. **Instrumentations needed** — ASP.NET Core (always), HttpClient (always), EF Core / SqlClient (if used), Redis (if used)
-5. **Custom domain spans** — operations the auto-instrumentation won't capture (background workers, message handlers, in-process pipelines)
+1. **Service name, version and environment**
+2. **Collector endpoint** per environment, usually `http://otel-collector:4317`
+3. **Sampling** in production: 10% of new traces unless decided otherwise
+4. **Database engine and other clients** in use, for the instrumentation below
+5. **Domain operations** worth a span or a metric of their own: background work, message handlers, business events
 
 ## Setup
-
-### Packages
 
 ```bash
 dotnet add package OpenTelemetry.Extensions.Hosting
 dotnet add package OpenTelemetry.Exporter.OpenTelemetryProtocol
 dotnet add package OpenTelemetry.Instrumentation.AspNetCore
 dotnet add package OpenTelemetry.Instrumentation.Http
-dotnet add package OpenTelemetry.Instrumentation.SqlClient
-dotnet add package OpenTelemetry.Instrumentation.StackExchangeRedis
-dotnet add package OpenTelemetry.Instrumentation.EntityFrameworkCore --prerelease
+dotnet add package OpenTelemetry.Instrumentation.Runtime
+dotnet add package Npgsql.OpenTelemetry
 ```
 
-### Program.cs
+Keep the `OpenTelemetry.*` packages on one release (1.22 here): they are published together, and a mix can fail at runtime. `Npgsql.OpenTelemetry` follows the version of the Npgsql driver.
 
 ```csharp
-using OpenTelemetry.Resources;
-using OpenTelemetry.Trace;
-using OpenTelemetry.Metrics;
-
-var builder = WebApplication.CreateBuilder(args);
-
 builder.Services.AddOpenTelemetry()
-    .ConfigureResource(r => r
-        .AddService(
-            serviceName:    builder.Configuration["Service:Name"]!,
-            serviceVersion: builder.Configuration["Service:Version"]!)
-        .AddAttributes(new KeyValuePair<string, object>[]
-        {
-            new("deployment.environment", builder.Environment.EnvironmentName)
-        }))
-    .WithTracing(t => t
+    .WithTracing(tracing => tracing
         .SetSampler(builder.Environment.IsProduction()
             ? new ParentBasedSampler(new TraceIdRatioBasedSampler(0.1))
             : new AlwaysOnSampler())
-        .AddAspNetCoreInstrumentation(o =>
+        .AddAspNetCoreInstrumentation(options =>
         {
-            o.RecordException = true;
-            o.Filter = ctx => !ctx.Request.Path.StartsWithSegments("/health");
+            options.RecordException = true;
+            options.Filter = context => !context.Request.Path.StartsWithSegments("/health");
         })
-        .AddHttpClientInstrumentation(o => o.RecordException = true)
-        .AddSqlClientInstrumentation(o =>
-        {
-            o.SetDbStatementForText = true;          // record parameterised SQL
-            o.RecordException = true;
-        })
-        .AddRedisInstrumentation()
-        .AddSource("App.*")                          // every custom ActivitySource in the app
-        .AddOtlpExporter(o =>
-        {
-            o.Endpoint = new Uri(builder.Configuration["Otel:Endpoint"]!);
-            o.Protocol = OtlpExportProtocol.Grpc;
-        }))
-    .WithMetrics(m => m
+        .AddHttpClientInstrumentation(options => options.RecordException = true)
+        .AddNpgsql()
+        .AddSource("App.*"))
+    .WithMetrics(metrics => metrics
         .AddAspNetCoreInstrumentation()
         .AddHttpClientInstrumentation()
-        .AddRuntimeInstrumentation()                 // GC, threadpool, exceptions
-        .AddProcessInstrumentation()
-        .AddMeter("App.*")
-        .AddOtlpExporter(o =>
-        {
-            o.Endpoint = new Uri(builder.Configuration["Otel:Endpoint"]!);
-            o.Protocol = OtlpExportProtocol.Grpc;
-        }));
+        .AddRuntimeInstrumentation()
+        .AddMeter("App.*"))
+    .UseOtlpExporter();
 ```
 
-`AddSource("App.*")` and `AddMeter("App.*")` use wildcards so every `ActivitySource`/`Meter` named with the `App.` prefix is auto-included. Use one source per logical subsystem (`App.Orders`, `App.Payments`).
+The deployment describes the service, and the same variables serve the traces, the metrics and the logs:
 
-### Custom spans
+```
+OTEL_SERVICE_NAME=orders-api
+OTEL_RESOURCE_ATTRIBUTES=service.version=1.4.2,deployment.environment=prod
+OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
+```
+
+- **All three resource attributes are needed**: queries and dashboards join the stores on them. Without `OTEL_SERVICE_NAME` the service reports as `unknown_service`. Newer conventions rename the last one to `deployment.environment.name`; use the name the project's Collector and dashboards query.
+- **`UseOtlpExporter`** exports every signal and can stand only once, never beside `AddOtlpExporter`. It also turns on the SDK's own log exporter. With Serilog as the logging stack that one receives nothing, unless Serilog is told to write to other providers; then each line arrives twice.
+- **The Collector is the only destination.** Sampling, batching and routing then change without a deploy of the app, which never addresses Tempo or Prometheus itself.
+- **`AddSource("App.*")` and `AddMeter("App.*")`** pick up every source and meter with the prefix. One that is named differently records nothing, without an error.
+- **The filter leaves health checks out**: they would outnumber the real requests. Add the metrics and OpenAPI paths if the service has them.
+- **`RecordException`** on the ASP.NET Core instrumentation sees only what leaves the pipeline. An exception that `UseExceptionHandler` turns into a response is not recorded: log it in the handler.
+
+### Database and other clients
+
+| The service uses | Add | Notes |
+|---|---|---|
+| PostgreSQL | `Npgsql.OpenTelemetry`, `.AddNpgsql()` | spans come from the driver, so EF Core, Dapper and raw commands all show |
+| SQL Server | `OpenTelemetry.Instrumentation.SqlClient`, below | records the SQL text by default; parameter values are off and stay off, because they hold personal data |
+| Redis | `OpenTelemetry.Instrumentation.StackExchangeRedis`, `.AddRedisInstrumentation()` | prerelease only on 2026-12-26 |
 
 ```csharp
-public sealed class OrderProcessor
-{
-    private static readonly ActivitySource Source = new("App.Orders", "1.0.0");
+tracing.AddSqlClientInstrumentation(options => options.RecordException = true);
+```
 
-    public async Task ProcessAsync(Guid orderId, CancellationToken ct)
+**The choice is the driver, not EF Core.** `OpenTelemetry.Instrumentation.EntityFrameworkCore` is still a beta, and beside a driver's instrumentation it records every query twice. Use it only for a database whose driver has none, and then alone.
+
+## Custom spans
+
+```csharp
+public sealed class OrderShipper(IShippingLabels labels, OrderMetrics metrics)
+{
+    private static readonly ActivitySource Source = new("App.Orders");
+
+    public async Task ShipAsync(Guid orderId, string carrier, CancellationToken ct)
     {
-        using var activity = Source.StartActivity("order.process", ActivityKind.Internal);
+        using var activity = Source.StartActivity("order.ship");
         activity?.SetTag("order.id", orderId);
-        activity?.SetTag("tenant.id", _tenantContext.TenantId);
 
         try
         {
-            await DoWorkAsync(ct);
-            activity?.SetStatus(ActivityStatusCode.Ok);
+            await labels.PrintAsync(orderId, ct);
         }
         catch (Exception ex)
         {
             activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-            activity?.RecordException(ex);
+            activity?.AddException(ex);
             throw;
         }
+
+        metrics.OrderShipped(carrier);
     }
 }
 ```
 
-`ActivityKind.Internal` for in-process; `Server` / `Client` are added by the auto-instrumentations. Tags use **dot.case** keys — matches OTel conventions and queries cleanly in Tempo.
+- **One `ActivitySource` per subsystem**, `static readonly`, named `App.<Area>`. A source created per call is never collected by anything else and costs an allocation each time.
+- **The name is the operation** (`order.ship`), never data (`order.ship.42`), so that Tempo can group it. The id goes in a tag, in `dot.case`.
+- **The failure path sets the status and adds the exception.** Without them the span of a failed operation looks successful.
+- A span wraps an operation that can be slow or can fail. A method that only computes gets none. HTTP and database calls have theirs already.
+- Code never decides anything by reading `Activity.Current`: the span is absent when the trace is not sampled.
 
-### Custom metrics
+## Custom metrics
 
 ```csharp
 public sealed class OrderMetrics
 {
-    public OrderMetrics(IMeterFactory meterFactory)
-    {
-        var meter = meterFactory.Create("App.Orders", "1.0.0");
-        OrdersCreated = meter.CreateCounter<long>("orders.created", unit: "{order}", description: "Orders created");
-        ProcessingDurationSeconds = meter.CreateHistogram<double>("orders.processing.duration", unit: "s", description: "Order processing duration");
-        OrdersInFlight = meter.CreateUpDownCounter<long>("orders.in_flight", unit: "{order}");
-    }
+    private readonly Counter<long> _shipped;
 
-    public Counter<long> OrdersCreated { get; }
-    public Histogram<double> ProcessingDurationSeconds { get; }
-    public UpDownCounter<long> OrdersInFlight { get; }
+    public OrderMetrics(IMeterFactory meters) =>
+        _shipped = meters.Create("App.Orders").CreateCounter<long>("orders.shipped", "{order}", "Orders shipped");
+
+    public void OrderShipped(string carrier) =>
+        _shipped.Add(1, new KeyValuePair<string, object?>("carrier", carrier));
 }
-
-// registration: builder.Services.AddSingleton<OrderMetrics>();
-// usage, with OrderMetrics injected:
-orderMetrics.OrdersCreated.Add(1, new KeyValuePair<string, object?>("tenant.id", tenantId));
 ```
 
-`IMeterFactory` (net8+) owns the meter's lifetime and lets a test read the instruments through `MetricCollector<T>`; on an older TFM keep one `static readonly Meter` per subsystem. Use `Counter` for monotonic counts, `Histogram` for durations, `UpDownCounter` for in-flight gauges. Naming is `lowercase.dot.case` per OTel — Prometheus exporter translates to `orders_created_total` automatically.
+- **The meter comes from `IMeterFactory`**, which owns its lifetime and lets a test read it alone. Register the class as a singleton. One meter per subsystem, named like its `ActivitySource`.
+- `Counter` for a total, `Histogram` for a duration in seconds, `UpDownCounter` for a level such as work in flight. The unit is a parameter and not part of the name; Prometheus shows `orders.shipped` as `orders_shipped_total`.
+- **A metric tag has a bounded set of values** (carrier, status, route; at most a few hundred). Each combination is a time series of its own, so an order or user id as a tag exhausts Prometheus. Ids belong on the span.
 
-### Log correlation
+## Messages and queues
 
-Wire `Enrich.WithSpan()` into Serilog (see `observability/structured-logging-dotnet`). Every log line emitted inside an active span gets `TraceId` / `SpanId` fields, which Loki uses to link to the trace in Tempo.
+`HttpClient` passes the trace on by itself. A message does not, so the sender writes the context into its headers and the receiver reads it back:
+
+```csharp
+public static class TraceHeaders
+{
+    public static void Write(IDictionary<string, string> headers) =>
+        Propagators.DefaultTextMapPropagator.Inject(
+            new PropagationContext(Activity.Current?.Context ?? default, Baggage.Current),
+            headers,
+            (carrier, name, value) => carrier[name] = value);
+
+    public static ActivityContext Read(IReadOnlyDictionary<string, string> headers) =>
+        Propagators.DefaultTextMapPropagator.Extract(
+            default,
+            headers,
+            (carrier, name) => carrier.TryGetValue(name, out var value) ? [value] : []).ActivityContext;
+}
+```
+
+The receiver starts its span with that parent: `Source.StartActivity("order.receive", ActivityKind.Consumer, parent)`. Baggage travels to every service downstream, in clear text: put in it only a field each of them needs, such as a tenant id.
 
 ## Sampling
 
-- **Dev**: `AlwaysOnSampler` — see every span while iterating
-- **Staging**: `TraceIdRatioBasedSampler(1.0)` then taper
-- **Prod**: `ParentBasedSampler(TraceIdRatioBasedSampler(0.1))` is the safe default — keep 10% of new traces, always honor upstream sampling decisions. Use tail-based sampling at the Collector (sample by error / latency) when you want "all errors + 1% of OK".
+- **Development:** every trace.
+- **Production:** 10% of new traces, and always the caller's decision for a trace that is already sampled. That is the `ParentBasedSampler` above; without it, traces break in the middle.
+- **"All errors and 1% of the rest"** is tail sampling. It needs the whole trace, so it lives in the Collector, and the app then sends everything.
 
-Sampling decisions are made at trace start; sampled-out spans cost nearly nothing in the app. Tail-sampling lives in the Collector, not the app.
+## Tests
 
-## Cardinality
-
-The two metric pitfalls:
-
-1. **High-cardinality attributes** (`order.id`, `user.id`) as metric labels — explodes the time-series count and crashes Prometheus. Use them on **spans**, never on metric counters.
-2. **Span attributes that change per-call** for the same operation — fine. Spans are sampled, the storage cost is bounded.
-
-Rule of thumb: metric attributes should have bounded cardinality (route, method, status, tenant for small tenant counts). Anything per-record belongs on a span.
-
-## Propagation
-
-The default `Propagators.DefaultTextMapPropagator` handles **W3C Trace Context** (`traceparent`) and **Baggage**. For services that talk to legacy Zipkin/B3 systems, register the B3 propagator additionally.
-
-`HttpClient` auto-injects `traceparent` when instrumented. For message bus / queue work, inject manually:
-
-```csharp
-var ctx = Activity.Current?.Context;
-var carrier = new Dictionary<string, string>();
-Propagators.DefaultTextMapPropagator.Inject(new PropagationContext(ctx ?? default, Baggage.Current),
-    carrier, (c, k, v) => c[k] = v);
-// attach `carrier` to the outgoing message headers
-```
-
-## Rules
-
-- One `ActivitySource` per logical subsystem, named `App.<Area>`; reuse it (`static readonly`), never create per-call
-- One `Meter` per subsystem with the same naming pattern
-- Span names are **operation names**, not user data: `order.process`, `payment.charge`, `user.fetch` — not `process_order_42`
-- Metric names are `lowercase.dot.case`; use `{unit}` curly-brace notation per OTel spec
-- Set `activity.SetStatus(...)` and `RecordException(...)` on the exception path (`Activity.AddException` is .NET 9+ only) — without it, error spans look successful
-- Exclude `/health` / `/metrics` / `/swagger` from instrumentation via the `Filter` callback — they otherwise dominate sampling
-- Resource attributes include `service.name`, `service.version`, `deployment.environment` — required for cross-service queries
-- OTLP endpoint comes from configuration / env vars; never hardcoded
-- Production sampling capped at 10% by default; raise per env if volume permits
-- Custom metric attributes have bounded cardinality (≤ a few hundred values per attribute)
-
-## What NOT to do
-
-- No `Activity.Current` reads in business logic — use `ActivitySource.StartActivity()` to create new spans, never inspect the ambient one for control flow
-- No per-record attribute on a counter (`order.id` as a metric tag) — that's a span
-- No spans wrapping single field access — instrument **operations**, not function calls
-- No raw `System.Console.WriteLine` for "tracing" — that's not what tracing means
-- No exporter pointing directly at Tempo / Prometheus from the app — go through an OTel Collector so sampling, batching, and routing can change without app redeploy
-- No `AlwaysOnSampler` in production
-- No span names containing values (`order.process.42`) — that's what tags are for
-- No `Activity.Current.AddBaggage` for everything — baggage propagates to every downstream service and is expensive; use sparingly for cross-cutting fields like `tenant.id`
-- No mixing `System.Diagnostics.Tracing` (`EventSource`) and OTel — pick one
-- No instrumentation library at a version mismatched with `OpenTelemetry` core — version-pin all OTel packages together
+In a unit test: the resource carries the configured name; a source with the prefix is exported (`AddInMemoryExporter`); the health path is filtered out; a failed operation marks its span (`ActivityListener`); a business event counts once with its tags (`MetricCollector<T>` from `Microsoft.Extensions.Diagnostics.Testing`); headers written are read back as the same trace. That a signal arrives in Tempo or Prometheus is not covered by these: report it as unverified.
 
 ## Generation steps
 
-1. Confirm service name/version/env, Collector endpoint, sampling strategy, and which instrumentations are needed.
-2. Install the package set above; pin all OTel packages to the same version.
-3. Add the `AddOpenTelemetry().WithTracing(...).WithMetrics(...)` block to `Program.cs`.
-4. Add Serilog `Enrich.WithSpan()` if structured logging is in scope (see `observability/structured-logging-dotnet`).
-5. Create one `ActivitySource` + one `Meter` per business subsystem; wire instrumentation into the code that should emit spans/metrics.
-6. Configure the Collector (separate concern) to receive OTLP and route to Tempo / Prometheus / Loki.
-7. Smoke locally with a docker-compose stack (Collector + Tempo + Prometheus + Grafana). Confirm `traceparent` rides outbound HTTP, spans appear in Tempo, metrics appear in Prometheus.
+1. Settle the five inputs.
+2. Add the packages for the clients in use, on one release, and the registration.
+3. Set the three `OTEL_` variables in each environment's deployment.
+4. Add one source and one meter per subsystem, and instrument the operations from input 5.
+5. Pass the context through message headers where the service publishes or consumes.
+6. Write the tests above. The Collector's own pipelines are `observability/logs-traces-setup` and `observability/metrics-setup`.

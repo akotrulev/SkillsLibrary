@@ -4,81 +4,65 @@ description: Use when setting up structured logging in a .NET service with Seril
 disable-model-invocation: true
 ---
 
-# Observability — Serilog Structured Logging (.NET 10 primary / 8-9 supported)
+# Observability — Structured logging with Serilog
 
-Sets up Serilog as the **only** logging stack in a .NET service. Logs are JSON, written via message templates (never `$"interpolated"`), enriched with correlation/trace IDs from the active OpenTelemetry activity, and shipped to Loki for prod / Seq for local dev.
+Sets up Serilog as the only logging stack of a .NET service. Code logs through `ILogger<T>` with message templates; each line is JSON, carries the trace it belongs to, and reaches Loki through the OpenTelemetry Collector.
 
 ## Version detection
 
-First act on an existing project: read the `TargetFramework` from the `.csproj`. **.NET 10 is primary; 8 and 9 are supported.** No API in this skill is version-gated — the Serilog surface (message templates, enrichers, sinks) is stable across net8/9/10 — so every recipe below applies as-is on any supported TFM. Do not flag a down-level project for lacking a newer API here; there is none to lack.
-
-## Stack
-
-- **.NET (10 primary, 8/9 supported)**
-- **Serilog** (`Serilog.AspNetCore`) — replaces `Microsoft.Extensions.Logging` providers
-- Enrichers: `Serilog.Enrichers.Environment`, `Serilog.Enrichers.Thread`, `Serilog.Enrichers.Span` (OTel activity → log)
-- Sinks: `Serilog.Sinks.Console` (always, JSON formatted), `Serilog.Sinks.Grafana.Loki` (prod), `Serilog.Sinks.Seq` (local dev)
-- **Schema**: `Microsoft.Extensions.Logging.ILogger<T>` everywhere in app code — Serilog is wired up underneath; the static `Log` class is for the host only
-- Levels per env: dev `Debug`, staging `Information`, prod `Information` with `Warning` overrides for chatty namespaces
+Read the `TargetFramework` first. **.NET 10 LTS is primary and .NET 11 STS is supported. .NET 8 and 9 are out of support since 2026-11-10:** match the project's framework, report it as a finding, never start new work on it, and never raise it unasked. Nothing here is bound to a framework version. `Serilog.AspNetCore` is: take the major that matches the project's framework.
 
 ## Inputs needed
 
-1. **Target environment(s)** — local, dev, staging, prod, and the sink per env
-2. **Loki / Seq / App Insights** endpoint + auth (env-injected, never in code)
-3. **Service name + version** — drives `service.name` / `service.version` labels
-4. **PII / sensitive fields** that must never appear in logs
-5. **Tracing in scope?** — if OpenTelemetry is configured, enrich logs with `TraceId` / `SpanId`
+1. **Collector endpoint** per environment, and whether a forwarder already ships the container's output to Loki
+2. **Service name, version and environment**, the `OTEL_` variables of `observability/opentelemetry-dotnet`
+3. **Types and fields that hold personal or secret data**
+4. **Namespaces** that are too talkative
 
 ## Setup
 
-### Packages
-
 ```bash
 dotnet add package Serilog.AspNetCore
-dotnet add package Serilog.Enrichers.Environment
-dotnet add package Serilog.Enrichers.Span
-dotnet add package Serilog.Sinks.Grafana.Loki
-dotnet add package Serilog.Sinks.Seq
-dotnet add package Serilog.Formatting.Compact
+dotnet add package Serilog.Expressions
+dotnet add package Serilog.Sinks.OpenTelemetry
 ```
-
-### Program.cs
 
 ```csharp
-using Serilog;
-using Serilog.Formatting.Compact;
-
-var builder = WebApplication.CreateBuilder(args);
-
-builder.Host.UseSerilog((ctx, sp, cfg) => cfg
-    .ReadFrom.Configuration(ctx.Configuration)
-    .ReadFrom.Services(sp)
+builder.Services.AddSerilog((services, logger) => logger
+    .ReadFrom.Configuration(builder.Configuration)
+    .ReadFrom.Services(services)
     .Enrich.FromLogContext()
-    .Enrich.WithEnvironmentName()
-    .Enrich.WithMachineName()
-    .Enrich.WithSpan()
-    .Enrich.WithProperty("service.name", ctx.Configuration["Service:Name"]!)
-    .Enrich.WithProperty("service.version", ctx.Configuration["Service:Version"]!)
-    .WriteTo.Console(new CompactJsonFormatter())
-    .WriteTo.Conditional(
-        _ => ctx.HostingEnvironment.IsProduction(),
-        wt => wt.GrafanaLoki(
-            ctx.Configuration["Loki:Url"]!,
-            labels: new[] {
-                new Serilog.Sinks.Grafana.Loki.LokiLabel { Key = "service",     Value = ctx.Configuration["Service:Name"]! },
-                new Serilog.Sinks.Grafana.Loki.LokiLabel { Key = "environment", Value = ctx.HostingEnvironment.EnvironmentName }
-            }))
-    .WriteTo.Conditional(
-        _ => ctx.HostingEnvironment.IsDevelopment(),
-        wt => wt.Seq(ctx.Configuration["Seq:Url"]!)));
-
-var app = builder.Build();
-app.UseSerilogRequestLogging();   // structured access log
+    .Enrich.WithProperty(
+        "service.name", builder.Configuration["OTEL_SERVICE_NAME"] ?? builder.Environment.ApplicationName)
+    .Destructure.ByTransforming<Customer>(customer => new { customer.Id })
+    .WriteTo.Console(LogLine.Json)
+    .WriteTo.OpenTelemetry(
+        options => options.OnBeginSuppressInstrumentation = SuppressInstrumentationScope.Begin,
+        name => builder.Configuration[name]));
 ```
 
-`CompactJsonFormatter` produces single-line JSON (Loki-friendly). `UseSerilogRequestLogging` emits one structured log per HTTP request with method, path, status, elapsed.
+`AddSerilog` replaces the framework's logger factory, so no console provider has to be removed and no second stack runs beside it.
 
-### appsettings.json
+### One route to Loki
+
+- **The Collector over OTLP is the default.** The sink reads the same `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` as the traces, and sends the trace id with each record. The Collector needs a `logs` pipeline to Loki.
+- **Where a forwarder such as Alloy already ships the container's output**, leave the OpenTelemetry sink out. Both together store every line twice.
+- **Fallback: a direct Loki sink** (`Serilog.Sinks.Grafana.Loki`), only where there is neither a Collector nor a forwarder. The app then holds Loki's address and credentials, and a change of backend is a deploy. Its labels are `service`, `environment` and `level`, nothing else.
+- `OnBeginSuppressInstrumentation` keeps the sink's own calls out of the traces.
+
+### The JSON line
+
+```csharp
+private const string Levels =
+    "{Verbose: 'trace', Debug: 'debug', Information: 'info', Warning: 'warn', Error: 'error', Fatal: 'fatal'}";
+
+public static ExpressionTemplate Json { get; } = new(
+    "{ {@t, level: " + Levels + "[ToString(@l)], @m, @mt, @x, TraceId: @tr, SpanId: @sp, ..@p} }\n");
+```
+
+`TraceId` and `level` are a contract with the rest of the stack: the "jump to trace" link in `observability/logs-traces-setup` looks for `TraceId`, and the queries filter on `level="error"`. Do not rename them. The trace and span ids come from Serilog itself; `Serilog.Enrichers.Span`, which used to add them, is deprecated.
+
+### Levels per namespace
 
 ```json
 {
@@ -86,10 +70,8 @@ app.UseSerilogRequestLogging();   // structured access log
     "MinimumLevel": {
       "Default": "Information",
       "Override": {
-        "Microsoft": "Warning",
-        "Microsoft.AspNetCore.Hosting": "Warning",
-        "Microsoft.AspNetCore.Mvc": "Warning",
-        "Microsoft.AspNetCore.Routing": "Warning",
+        "Microsoft.AspNetCore": "Warning",
+        "Microsoft.EntityFrameworkCore": "Warning",
         "System.Net.Http.HttpClient": "Warning"
       }
     }
@@ -97,118 +79,89 @@ app.UseSerilogRequestLogging();   // structured access log
 }
 ```
 
-`Override` is mandatory — without it, ASP.NET Core's per-request infrastructure logs flood the pipeline.
-
-## Writing logs
-
-### Use message templates, not interpolation
+Without the overrides, the framework writes several lines for each request and hides the service's own. One line per request replaces them:
 
 ```csharp
-// ✅ correct — properties land as structured fields
-_logger.LogInformation("Order {OrderId} created for customer {CustomerId} totalling {TotalMinor} {Currency}",
-    order.Id, order.CustomerId, order.TotalMinor, order.Currency);
+public static IApplicationBuilder UseRequestLogging(this IApplicationBuilder app) =>
+    app.UseSerilogRequestLogging(options => options.GetLevel = LevelOf);
 
-// ❌ wrong — flattens to one opaque string, can't be filtered or aggregated
-_logger.LogInformation($"Order {order.Id} created for customer {order.CustomerId} totalling {order.TotalMinor} {order.Currency}");
-```
-
-This is the single most important rule. A log line that uses `$"..."` is a log line you can't filter on in Loki.
-
-### PascalCase the placeholders
-
-`{OrderId}`, `{CustomerId}` — the property name becomes the JSON field. Consistent casing across the codebase means consistent LogQL queries.
-
-### Scopes for cross-cutting context
-
-```csharp
-using (_logger.BeginScope(new Dictionary<string, object> { ["TenantId"] = tenantId, ["RequestId"] = requestId }))
+public static LogEventLevel LevelOf(HttpContext context, double elapsedMs, Exception? exception)
 {
-    // every log inside this block has TenantId + RequestId attached
+    if (exception is not null || context.Response.StatusCode >= 500)
+        return LogEventLevel.Error;
+    return context.Request.Path.StartsWithSegments("/health") ? LogEventLevel.Debug : LogEventLevel.Information;
 }
 ```
 
-### Log exceptions, don't stringify them
+Call `app.UseRequestLogging()` before the endpoints. Health checks drop to `Debug`, unless they fail.
+
+## Writing logs
 
 ```csharp
-// ✅ correct — the exception is structured (Type, Message, StackTrace as fields)
-_logger.LogError(ex, "Failed to process order {OrderId}", order.Id);
+public sealed class InvoiceRun(IInvoiceSender sender, ILogger<InvoiceRun> logger)
+{
+    public async Task SendAllAsync(Guid tenantId, IReadOnlyList<Guid> orderIds, CancellationToken ct)
+    {
+        using var scope = logger.BeginScope(new Dictionary<string, object> { ["TenantId"] = tenantId });
+        var sent = 0;
+        foreach (var orderId in orderIds)
+        {
+            try
+            {
+                await sender.SendAsync(orderId, ct);
+                sent++;
+            }
+            catch (HttpRequestException ex)
+            {
+                logger.LogError(ex, "Invoice for order {OrderId} was not sent", orderId);
+            }
+        }
 
-// ❌ wrong — stack trace collapses into one field
-_logger.LogError("Failed to process order {OrderId}: {Error}", order.Id, ex.ToString());
+        logger.LogInformation("Sent {SentCount} of {OrderCount} invoices", sent, orderIds.Count);
+    }
+}
 ```
 
-## Correlation with traces
+- **A message template, never an interpolated string.** The template keeps `OrderId` as a field that Loki can filter on. Interpolation leaves one flat text, a new one for each order.
+- **Placeholders in PascalCase, the same name everywhere**: `{OrderId}`, never `{orderId}` or `{id}`. The name is the JSON field.
+- **The exception is the first argument.** It keeps its type and stack in a field of its own. `ex.ToString()` in the message loses both.
+- **A scope** puts a field that belongs to all the lines, such as the tenant, on each of them.
+- **A loop logs its failures and one summary**, not a line per item.
+- **Log an exception or rethrow it, not both.** The same failure otherwise appears once per layer.
+- `ILogger<T>` everywhere. The static `Log` class and `Console.WriteLine` skip the scopes and cannot be replaced in a test.
 
-With `Enrich.WithSpan()` and OpenTelemetry configured (`observability/opentelemetry-dotnet`), every log emitted inside an active span gets `TraceId` and `SpanId` fields. Loki + Tempo wire these to "Jump to trace" in Grafana — non-negotiable for prod debugging.
-
-```csharp
-// In a Controller / handler, the trace context is already active
-_logger.LogInformation("Processing payment for {OrderId}", id);
-// Emitted JSON includes: "TraceId":"a1b2c3...", "SpanId":"d4e5f6..."
+```csharp bad
+logger.LogInformation($"Order {order.Id} shipped by {carrier}");
+logger.LogError("Order {OrderId} failed: {Error}", order.Id, ex.ToString());
 ```
 
-**Trace-correlation contract:** this stack emits the trace id as the JSON field **`TraceId`** (PascalCase — `Serilog.Enrichers.Span`'s default; 32 lowercase hex chars). Do not rename it. The Loki derived-field regex in `observability/logs-traces-setup` is the canonical cross-stack regex and matches `TraceId` alongside the other stacks' `trace_id`.
-
-## Levels & cardinality
+## Levels
 
 | Level | When |
 |---|---|
-| `Verbose` / `Trace` | Never in production. Dev-only diagnostic noise. |
-| `Debug` | Per-request internal detail; off in staging/prod by default |
-| `Information` | Domain events worth keeping (order created, user signed in, job ran) |
-| `Warning` | Recoverable: retry succeeded, fallback used, contract drift detected |
-| `Error` | Operation failed in a way the user/caller will notice |
-| `Fatal` | Process can't continue (rare; usually only at startup) |
+| `Debug` | detail for one request; off in staging and production |
+| `Information` | a domain event worth keeping: an order placed, a job finished |
+| `Warning` | recovered: a retry succeeded, a fallback was used |
+| `Error` | an operation failed in a way the user or the caller notices |
+| `Critical` | the process cannot go on |
 
-Cardinality rule: **Loki labels are not log fields.** Labels are coarse (service, environment, level). High-cardinality data (`OrderId`, `UserId`) belongs in the JSON body, not as a Loki label. A label per request id will tank Loki.
+**Loki labels are not log fields.** A label value opens a stream of its own, so labels stay coarse: `service`, `environment`, `level`. `OrderId` and `UserId` stay in the line; as labels they slow Loki to a stop.
 
-## Sensitive data
+## Personal and secret data
 
-- Never log full request/response bodies on auth, payment, or user-data endpoints
-- Mask PII fields explicitly via a destructuring policy:
+- **Log the id, not the object.** That needs no masking.
+- **The transformation in the setup is the second barrier**: `{@Customer}` then writes only the id. It works only with the `@`. Without it Serilog calls `ToString()`, and a record's prints every property, the email included.
+- Never log a request or response body on an authentication, payment or personal-data endpoint, nor a token, password or card number. A pattern that masks them afterwards misses the next format.
 
-```csharp
-.Destructure.ByTransforming<User>(u => new { u.Id, u.Email /* hashed elsewhere */ })
-.Destructure.ToMaximumDepth(3)
-.Destructure.ToMaximumStringLength(2000)
-```
+## Tests
 
-- Add a `MaskPiiEnricher` for tokens / card numbers / IDs that match a regex
-- Audit at PR review — every new `LogInformation` that takes a user object goes through the reviewer
-
-## Rules
-
-- Serilog is the **only** logging stack — remove `Microsoft.Extensions.Logging.Console` from `Program.cs`
-- Use `ILogger<T>` everywhere in app code; the static `Log` is only for the host setup
-- Message templates only — never string interpolation in `Log*` calls
-- PascalCase placeholders — `{OrderId}`, not `{orderId}` or `{order_id}`
-- JSON output everywhere (`CompactJsonFormatter`) — human-readable console only in `Development`
-- Loki labels are low-cardinality (`service`, `environment`, `level`). Everything else is a structured field.
-- `UseSerilogRequestLogging()` is wired up — but configure `GetLevel` to drop noisy 200s to `Debug` if traffic is high
-- Configuration via `appsettings.json` + env vars; never hardcode endpoints or tokens in `Program.cs`
-- Override chatty namespaces (`Microsoft.*`, `System.Net.Http.HttpClient`) to `Warning`
-- Exceptions go through the `Exception` parameter, never `.ToString()` into the message
-
-## What NOT to do
-
-- No `Console.WriteLine` / `Debug.WriteLine` in production code paths
-- No `$"interpolated"` strings in `Log*` calls
-- No `.ToString()`-ing an exception into the message — pass the exception as the first arg
-- No logging the entire request DTO on every endpoint — pick the fields that matter
-- No `LogInformation` on tight loops (per-item logs in a batch processor) — log a single summary
-- No per-request Loki labels (`order_id`, `user_id` as labels) — labels are categorical, fields are dimensional
-- No `Verbose` / `Debug` in production minimum level
-- No sink writes inside a transaction or hot loop — Serilog batches but a misconfigured sink still costs
-- No secret material in logs (tokens, passwords, raw card numbers) — mask via enricher or refuse to log
-- No two logging stacks side by side (`ILogger` + `Serilog.Log.*`) — pick one path and remove the other
+In a unit test, register an `ILogEventSink` that keeps the lines (`ReadFrom.Services` picks it up) and assert: a line inside a span carries its `TraceId`; a logged customer carries only its id; an overridden namespace is silent; a failed item is logged with its exception. That a line arrives in Loki is not covered by these: report it as unverified.
 
 ## Generation steps
 
-1. Confirm environments, sink targets, service name/version, and PII rules with the user.
-2. Install the package set above.
-3. Replace any existing `builder.Logging.*` calls with `builder.Host.UseSerilog(...)`.
-4. Add `appsettings.json` `Serilog:MinimumLevel` block with `Override` for `Microsoft.*` and `System.Net.Http.HttpClient`.
-5. Wire `UseSerilogRequestLogging()`; tune `GetLevel` to demote 2xx to `Debug` if the service is high-traffic.
-6. If OTel is configured, add `Enrich.WithSpan()`; otherwise add it later when adding `observability/opentelemetry-dotnet`.
-7. Sweep the codebase for `$"..."` inside `Log*` calls; replace with message templates.
-8. Smoke locally — run the service, hit a few endpoints, confirm Seq shows structured fields with `TraceId`/`SpanId`.
+1. Settle the four inputs, the route to Loki first.
+2. Add the packages and the registration; delete the old `builder.Logging` calls.
+3. Add the `Serilog:MinimumLevel` block with its overrides, and `UseRequestLogging`.
+4. Add a transformation for each type from input 3.
+5. Replace interpolated log calls and `ex.ToString()` in messages. `CA2254` as an error finds the first kind.
+6. Write the tests above.

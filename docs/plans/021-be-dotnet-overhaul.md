@@ -9,9 +9,10 @@
 - **The agent decides on facts** (volume, read/write ratio, latency, staleness), can read official documentation, says
   what it assumed and what it did not verify, and has an eval suite that shows whether the plugin helps.
 
-**Status:** `S1` and `S2` are built: the sample guard, and the persistence, pattern and unit-test samples. Next: `S3`. 19
-fences, all in `auth0`, `cognito` and the two telemetry skills, still have no source until `S3`. Built but unverified: the
-text's claims about .NET 8, 9 and 11, because the samples are compiled on .NET 10 only. Every finding in §1 marked "run" was reproduced on 2026-12-26 with SDK
+**Status:** `S1`, `S2` and `S3` are built: the sample guard, and every sample the plugin had, auth and telemetry
+included, now comes from code that compiles. Next: `P1`. Built but unverified: the text's claims about .NET 8, 9 and 11,
+because the samples are compiled on .NET 10 only; and that signals and log lines arrive in Tempo, Prometheus and Loki,
+because no test runs a Collector. Every finding in §1 marked "run" was reproduced on 2026-12-26 with SDK
 10.0.405, EF Core 10.0.16, Npgsql EF 10.0.4 and PostgreSQL 18; the others are readings of the files.
 
 **Test design:** none. The plan serves no stories: it changes skill text, one agent, manifest entries and repo tools.
@@ -406,6 +407,9 @@ its pytest file covers each branch of its matching.
   files. They disagree with `CLAUDE.md` from `S2` until a separate change (O2).
 - **The same agent gaps in the other agents**: `WebFetch`, an unattended rule, `Assumed:` and `Unverified:` lines, a
   stop condition. Decide after the evals show which of them helped, then change `.skill-template/agent.md` first.
+- **Shared files that S3 found out of date** (2026-12-26): `auth/_shared/auth0-concepts` says Auth0 drops every custom
+  claim without a namespace, while Auth0 now allows them and drops only a colliding name; `logs-traces-setup` has no
+  `logs` pipeline in its Collector sample and names the deprecated `Serilog.Enrichers.Span` (D16, D17).
 - **Three ideas from `docs/audits/005-be-dotnet-vs-production-backend.md`** that it deferred: precedence resolver,
   functional-core calculation, critical-path escalation in review.
 
@@ -476,6 +480,27 @@ the row back. Cost: a project that uses only be-dotnet has no test of its own fo
 **D14 (2026-12-26, S2) — The references of `unit-testing` belong to S2, and `Verify.NUnit` is pinned at 32.0.0 here.** No task
 named the 8 fences in `unit-testing/references/`, while S3's gate needs them covered. 32.0.0 is the last version
 without the maintenance fee; it runs on NUnit 5. Cost: the sample does not follow Verify's current line.
+
+**D15 (2026-12-26, S3) — The token cache is written by hand, not built on `HybridCache`.** D3 makes `HybridCache` the
+default, but its entry gets its lifetime before the value is fetched, and here the lifetime comes with the token. It would
+also write a credential to Redis where a second level exists. Cost: about 15 lines with a gate, repeated for each
+identity provider so that each skill stands alone.
+
+**D16 (2026-12-26, S3) — Logs over OTLP are the default, and a forwarder is the alternative.** §4.3 sends logs to the
+Collector; `logs-traces-setup`, which is shared and out of scope, ships the container's output through Alloy and gives
+its Collector no `logs` pipeline. The skill says to use one of the two routes and that the Collector needs that pipeline.
+The JSON line keeps the `TraceId` field of the shared contract. Cost: a project that copies both skills as they are has
+to add the pipeline or drop the sink.
+
+**D17 (2026-12-26, S3) — `Serilog.Enrichers.Span` is replaced by `Serilog.Expressions`.** The enricher's repository is
+deprecated, because Serilog now reads the trace and span ids itself. The compact formatter writes them as `@tr` and
+`@sp`, which the shared "jump to trace" link does not find, so the sample formats the line with a template. The
+contract table in `logs-traces-setup` still names the enricher. Cost: a template string that is hard to read, covered by
+tests.
+
+**D18 (2026-12-26, S3) — Process metrics and Redis tracing left the setup sample.** Both packages exist only as
+prereleases. Redis keeps a row in the table of clients; the process metrics are gone. Cost: a dashboard built on
+`process.*` metrics needs the prerelease package added by choice.
 
 ---
 
@@ -559,6 +584,16 @@ Every task works in this repo, in `docs`, and runs alone: all of them add to the
 - Unit tests: client list, handler resolution, one token request for many callers.
 
 **Not in S3:** new telemetry signals; the shared Grafana skills; other stacks' telemetry skills.
+
+**As built (2026-12-26):**
+- **The check:** `python3 tools/dotnet-sample-check.py` with no `--file` prints `OK`. BUILD has 0 warnings; 58 unit tests pass for `Auth` and `Telemetry`; LINT is at its baseline.
+- **Fail closed:** `CognitoRegistrationTests.Should_StopTheService_When_NoClientIsAllowed` starts a host with an empty list and gets `OptionsValidationException`; a blank entry stops it too. Tokens signed with a local key go through the real bearer handler: an unknown client, no client and an ID token are refused. Both skills set a fallback policy; `StockApiTests` finds only `/health/live` public.
+- **M2M:** `InventoryTokenProvider`, `InventoryTokenHandler` and `InventoryRegistration`, once under `src/Samples/Auth/Auth0/` and once under `Cognito/`. Fifty callers make one token request, at first and again a minute before expiry.
+- **Telemetry:** `src/Samples/Telemetry/`. `AddNpgsql()`, `Activity.AddException`, one `UseOtlpExporter()`, and the service named by `OTEL_` variables, which the traces, the metrics and the Serilog sink all read. `TraceHeaders` writes and reads the trace context of a message.
+- **Broken on purpose in a scratch copy**, 14 changes each made a test fail, among them: the list check, `ValidateOnStart`, `token_use`, the handler's registration, the second look inside the gate, the refresh margin, the fallback policy, RS256, `AddNpgsql()`.
+- **Defects the plan did not list:** `FindFirstValue("sub")` returned null in the old Cognito sample (inbound claim mapping), and it read an `email` that an access token does not carry; `Serilog.Enrichers.Span` is deprecated (D17); the old JSON line had no `level` field, on which the Alloy sample and the queries depend.
+- **The sample solution:** `Samples.csproj` references the ASP.NET Core framework, so the `Microsoft.Extensions.Options.*` packages are gone. Transitive pinning is on, for `Microsoft.Bcl.Cryptography` 10.0.16 (GHSA-jhxf-6qff-p2jg); a warning about a vulnerable package fails the build.
+- **Unverified:** nothing was sent to a real Auth0 tenant, Cognito pool, Collector or Loki. No test covers `OnBeginSuppressInstrumentation`, sign-out of the web app, or the spans of SQL Server. The unit tests of `Persistence`, `Patterns` and `UnitTesting` were compiled against the changed project file, not run.
 
 ### P1 — Indexes that fit the query, and the missing query shapes
 
@@ -760,47 +795,7 @@ start.
 | user, after E1 | — | the user | E1 | G1 | the metered eval run (D7): one case first, then all |
 | user, after G1 | — | the user | G1 | none | update the plugin, restart, rerun `/be-dotnet:rules` in each project |
 
-Landed: S1, S2. Live below: S3, P1, P2, P3, A1, A2, A3, R1, R2, E1, G1.
-
-### S3 — Auth and telemetry samples that fail closed and compile (general-purpose, docs)
-
-````
-Depends on: S2
-Agent: general-purpose · Stack: docs
-
-You are improving the be-dotnet plugin of this repo, from docs/plans/021-be-dotnet-overhaul.md ("this plan").
-
-Deliverable: The check passes with no `--file`, so every C# fence of the plugin is covered, and a test proves that an empty Cognito client list stops the service.
-
-Read, in this order:
-1. this plan's §1.1 rows 3, 5, 6 and 9, §1.4 row 39, §1.5, §4.3
-2. `backend/dotnet/skills/auth0/SKILL.md` and `cognito/SKILL.md`, whole
-3. `observability/opentelemetry-dotnet/SKILL.md` and `structured-logging-dotnet/SKILL.md`, whole
-4. `backend/dotnet/skills/standards-audit/references/conformance-checklist.md`, sections I and L
-
-Build:
-- Rewrite `auth0`, `cognito`, `opentelemetry-dotnet` and `structured-logging-dotnet` per §4.3 (gaps 3, 5, 6, 9, 22, 34, 39, 40, 44, 54).
-- Correct the version line of `observability/agents/observability-engineer-dotnet.md`.
-- Unit tests: client list, handler resolution, one token request for many callers.
-
-Traps:
-- A Cognito access token carries `client_id` and no `aud`; an ID token carries `aud`. Accept access tokens only, checked by `token_use`.
-- `SetDbStatementForText` is gone from the SqlClient package. Read the current option names in the package, not in an old article.
-- `tools/dotnet-samples` has no ASP.NET Core reference yet: `Samples.csproj` needs `<FrameworkReference Include="Microsoft.AspNetCore.App" />`. NSubstitute, `FakeTimeProvider` and `Polly.Extensions` are already referenced.
-- 19 fences are left without a source, all in the four files you rewrite.
-- `CLAUDE.md` and S2's skills already carry the version wording to reuse: `.NET 10 LTS is primary and .NET 11 STS is supported. .NET 8 and 9 are out of support since 2026-11-10`.
-- The two telemetry skills are bundled in no other current plugin, but `observability-engineer-dotnet` reads them: keep their `name:`.
-
-Not in this task: new telemetry signals; the shared Grafana skills; other stacks' telemetry skills.
-
-Gate (own tests only, never the unfiltered suite): CHECK with no `--file`; BUILD; UNIT for `Auth` and `Telemetry`; LINT.
-CHECK, BUILD, UNIT, DB and LINT are the commands defined in this plan's §3.
-Work that no check covers is reported as unverified. Look up any API, version or limit on its official page before you write it.
-
-Commit message: be-dotnet: auth that fails closed, telemetry samples that compile
-
-Close out per the plan's "Close-out — every task" before you stop.
-````
+Landed: S1, S2, S3. Live below: P1, P2, P3, A1, A2, A3, R1, R2, E1, G1.
 
 ### P1 — Indexes that fit the query, and the missing query shapes (general-purpose, docs)
 
@@ -947,6 +942,9 @@ Traps:
 - An allow-list on the host name alone is beaten by a name that resolves to a private address, and by a redirect.
 - `dotnet-api.md` has about 50 characters left: cut before you add, or use the skill.
 - Building the container in a test is a unit test here; sending a request through it is not (D5).
+- `Samples.Auth.Auth0.StockApi` is a small host with validated options, the fallback policy and `/health/live`: the skeleton extends its shape. `AddTelemetry`, `AddStructuredLogging` and `UseRequestLogging` are in `Samples.Telemetry`; call them, do not write them again.
+- `UseExceptionHandler` hides a handled exception from the tracing instrumentation, so the `IExceptionHandler` logs it.
+- The fallback policy covers OpenAPI documents and requests that match no endpoint: say which are public.
 - Built-in minimal API validation depends on the framework version: check it on the official page.
 
 Not in this task: HTTP-level tests; idempotency storage (A2); gRPC and SignalR (D10).
@@ -985,6 +983,7 @@ Build:
 Traps:
 - The decorator section of `pattern-writer` already says why a write is not retried without an idempotency key; it lacks only the pointer. `Polly.Extensions` 8.9.1 is referenced in the samples, `Microsoft.Extensions.Http.Resilience` is not.
 - `rules/dotnet.md` forbids save-then-publish, and `pattern-guide`'s table sends Observer to `pattern-writer`, Module boundaries: add the outbox there as the durable case.
+- `Samples.Telemetry.TraceHeaders` already writes and reads trace context as string headers, and `opentelemetry-dotnet` explains it: use it in the outbox and point there.
 - One `DbContext` is not thread-safe: `Task.WhenAll` over it is the classic defect.
 - A dispatcher that publishes and then marks the row delivers at least once. Say so: the consumer must be idempotent.
 - Assert concurrency with barriers and conditions, never with a sleep.
@@ -1105,6 +1104,7 @@ Build:
 Traps:
 - `standards-audit/SKILL.md` and `commands/audit.md` already cite A3 for .NET 8 and 9; row A3 itself, A4's example, B3 and the checklist's version line still have the old facts.
 - `pattern-guide` has worked cards for Strategy, Repository and Handler and one line for ten others; Saga and Outbox are not in it.
+- Section I and L rows that S3 overtook: I2 does not say that an empty client list must stop the service; L7 asks for a `static readonly` `Meter` while L17 asks for `IMeterFactory`; L9 names the obsolete `RecordException`; L10's evidence searches for `WithSpan`, of a deprecated package.
 - Checklist ids are permanent: append, never renumber or reuse.
 - The section index at the end of the checklist states row counts.
 - Hidden skills are not commands: the slash-command count in `CLAUDE.md` changes only if a command was added.
@@ -1180,7 +1180,7 @@ Build:
 
 Traps:
 - A failure that moves between runs is an isolation defect in the sample tests: fix it, do not retry it.
-- A text-sweep hit may be right (a `csharp bad` fence, a note on an old project). Explain it, do not delete it to be green.
+- A text-sweep hit may be right (a `csharp bad` fence, a note on an old project, the `RecordException` option of the OpenTelemetry instrumentations, which is current). Explain it, do not delete it to be green.
 
 Not in this task: new guidance; the follow-ups of §6.
 

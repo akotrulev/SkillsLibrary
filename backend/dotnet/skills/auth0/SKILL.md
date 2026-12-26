@@ -4,240 +4,258 @@ description: Use when adding Auth0 to an ASP.NET Core API (JWT validation, RBAC 
 disable-model-invocation: true
 ---
 
-# Auth — Auth0 in ASP.NET Core (.NET 10 primary / 8-9 supported)
+# Auth — Auth0 in ASP.NET Core
 
-Wires Auth0 into an ASP.NET Core service. Validates RS256 JWTs from Auth0 via JWKS, enforces RBAC permissions through authorization policies, and calls outbound APIs with the Client Credentials flow. Reads cleanly against the concepts in `auth/_shared/auth0-concepts` — read that first if you're unfamiliar.
+Wires Auth0 into an ASP.NET Core service: validates RS256 access tokens, enforces permissions through authorization policies, closes every endpoint that does not say otherwise, and calls other APIs with the Client Credentials flow. The Auth0 concepts (tenant, API, audience, permissions) are in `auth/_shared/auth0-concepts`; read that first if they are new.
 
 ## Version policy
 
-Detect the project's `<TargetFramework>` (`net8.0` / `net9.0` / `net10.0`) before wiring. Everything below — `AddJwtBearer`, `AddAuthorization` policies, `AddOpenIdConnect`, `IHttpClientFactory` + `DelegatingHandler` — is unchanged across 8/9/10. Never flag a down-level project for lacking a net10-only API; none is used here.
-
-## Stack
-
-- **.NET 10 primary, 8/9 supported** + ASP.NET Core
-- `Microsoft.AspNetCore.Authentication.JwtBearer`
-- For outbound M2M: `IHttpClientFactory` + `Microsoft.IdentityModel.Tokens` (no Auth0-specific SDK needed for the call)
-- For server-rendered web that signs users in (rare; SPA is the default for browsers): `Microsoft.AspNetCore.Authentication.OpenIdConnect`
-- Configuration via `appsettings.json` overrides + env vars + Key Vault — never hardcoded
+Detect the project's `<TargetFramework>` before wiring. **.NET 10 LTS is primary and .NET 11 STS is supported. .NET 8 and 9 are out of support since 2026-11-10:** match the project's framework, report it as a finding, never start new work on it, and never raise it unasked. The recipes use nothing newer than .NET 8.
 
 ## Inputs needed
 
-1. **Auth0 tenant domain** per env (`yourco-dev.eu.auth0.com`)
-2. **API identifier** (the JWT `aud`) — `https://api.yourco.com` (or per-service equivalent)
-3. **Required permissions** per endpoint (e.g. `orders:read`, `orders:write`)
-4. **Outbound M2M targets** (other APIs, their audience + required scopes)
-5. **Custom claim namespace** if your tenant adds `https://yourco.com/<claim>` claims
+1. **Tenant domain** per environment (`yourco-dev.eu.auth0.com`)
+2. **API identifier**, the token's `aud` (`https://api.yourco.com`)
+3. **Permission** each endpoint requires (`stock:read`), and which endpoints are public on purpose
+4. **Downstream APIs** this service calls, each with its audience and its own M2M application
+5. **Claim namespace** of the tenant's custom claims (`https://yourco.com/…`)
 
-## Inbound — validating Auth0 JWTs
-
-### Packages
+## Inbound: validating access tokens
 
 ```bash
 dotnet add package Microsoft.AspNetCore.Authentication.JwtBearer
 ```
 
-### Program.cs
+Its major version is the framework's. 10.0.16 still brings in `Microsoft.Bcl.Cryptography` 10.0.2, which has a known vulnerability (GHSA-jhxf-6qff-p2jg) and fails a restore that treats warnings as errors: pin that package to 10.0.16 or later.
+
+### Settings
 
 ```csharp
-using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.IdentityModel.Tokens;
-using System.Security.Claims;
-
-var builder = WebApplication.CreateBuilder(args);
-
-var domain   = builder.Configuration["Auth0:Domain"]!;     // yourco-dev.eu.auth0.com
-var audience = builder.Configuration["Auth0:Audience"]!;   // https://api.yourco.com
-
-builder.Services
-    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-    .AddJwtBearer(options =>
-    {
-        options.Authority = $"https://{domain}/";
-        options.Audience  = audience;
-        options.RequireHttpsMetadata = true;
-        options.TokenValidationParameters = new TokenValidationParameters
-        {
-            ValidateIssuer           = true,
-            ValidIssuer              = $"https://{domain}/",
-            ValidateAudience         = true,
-            ValidAudience            = audience,
-            ValidateLifetime         = true,
-            ValidateIssuerSigningKey = true,
-            ClockSkew                = TimeSpan.FromSeconds(30),
-            NameClaimType            = ClaimTypes.NameIdentifier,
-        };
-    });
-
-builder.Services.AddAuthorization(o =>
+public sealed class Auth0Options
 {
-    // One policy per Auth0 API permission
-    o.AddPolicy("orders:read",  p => p.RequireAssertion(HasPermission("orders:read")));
-    o.AddPolicy("orders:write", p => p.RequireAssertion(HasPermission("orders:write")));
-});
-
-static Func<AuthorizationHandlerContext, bool> HasPermission(string permission) =>
-    ctx => ctx.User.Claims.Any(c => c.Type == "permissions" && c.Value == permission);
+    [Required] public required string Domain { get; init; }
+    [Required] public required string Audience { get; init; }
+}
 ```
-
-The `permissions` claim is the array Auth0 emits when **"Add Permissions in the Access Token"** is enabled on the API (per `auth/_shared/auth0-concepts`).
-
-### appsettings.json
 
 ```json
 {
   "Auth0": {
-    "Domain":   "yourco-dev.eu.auth0.com",
+    "Domain": "yourco-dev.eu.auth0.com",
     "Audience": "https://api.yourco.com"
   }
 }
 ```
 
-Per-env overrides (`appsettings.Production.json` or env vars: `Auth0__Domain`, `Auth0__Audience`). Never commit a production domain default.
+Each environment overrides them (`Auth0__Domain`, `Auth0__Audience`). They are bound to validated options and not read from `IConfiguration`, so a missing value stops the service at startup and not at the first request.
 
-### Pipeline
+### Registration
 
 ```csharp
-var app = builder.Build();
+public static IServiceCollection AddAuth0Api(this IServiceCollection services)
+{
+    services.AddOptions<Auth0Options>().BindConfiguration("Auth0").ValidateDataAnnotations().ValidateOnStart();
 
+    services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
+    services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
+        .Configure<IOptions<Auth0Options>>((jwt, auth0) =>
+        {
+            jwt.Authority = $"https://{auth0.Value.Domain}/";
+            jwt.Audience = auth0.Value.Audience;
+            jwt.MapInboundClaims = false;
+            jwt.TokenValidationParameters.ValidAlgorithms = [SecurityAlgorithms.RsaSha256];
+            jwt.TokenValidationParameters.ClockSkew = TimeSpan.FromSeconds(30);
+            jwt.TokenValidationParameters.NameClaimType = "sub";
+        });
+
+    services.AddAuthorizationBuilder()
+        .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build())
+        .AddPolicy("stock:read", policy => policy.RequireClaim("permissions", "stock:read"))
+        .AddPolicy("stock:write", policy => policy.RequireClaim("permissions", "stock:write"));
+    return services;
+}
+```
+
+- **The fallback policy closes the API by default.** An endpoint that says nothing needs a signed-in caller, so a forgotten attribute is a 401 and not a leak. It also covers a request that matches no endpoint.
+- **`Authority` and `Audience` are enough** for the handler to check issuer, audience, lifetime and signature, with the signing keys fetched and rotated from the tenant's discovery document. Never turn one of these checks off to make a token pass; find out why it fails.
+- **`MapInboundClaims = false`** keeps the claim names of the token. With the default, `sub` arrives under a long XML-style name and `FindFirstValue("sub")` is null.
+- **`ValidAlgorithms`** accepts RS256 only, Auth0's recommended algorithm. HS256 would need the signing secret inside every API.
+- **`ClockSkew`** is 30 seconds. The default of 5 minutes keeps an expired token alive that long. A clock that drifts more is fixed on the host.
+- **`permissions`** is in the token only when "Add Permissions in the Access Token" is on for the API in Auth0. When every policy fails, look there first.
+
+### Endpoints
+
+```csharp
 app.UseAuthentication();
 app.UseAuthorization();
 
-app.MapGet("/orders",       () => /* ... */).RequireAuthorization("orders:read");
-app.MapPost("/orders",      (CreateOrder dto) => /* ... */).RequireAuthorization("orders:write");
-app.MapGet("/orders/{id}",  (Guid id) => /* ... */).RequireAuthorization("orders:read");
+app.MapHealthChecks("/health/live").AllowAnonymous();
+app.MapGet("/me", CurrentUser.From);
+app.MapGet("/stock/{sku}", (string sku, IInventoryClient inventory, CancellationToken ct) =>
+    inventory.CountInStockAsync(sku, ct)).RequireAuthorization("stock:read");
 ```
 
-For Controllers, decorate with `[Authorize(Policy = "orders:read")]`. For Minimal API, `.RequireAuthorization("...")`.
+A controller states the same with `[Authorize(Policy = "stock:read")]`. Name the policy wherever a specific permission is needed: a bare `[Authorize]` lets in every signed-in user. `AllowAnonymous` is for health checks and for what the product publishes on purpose.
 
-### Reading user / tenant claims
+### Reading the caller
 
 ```csharp
-app.MapGet("/me", (ClaimsPrincipal user) => new
+public sealed record CurrentUser(string? Subject, string? TenantId, IReadOnlyList<string> Permissions)
 {
-    sub      = user.FindFirstValue(ClaimTypes.NameIdentifier),
-    email    = user.FindFirstValue("email"),
-    tenantId = user.FindFirstValue("https://yourco.com/tenant_id"),
-    perms    = user.FindAll("permissions").Select(c => c.Value).ToArray(),
-});
+    public static CurrentUser From(ClaimsPrincipal user) => new(
+        user.FindFirstValue("sub"),
+        user.FindFirstValue("https://yourco.com/tenant_id"),
+        [.. user.FindAll("permissions").Select(claim => claim.Value)]);
+}
 ```
 
-Custom claims live under the namespace declared by your post-login Action; the prefix is non-negotiable (Auth0 drops un-namespaced custom claims).
+Handlers take the caller from `ClaimsPrincipal`, never by parsing the token again: the principal exists only after validation. Read a custom claim by its full namespaced name; a short name returns null without an error. The tenant and the user come from here, never from the request body.
 
-## Outbound — Client Credentials (M2M)
+## Outbound: Client Credentials (M2M)
 
-When this service needs to call another protected API, request an access token from Auth0 and forward it.
-
-### Token acquisition with caching
+One M2M application per downstream API, so that a leaked secret opens one door only.
 
 ```csharp
-public sealed class Auth0M2MTokenService(IHttpClientFactory http, IMemoryCache cache, IConfiguration cfg)
+public sealed class InventoryOptions
 {
-    public async Task<string> GetTokenAsync(string targetAudience, CancellationToken ct)
+    [Required] public required Uri BaseUrl { get; init; }
+    [Required] public required string Audience { get; init; }
+    [Required] public required string ClientId { get; init; }
+    [Required] public required string ClientSecret { get; init; }
+}
+```
+
+`ClientSecret` comes from the secret store or an environment variable, never from `appsettings.json`.
+
+### One token for all callers
+
+```csharp
+public sealed class InventoryTokenProvider(
+    IHttpClientFactory clients,
+    IOptions<Auth0Options> auth0,
+    IOptions<InventoryOptions> inventory,
+    TimeProvider clock) : IDisposable
+{
+    private static readonly TimeSpan RefreshMargin = TimeSpan.FromSeconds(60);
+    private readonly SemaphoreSlim _refresh = new(1, 1);
+    private volatile CachedToken? _token;
+
+    public async Task<string> GetTokenAsync(CancellationToken ct)
     {
-        var key = $"m2m:{targetAudience}";
-        if (cache.TryGetValue<string>(key, out var cached) && cached is not null) return cached;
+        if (FreshToken() is { } cached)
+            return cached.Value;
 
-        using var client = http.CreateClient();
-        var resp = await client.PostAsync(
-            $"https://{cfg["Auth0:Domain"]}/oauth/token",
-            new FormUrlEncodedContent(new Dictionary<string, string>
-            {
-                ["grant_type"]    = "client_credentials",
-                ["client_id"]     = cfg["Auth0:M2M:ClientId"]!,
-                ["client_secret"] = cfg["Auth0:M2M:ClientSecret"]!,
-                ["audience"]      = targetAudience,
-            }), ct);
-
-        resp.EnsureSuccessStatusCode();
-        var payload = await resp.Content.ReadFromJsonAsync<TokenResponse>(cancellationToken: ct)
-                      ?? throw new InvalidOperationException("Empty token response");
-
-        // Cache for (expires_in - 60s) so we refresh before expiry
-        cache.Set(key, payload.AccessToken, TimeSpan.FromSeconds(payload.ExpiresIn - 60));
-        return payload.AccessToken;
+        await _refresh.WaitAsync(ct);
+        try
+        {
+            return (FreshToken() ?? (_token = await RequestTokenAsync(ct))).Value;
+        }
+        finally
+        {
+            _refresh.Release();
+        }
     }
+
+    public void Dispose() => _refresh.Dispose();
+
+    private CachedToken? FreshToken() => _token is { } token && clock.GetUtcNow() < token.RefreshAt ? token : null;
+
+    private async Task<CachedToken> RequestTokenAsync(CancellationToken ct)
+    {
+        var requestedAt = clock.GetUtcNow();
+        using var client = clients.CreateClient();
+        using var body = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["grant_type"] = "client_credentials",
+            ["client_id"] = inventory.Value.ClientId,
+            ["client_secret"] = inventory.Value.ClientSecret,
+            ["audience"] = inventory.Value.Audience,
+        });
+        using var response = await client.PostAsync($"https://{auth0.Value.Domain}/oauth/token", body, ct);
+        response.EnsureSuccessStatusCode();
+        var token = await response.Content.ReadFromJsonAsync<TokenResponse>(ct)
+            ?? throw new InvalidOperationException("The token endpoint returned an empty body.");
+        return new CachedToken(token.AccessToken, requestedAt.AddSeconds(token.ExpiresIn) - RefreshMargin);
+    }
+
+    private sealed record CachedToken(string Value, DateTimeOffset RefreshAt);
 
     private sealed record TokenResponse(
-        [property: System.Text.Json.Serialization.JsonPropertyName("access_token")] string AccessToken,
-        [property: System.Text.Json.Serialization.JsonPropertyName("expires_in")]   int    ExpiresIn);
+        [property: JsonPropertyName("access_token"), JsonRequired] string AccessToken,
+        [property: JsonPropertyName("expires_in"), JsonRequired] int ExpiresIn);
 }
 ```
 
-Register `IHttpClientFactory`, `AddMemoryCache()`, and `AddSingleton<Auth0M2MTokenService>()`. Use as a delegating handler on the typed `HttpClient` for the downstream API so calls automatically carry the token:
+- **One request at a time.** When the token runs out, every waiting call would ask for its own. The gate lets one ask, and the second look inside it gives the others the new token.
+- **It refreshes a minute before expiry**, so a token does not die on its way to the downstream API.
+- A failed request is not stored: the next caller asks again.
+- With several downstream APIs, give each its own provider and handler. One token never serves two audiences.
+
+### Registration
 
 ```csharp
-public sealed class M2MAuthHandler(Auth0M2MTokenService tokens, IOptions<DownstreamOptions> opt) : DelegatingHandler
+public sealed class InventoryTokenHandler(InventoryTokenProvider tokens) : DelegatingHandler
 {
-    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
-        var token = await tokens.GetTokenAsync(opt.Value.Audience, ct);
-        req.Headers.Authorization = new("Bearer", token);
-        return await base.SendAsync(req, ct);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await tokens.GetTokenAsync(ct));
+        return await base.SendAsync(request, ct);
     }
 }
-
-services.AddHttpClient<IOrdersDownstream, OrdersDownstream>(c => c.BaseAddress = new Uri(opt.Value.BaseUrl))
-        .AddHttpMessageHandler<M2MAuthHandler>();
 ```
 
-Each downstream API gets its own M2M Application in Auth0 — never share a client secret across services.
+```csharp
+services.AddOptions<InventoryOptions>().BindConfiguration("Inventory").ValidateDataAnnotations().ValidateOnStart();
+services.TryAddSingleton(TimeProvider.System);
+services.AddSingleton<InventoryTokenProvider>();
+services.AddTransient<InventoryTokenHandler>();
+services.AddHttpClient<IInventoryClient, InventoryClient>((provider, client) =>
+        client.BaseAddress = provider.GetRequiredService<IOptions<InventoryOptions>>().Value.BaseUrl)
+    .AddHttpMessageHandler<InventoryTokenHandler>();
+```
 
-## Server-rendered web (Authorization Code + PKCE)
+- **The handler is registered itself, as transient.** `AddHttpMessageHandler<T>` only resolves it; without the registration the first call throws.
+- **The provider is a singleton**, or each scope would hold a token of its own. It takes `IHttpClientFactory` and not a typed client, which a singleton would keep past its handler's lifetime.
+- Business code calls `IInventoryClient` and never sees a token.
+- This flow is a service's own identity. A call made on behalf of a user is a different grant, decided with the user.
 
-Only when the app is a server-rendered MVC / Razor Pages app that needs to sign in browsers. If the user-facing UI is a SPA, use `auth/auth0-react` and consume the API instead.
+## Server-rendered web
+
+Only for an MVC or Razor Pages app that signs users in itself. A SPA uses `auth/auth0-react` and calls the API with an access token; it never holds a client secret.
 
 ```csharp
-builder.Services
-    .AddAuthentication(o => { o.DefaultScheme = "Cookies"; o.DefaultChallengeScheme = "Auth0"; })
-    .AddCookie("Cookies")
-    .AddOpenIdConnect("Auth0", o =>
+services.AddOptions<Auth0WebOptions>().BindConfiguration("Auth0Web").ValidateDataAnnotations().ValidateOnStart();
+
+services.AddAuthentication(options =>
     {
-        o.Authority    = $"https://{domain}";
-        o.ClientId     = cfg["Auth0:Web:ClientId"];
-        o.ClientSecret = cfg["Auth0:Web:ClientSecret"];        // Regular Web App, has a secret
-        o.ResponseType = "code";
-        o.UsePkce      = true;
-        o.Scope.Clear();
-        o.Scope.Add("openid"); o.Scope.Add("profile"); o.Scope.Add("email");
-        o.SaveTokens = true;
-        o.CallbackPath  = "/callback";
-        o.SignedOutCallbackPath = "/signout-callback";
+        options.DefaultScheme = CookieAuthenticationDefaults.AuthenticationScheme;
+        options.DefaultChallengeScheme = OpenIdConnectDefaults.AuthenticationScheme;
+    })
+    .AddCookie()
+    .AddOpenIdConnect();
+services.AddOptions<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme)
+    .Configure<IOptions<Auth0WebOptions>>((oidc, web) =>
+    {
+        oidc.Authority = $"https://{web.Value.Domain}/";
+        oidc.ClientId = web.Value.ClientId;
+        oidc.ClientSecret = web.Value.ClientSecret;
+        oidc.ResponseType = OpenIdConnectResponseType.Code;
+        oidc.MapInboundClaims = false;
+        oidc.SaveTokens = true;
     });
 ```
 
-Log out via `/v2/logout?client_id=...&returnTo=...` on the Auth0 side **and** clear the local cookie.
+`Auth0WebOptions` holds the domain, the client id and the client secret, all required. PKCE and the `openid` and `profile` scopes are on by default. Register `/signin-oidc` as a callback URL and `/signout-callback-oidc` as a logout URL in Auth0. `SaveTokens` keeps the ID token, which sign-out sends as a hint; without it Auth0 asks the user to confirm. Sign out of both schemes, the cookie and OpenID Connect. The handler finds Auth0's logout address in the discovery document, where it is on by default for tenants created since 14 November 2023; an older tenant turns on "RP-Initiated Logout End Session Endpoint Discovery".
 
-## Rules
+## Tests
 
-- One Auth0 API per backend service; one Application per client (SPA, M2M)
-- Permissions are the source of truth for authorization — `[Authorize(Policy = "permission:name")]`, never role-string checks scattered through code
-- Configuration via `Auth0:Domain` + `Auth0:Audience` (and `Auth0:M2M:*` for outbound) in `appsettings.json` + env vars; client secrets in Key Vault / Secrets Manager only
-- HTTPS metadata required (`RequireHttpsMetadata = true`) in every non-local environment
-- Clock skew capped at 30 seconds — not the default 5 minutes
-- Custom claims always read via the full namespaced URI (`https://yourco.com/tenant_id`)
-- M2M tokens cached locally with a safety margin (`expires_in - 60s`)
-- Outbound HTTP uses a typed `HttpClient` with `DelegatingHandler` for auth — never manual `Authorization` headers in business code
-- `[AllowAnonymous]` only on health / metrics / OIDC discovery endpoints
-
-## What NOT to do
-
-- No `HS256` validation — Auth0 issues RS256 access tokens; reject anything else
-- No `ValidateLifetime = false` to "fix" clock issues — fix the clock or raise `ClockSkew` slightly
-- No `Permissions in the Access Token` left off in the Auth0 API settings — silently empties the `permissions` claim
-- No reading the access token in business code to extract user info — use `ClaimsPrincipal`
-- No calling the API with the ID Token — that's a configuration bug somewhere upstream; fix the SPA / client
-- No client secret in the SPA, Native, or mobile clients — PKCE replaces it
-- No fetching JWKS manually — `AddJwtBearer` does it with caching and rotation
-- No `[Authorize]` with no policy on an endpoint that needs a specific permission — be explicit
-- No M2M token request per outbound call — cache; renew at `expires_in - 60s`
-- No `client_credentials` for user-facing flows — that's a service identity, not a user
+In a unit test: missing settings are refused, the fallback policy refuses an anonymous principal, the downstream call carries the token, and fifty callers with a held-back token endpoint make one request (`FakeTimeProvider`, and a stub `HttpMessageHandler` set through `ConfigureHttpClientDefaults`). Responses over HTTP (401, 403) belong to the `qa-api-dotnet` peer.
 
 ## Generation steps
 
-1. Confirm tenant domain (per env), API identifier (audience), required permissions per endpoint, and whether the service makes outbound M2M calls.
-2. Install `Microsoft.AspNetCore.Authentication.JwtBearer`. Add `AddAuthentication().AddJwtBearer(...)` and `AddAuthorization(o => { ... })` policies — one per Auth0 permission.
-3. Add `app.UseAuthentication()` + `app.UseAuthorization()` to the pipeline.
-4. Decorate endpoints with `.RequireAuthorization("permission:name")`.
-5. If outbound M2M is needed: add `Auth0M2MTokenService` + `M2MAuthHandler` and register typed clients.
-6. If server-rendered sign-in is needed: add `AddOpenIdConnect("Auth0", ...)` and cookie auth.
-7. Smoke test: hit `/me` with a fresh access token; confirm `permissions` array; revoke and re-fetch.
+1. Settle the five inputs. Done when each endpoint has a permission or is on the public list.
+2. Add the package, the options and the registration, with one policy per permission.
+3. Add `UseAuthentication()` and then `UseAuthorization()`, and give each endpoint its policy.
+4. For a downstream API: options, provider, handler, registration.
+5. For server-rendered sign-in: the web registration.
+6. Write the tests above. Report what they do not cover, such as the tenant's own settings, as unverified.
